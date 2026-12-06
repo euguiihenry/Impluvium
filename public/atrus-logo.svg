@@ -1,0 +1,22 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="atrus-grad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#dc4c3e" />
+      <stop offset="100%" stop-color="#7c3aed" />
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="120" fill="url(#atrus-grad)" />
+  <g transform="translate(101, 101) scale(12.9167)">
+    <path
+      d="M3 10.5L12 3L21 10.5V19.5C21 20.3284 20.3284 21 19.5 21H4.5C3.67157 21 3 20.3284 3 19.5V10.5Z"
+      stroke="#ffffff"
+      stroke-width="1.9"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M12 17.6C12 17.6 8.2 15.2 8.2 12.6C8.2 11.4 9.1 10.5 10.2 10.5C11 10.5 11.6 10.9 12 11.5C12.4 10.9 13 10.5 13.8 10.5C14.9 10.5 15.8 11.4 15.8 12.6C15.8 15.2 12 17.6 12 17.6Z"
+      fill="#ffffff"
+    />
+  </g>
+</svg>
