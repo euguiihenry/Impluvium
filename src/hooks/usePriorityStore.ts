@@ -13,7 +13,7 @@ const TASKS_STORAGE_KEY = 'calc-prioridade-tasks-v1';
 const FILTERS_STORAGE_KEY = 'calc-prioridade-filters-v1';
 const LABELS_STORAGE_KEY = 'calc-prioridade-labels-v1';
 const SETTINGS_STORAGE_KEY = 'calc-prioridade-settings-v1';
-const GOOGLE_ACCOUNTS_STORAGE_KEY = 'atrus-google-accounts-v1';
+const GOOGLE_ACCOUNTS_STORAGE_KEY = 'impluvium-google-accounts-v1';
 const THEME_STORAGE_KEY = 'calc-prioridade-color-scheme';
 
 const DEFAULT_SETTINGS: AppSettings = {

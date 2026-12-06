@@ -254,7 +254,7 @@ export function PriorityModule({
             onClick={onBackToHub}
             style={{ paddingInline: '0.35rem' }}
           >
-            <ArrowLeft size={14} /> Atrus
+            <ArrowLeft size={14} /> Impluvium
           </button>
           <button
             type="button"

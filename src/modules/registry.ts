@@ -10,7 +10,7 @@ export interface HubModuleMeta {
 export const HUB_MODULES: HubModuleMeta[] = [
   {
     id: 'hub',
-    name: 'Atrus',
+    name: 'Impluvium',
     tagline: 'Visão geral do workspace, atalhos e resumo ao vivo.',
   },
   {

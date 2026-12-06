@@ -1,12 +1,12 @@
-interface AtrusLogoProps {
+interface ImpluviumLogoProps {
   size?: number;
   className?: string;
 }
 
 /**
- * Atrus brand mark: a house (home) outline enclosing a heart at its center.
+ * Impluvium brand mark: a house (home) outline enclosing a heart at its center.
  */
-export function AtrusLogo({ size = 20, className }: AtrusLogoProps) {
+export function ImpluviumLogo({ size = 20, className }: ImpluviumLogoProps) {
   return (
     <svg
       width={size}

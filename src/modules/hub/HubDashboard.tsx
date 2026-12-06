@@ -12,7 +12,7 @@ import {
 import { type PriorityTask } from '../../lib/priority';
 import type { GoogleAccountConnection } from '../../lib/googleCalendar';
 import { HUB_MODULES, type ModuleId } from '../registry';
-import { AtrusLogo } from '../../components/AtrusLogo';
+import { ImpluviumLogo } from '../../components/ImpluviumLogo';
 import { DaySchedule } from '../../components/DaySchedule';
 
 interface HubDashboardProps {
@@ -63,7 +63,7 @@ export function HubDashboard({
         <div>
           <p className="hub-eyebrow">{todayLabel}</p>
           <h1 className="page-title">
-            <AtrusLogo size={26} /> Atrus
+            <ImpluviumLogo size={26} /> Impluvium
           </h1>
         </div>
 

@@ -50,7 +50,7 @@ import { ScheduleDialog } from './components/ScheduleDialog';
 import { FilterDialog } from './components/FilterDialog';
 import { LabelDialog } from './components/LabelDialog';
 import { QuickAddDialog } from './components/QuickAddDialog';
-import { AtrusLogo } from './components/AtrusLogo';
+import { ImpluviumLogo } from './components/ImpluviumLogo';
 import { LoginScreen } from './components/LoginScreen';
 import { LogIn } from 'lucide-react';
 
@@ -74,7 +74,7 @@ export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>('hub');
   const [guestMode, setGuestMode] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('atrus-guest-mode-v1') === 'true';
+      return localStorage.getItem('impluvium-guest-mode-v1') === 'true';
     } catch {
       return false;
     }
@@ -491,7 +491,7 @@ export default function App() {
       setGoogleAuth({ token: conn.accessToken, expiresAt: conn.expiresAt });
       setGuestMode(false);
       try {
-        localStorage.removeItem('atrus-guest-mode-v1');
+        localStorage.removeItem('impluvium-guest-mode-v1');
       } catch {
         // Ignore storage errors
       }
@@ -575,7 +575,7 @@ export default function App() {
   };
 
   const railItems: Array<{ id: ModuleId; label: string; icon: typeof Home }> = [
-    { id: 'hub', label: 'Atrus', icon: Home },
+    { id: 'hub', label: 'Impluvium', icon: Home },
     { id: 'priority', label: 'Ratio', icon: ListChecks },
     { id: 'calendar', label: 'Calendário', icon: Calendar },
     { id: 'focus', label: 'Modo Foco', icon: Timer },
@@ -590,7 +590,7 @@ export default function App() {
         onContinueLocal={() => {
           setGuestMode(true);
           try {
-            localStorage.setItem('atrus-guest-mode-v1', 'true');
+            localStorage.setItem('impluvium-guest-mode-v1', 'true');
           } catch {
             // Ignore storage errors
           }
@@ -601,17 +601,17 @@ export default function App() {
 
   return (
     <div className="hub-shell">
-      {/* Slim Global Atrus Rail */}
-      <nav className="hub-rail" aria-label="Módulos do Atrus">
+      {/* Slim Global Impluvium Rail */}
+      <nav className="hub-rail" aria-label="Módulos do Impluvium">
         <div className="hub-rail-top">
           <button
             type="button"
             className="hub-rail-logo"
             onClick={() => setActiveModule('hub')}
-            title="Atrus"
-            aria-label="Ir para Atrus"
+            title="Impluvium"
+            aria-label="Ir para Impluvium"
           >
-            <AtrusLogo size={20} />
+            <ImpluviumLogo size={20} />
           </button>
 
           {railItems.map((item) => {

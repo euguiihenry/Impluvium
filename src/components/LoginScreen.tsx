@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, LogIn } from 'lucide-react';
-import { AtrusLogo } from './AtrusLogo';
+import { ImpluviumLogo } from './ImpluviumLogo';
 
 interface LoginScreenProps {
   hasGoogleClientId: boolean;
@@ -39,9 +39,9 @@ export function LoginScreen({
       <div className="login-card">
         <div className="login-brand">
           <div className="login-logo-badge">
-            <AtrusLogo size={28} />
+            <ImpluviumLogo size={28} />
           </div>
-          <h1 className="login-title">Atrus</h1>
+          <h1 className="login-title">Impluvium</h1>
           <p className="login-subtitle">
             Entre com sua conta Google para acessar seus calendários e começar a usar o workspace.
           </p>

@@ -29,7 +29,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
             className="btn btn-primary"
             onClick={() => window.location.reload()}
           >
-            Recarregar Atrus
+            Recarregar Impluvium
           </button>
         </div>
       );

@@ -233,7 +233,7 @@ export async function ensureDedicatedCalendar(
     body: JSON.stringify({
       summary: calendarName.trim() || 'Ratio — Tarefas',
       description:
-        'Calendário dedicado gerado pelo módulo Ratio no Atrus (OCR, INP, Tarefas/Dev, Oracle APEX e RDMs).',
+        'Calendário dedicado gerado pelo módulo Ratio no Impluvium (OCR, INP, Tarefas/Dev, Oracle APEX e RDMs).',
       timeZone,
     }),
   });
