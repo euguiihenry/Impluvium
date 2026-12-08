@@ -3,6 +3,7 @@ export type TaskCategory =
   | 'tarefa_dev'
   | 'ocr'
   | 'apex'
+  | 'pessoal'
   | 'rdm_fixo';
 
 export type InpSubtype = 'solicitacao' | 'incidente';
@@ -44,7 +45,7 @@ export interface PriorityFilter {
   color: TagColorKey;
   scores: number[]; // Subset of [1..10], empty if only fixed or all
   includeFixed: boolean;
-  categories: TaskCategory[]; // Empty = all categories
+  categories: string[]; // Empty = all categories / scales (bases)
   labelNames: string[]; // Empty = any labels
   isPreset?: boolean;
 }
@@ -90,23 +91,13 @@ export const DEFAULT_PRIORITY_FILTERS: PriorityFilter[] = [
     labelNames: [],
     isPreset: true,
   },
-  {
-    id: 'preset-fixed',
-    name: 'Horário Fixo (RDM / Reunião)',
-    color: 'purple',
-    scores: [],
-    includeFixed: true,
-    categories: [],
-    labelNames: [],
-    isPreset: true,
-  },
 ];
 
 export interface CategoryMeta {
   id: TaskCategory;
   label: string;
   shortLabel: string;
-  workgroup: 'Trabalho 1' | 'Trabalho 2' | 'Horário Fixo';
+  workgroup: 'Trabalho 1' | 'Trabalho 2' | 'Pessoal' | 'Agendadas';
   baseScore: number | null;
   description: string;
 }
@@ -144,26 +135,169 @@ export const CATEGORY_META: Record<TaskCategory, CategoryMeta> = {
     baseScore: 2,
     description: 'Demandas do Trabalho 2. Escala de 1 a 3. Base 2.',
   },
+  pessoal: {
+    id: 'pessoal',
+    label: 'Pessoal (Vida / Outras Etiquetas)',
+    shortLabel: 'Pessoal',
+    workgroup: 'Pessoal',
+    baseScore: 5,
+    description: 'Tarefas da vida pessoal e demais etiquetas (exceto WO - Work). Base 5.',
+  },
   rdm_fixo: {
     id: 'rdm_fixo',
-    label: 'RDM / Reunião (Horário Fixo)',
-    shortLabel: 'RDM / Fixo',
-    workgroup: 'Horário Fixo',
+    label: 'Agendadas',
+    shortLabel: 'Agendadas',
+    workgroup: 'Agendadas',
     baseScore: null,
-    description: 'Fora da escala 1–10 por possuir horário fixo na agenda.',
+    description: 'Tarefas com horário definido na agenda.',
   },
 };
+
+export interface CategoryScale {
+  id: string;
+  name: string;
+  baseScore: number | null; // 1..10 or null for Horário Fixo
+  legacyCategory?: TaskCategory;
+}
+
+export interface UserCategory {
+  id: string;
+  name: string;
+  codes: string[]; // Keywords/prefixes like ["WOCTIE", "INP", "OCR"]
+  defaultLabel: string; // Default Todoist label name, e.g. "WO - Work" or ""
+  isDefaultPersonal?: boolean; // "Pessoal" default category
+  scales: CategoryScale[];
+}
+
+export const DEFAULT_USER_CATEGORIES: UserCategory[] = [
+  {
+    id: 'cat-pessoal',
+    name: 'Pessoal',
+    codes: [],
+    defaultLabel: '',
+    isDefaultPersonal: true,
+    scales: [
+      { id: 'scale-pessoal-padrao', name: 'Pessoal', baseScore: 5, legacyCategory: 'pessoal' },
+    ],
+  },
+  {
+    id: 'cat-t1',
+    name: 'Trabalho 1',
+    codes: ['WOCTIE', 'INP', 'OCR'],
+    defaultLabel: 'WO - Work',
+    scales: [
+      { id: 'scale-t1-inp', name: 'INP / Incidente', baseScore: 9, legacyCategory: 'incidente_solicitacao' },
+      { id: 'scale-t1-dev', name: 'Tarefa / Dev', baseScore: 7, legacyCategory: 'tarefa_dev' },
+      { id: 'scale-t1-ocr', name: 'OCR', baseScore: 5, legacyCategory: 'ocr' },
+    ],
+  },
+  {
+    id: 'cat-t2',
+    name: 'Trabalho 2',
+    codes: ['WOSGB', 'APEX'],
+    defaultLabel: 'WO - Work',
+    scales: [
+      { id: 'scale-t2-apex', name: 'Oracle APEX', baseScore: 2, legacyCategory: 'apex' },
+    ],
+  },
+];
+
+export function resolveTaskCategoryDisplay(
+  task: Pick<PriorityTask, 'category' | 'categoryId' | 'scaleId'>,
+  categories?: UserCategory[]
+): {
+  categoryName: string;
+  scaleName: string;
+  baseScore: number | null;
+  categoryId?: string;
+  scaleId?: string;
+} {
+  if (categories && categories.length > 0) {
+    if (task.categoryId) {
+      const cat = categories.find((c) => c.id === task.categoryId);
+      if (cat) {
+        const scale =
+          cat.scales.find((s) => s.id === task.scaleId) ?? cat.scales[0];
+        if (scale) {
+          return {
+            categoryName: cat.name,
+            scaleName: scale.name,
+            baseScore: scale.baseScore,
+            categoryId: cat.id,
+            scaleId: scale.id,
+          };
+        }
+      }
+    }
+    for (const cat of categories) {
+      const matchedScale = cat.scales.find((s) => s.legacyCategory === task.category);
+      if (matchedScale) {
+        return {
+          categoryName: cat.name,
+          scaleName: matchedScale.name,
+          baseScore: matchedScale.baseScore,
+          categoryId: cat.id,
+          scaleId: matchedScale.id,
+        };
+      }
+    }
+  }
+
+  const meta = CATEGORY_META[task.category] ?? CATEGORY_META.pessoal;
+  return {
+    categoryName: meta.workgroup,
+    scaleName: meta.shortLabel,
+    baseScore: meta.baseScore,
+  };
+}
+
+export function matchCategoryByText(
+  text: string,
+  labels: string[],
+  categories: UserCategory[]
+): { category: UserCategory; scale: CategoryScale } | null {
+  const upperText = text.toUpperCase();
+  for (const cat of categories) {
+    for (const rawCode of cat.codes) {
+      const code = rawCode.trim().toUpperCase();
+      if (!code) continue;
+      if (upperText.includes(code)) {
+        const scale = cat.scales[0];
+        if (scale) return { category: cat, scale };
+      }
+    }
+  }
+  const lowerLabels = new Set(labels.map((l) => l.trim().toLowerCase()));
+  for (const cat of categories) {
+    if (cat.defaultLabel && lowerLabels.has(cat.defaultLabel.trim().toLowerCase())) {
+      const scale = cat.scales[0];
+      if (scale) return { category: cat, scale };
+    }
+  }
+  return null;
+}
 
 export interface ParsedCodeResult {
   code: string | null;
   detectedCategory: TaskCategory | null;
   detectedInpSubtype: InpSubtype | null;
+  detectedSubtasks: number | null;
+  detectedScheduledAt: string | null;
   extractedLabels: string[];
   cleanTitle: string;
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function localDateYmd(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
 /**
  * Extracts standard ticket codes (OCR012, INP23, RDM34), Todoist-style @labels,
+ * st-N subtask counts, natural dates/times (hoje, today, amanhã, tomorrow, DD/MM, HH:MM),
  * and infers category.
  */
 export function parseTaskInput(rawInput: string): ParsedCodeResult {
@@ -173,6 +307,8 @@ export function parseTaskInput(rawInput: string): ParsedCodeResult {
       code: null,
       detectedCategory: null,
       detectedInpSubtype: null,
+      detectedSubtasks: null,
+      detectedScheduledAt: null,
       extractedLabels: [],
       cleanTitle: '',
     };
@@ -181,8 +317,9 @@ export function parseTaskInput(rawInput: string): ParsedCodeResult {
   // Extract inline @labels (whitespace or start-of-string before @, so emails stay intact)
   const extractedLabels: string[] = [];
   const seen = new Set<string>();
-  const cleanTitle = trimmed
-    .replace(/(^|\s)@([A-Za-zÀ-ÿ0-9_-]+)/g, (_full, lead: string, tag: string) => {
+  let working = trimmed.replace(
+    /(^|\s)@([A-Za-zÀ-ÿ0-9_-]+)/g,
+    (_full, lead: string, tag: string) => {
       const normalized = tag.trim();
       const key = normalized.toLowerCase();
       if (normalized && !seen.has(key)) {
@@ -190,9 +327,75 @@ export function parseTaskInput(rawInput: string): ParsedCodeResult {
         extractedLabels.push(normalized);
       }
       return lead ? ' ' : '';
-    })
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+    }
+  );
+
+  // Extract st-<num> (e.g. st-3, st-0)
+  let detectedSubtasks: number | null = null;
+  working = working.replace(/(^|\s)st-(\d+)\b/gi, (_full, lead: string, numStr: string) => {
+    const parsedNum = Number.parseInt(numStr, 10);
+    if (Number.isFinite(parsedNum) && parsedNum >= 0) {
+      detectedSubtasks = Math.min(99, parsedNum);
+    }
+    return lead ? ' ' : '';
+  });
+
+  // Extract natural date (hoje, today, amanhã, tomorrow, DD/MM, DD/MM/YYYY)
+  let detectedDateYmd: string | null = null;
+  const now = new Date();
+  working = working.replace(
+    /(^|\s)(hoje|today|amanh[aã]|tomorrow)\b/gi,
+    (_full, lead: string, kw: string) => {
+      const low = kw.toLowerCase();
+      if (low === 'hoje' || low === 'today') {
+        detectedDateYmd = localDateYmd(now);
+      } else {
+        const tmr = new Date(now);
+        tmr.setDate(tmr.getDate() + 1);
+        detectedDateYmd = localDateYmd(tmr);
+      }
+      return lead ? ' ' : '';
+    }
+  );
+
+  if (!detectedDateYmd) {
+    working = working.replace(
+      /(^|\s)(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/,
+      (full, lead: string, dStr: string, mStr: string, yStr?: string) => {
+        const day = Number.parseInt(dStr, 10);
+        const month = Number.parseInt(mStr, 10);
+        if (day < 1 || day > 31 || month < 1 || month > 12) return full;
+        let year = now.getFullYear();
+        if (yStr) {
+          const parsedY = Number.parseInt(yStr, 10);
+          year = yStr.length === 2 ? 2000 + parsedY : parsedY;
+        }
+        detectedDateYmd = `${year}-${pad2(month)}-${pad2(day)}`;
+        return lead ? ' ' : '';
+      }
+    );
+  }
+
+  // Extract time (HH:MM)
+  let detectedTimeHm: string | null = null;
+  working = working.replace(
+    /(^|\s)([01]?\d|2[0-3]):([0-5]\d)\b/,
+    (_full, lead: string, hStr: string, minStr: string) => {
+      detectedTimeHm = `${pad2(Number.parseInt(hStr, 10))}:${minStr}`;
+      return lead ? ' ' : '';
+    }
+  );
+
+  let detectedScheduledAt: string | null = null;
+  if (detectedDateYmd && detectedTimeHm) {
+    detectedScheduledAt = `${detectedDateYmd}T${detectedTimeHm}`;
+  } else if (detectedDateYmd) {
+    detectedScheduledAt = detectedDateYmd;
+  } else if (detectedTimeHm) {
+    detectedScheduledAt = `${localDateYmd(now)}T${detectedTimeHm}`;
+  }
+
+  const cleanTitle = working.replace(/\s{2,}/g, ' ').trim();
 
   const textForCode = cleanTitle || trimmed;
   const codeMatch = textForCode.match(/\b(OCR|INP|RDM)\s*[-_#]?\s*(\d+)\b/i);
@@ -202,17 +405,10 @@ export function parseTaskInput(rawInput: string): ParsedCodeResult {
     const normalizedCode = `${prefix}${digits}`;
 
     let detectedCategory: TaskCategory = 'tarefa_dev';
-    let detectedInpSubtype: InpSubtype | null = null;
-
     if (prefix === 'OCR') {
       detectedCategory = 'ocr';
     } else if (prefix === 'INP') {
       detectedCategory = 'incidente_solicitacao';
-      if (/incidente/i.test(textForCode)) {
-        detectedInpSubtype = 'incidente';
-      } else if (/solicita[cç][aã]o/i.test(textForCode)) {
-        detectedInpSubtype = 'solicitacao';
-      }
     } else if (prefix === 'RDM') {
       detectedCategory = 'rdm_fixo';
     }
@@ -220,17 +416,33 @@ export function parseTaskInput(rawInput: string): ParsedCodeResult {
     return {
       code: normalizedCode,
       detectedCategory,
-      detectedInpSubtype,
+      detectedInpSubtype: null,
+      detectedSubtasks,
+      detectedScheduledAt,
       extractedLabels,
       cleanTitle: textForCode,
     };
   }
 
-  if (/\bapex\b|\boracle\s+apex\b/i.test(textForCode)) {
+  if (/\bwosgb\b|\bapex\b|\boracle\s+apex\b/i.test(textForCode)) {
     return {
       code: null,
       detectedCategory: 'apex',
       detectedInpSubtype: null,
+      detectedSubtasks,
+      detectedScheduledAt,
+      extractedLabels,
+      cleanTitle: textForCode,
+    };
+  }
+
+  if (/\bwoctie\b/i.test(textForCode)) {
+    return {
+      code: null,
+      detectedCategory: 'tarefa_dev',
+      detectedInpSubtype: null,
+      detectedSubtasks,
+      detectedScheduledAt,
       extractedLabels,
       cleanTitle: textForCode,
     };
@@ -241,6 +453,8 @@ export function parseTaskInput(rawInput: string): ParsedCodeResult {
       code: null,
       detectedCategory: 'rdm_fixo',
       detectedInpSubtype: null,
+      detectedSubtasks,
+      detectedScheduledAt,
       extractedLabels,
       cleanTitle: textForCode,
     };
@@ -250,6 +464,8 @@ export function parseTaskInput(rawInput: string): ParsedCodeResult {
     code: null,
     detectedCategory: null,
     detectedInpSubtype: null,
+    detectedSubtasks,
+    detectedScheduledAt,
     extractedLabels,
     cleanTitle: textForCode,
   };
@@ -270,9 +486,9 @@ export function getSizeAdjustment(taskCount: number): {
   bucket: SizeBucket;
   label: string;
 } {
-  const safeCount = Math.max(1, Math.round(taskCount));
+  const safeCount = Math.max(0, Math.round(taskCount));
   if (safeCount <= 2) {
-    return { adjustment: 1, bucket: 'rapida', label: 'Rápida (<= 2)' };
+    return { adjustment: 1, bucket: 'rapida', label: 'Rápida (0–2)' };
   }
   if (safeCount <= 5) {
     return { adjustment: 0, bucket: 'media', label: 'Média (3 a 5)' };
@@ -280,18 +496,31 @@ export function getSizeAdjustment(taskCount: number): {
   return { adjustment: -1, bucket: 'grande', label: 'Grande (>= 6)' };
 }
 
+export function hasCriticalLabel(labels?: string[]): boolean {
+  if (!labels || labels.length === 0) return false;
+  return labels.some((raw) => {
+    const l = raw.trim().toLowerCase();
+    return /^fi\s*-\s*finan/i.test(l) || /^sc\s*-\s*schedules?$/i.test(l);
+  });
+}
+
 /**
  * Computes exact priority on the 1..10 integer scale:
  * Prioridade = min(10, max(1, Base + AjusteTamanho))
+ * Tasks with FI - Finances/Finanças or SC - Schedules are always Critical (P9–P10).
  */
 export function calculatePriority(
   category: TaskCategory,
-  taskCount: number
+  taskCount: number,
+  labels?: string[],
+  baseScoreOverride?: number | null
 ): PriorityResult {
   const meta = CATEGORY_META[category];
+  const effectiveBase =
+    baseScoreOverride !== undefined ? baseScoreOverride : meta.baseScore;
   const { adjustment, bucket, label } = getSizeAdjustment(taskCount);
 
-  if (meta.baseScore === null) {
+  if (effectiveBase === null) {
     return {
       score: null,
       base: null,
@@ -303,8 +532,11 @@ export function calculatePriority(
     };
   }
 
-  const raw = meta.baseScore + adjustment;
-  const score = Math.min(10, Math.max(1, raw));
+  const criticalOverride = hasCriticalLabel(labels);
+  const raw = (criticalOverride ? 9 : effectiveBase) + adjustment;
+  const score = criticalOverride
+    ? Math.min(10, Math.max(9, raw))
+    : Math.min(10, Math.max(1, raw));
 
   let tierLabel = 'Trabalho 2';
   let todoistPriority: 1 | 2 | 3 | 4 = 1;
@@ -325,7 +557,7 @@ export function calculatePriority(
 
   return {
     score,
-    base: meta.baseScore,
+    base: criticalOverride ? 9 : effectiveBase,
     sizeAdjustment: adjustment,
     sizeBucket: bucket,
     sizeLabel: label,
@@ -334,19 +566,56 @@ export function calculatePriority(
   };
 }
 
+export function calculateTaskPriority(
+  task: Pick<PriorityTask, 'category' | 'categoryId' | 'scaleId' | 'taskCount' | 'labels'>,
+  categories?: UserCategory[]
+): PriorityResult {
+  const resolved = resolveTaskCategoryDisplay(task, categories);
+  return calculatePriority(task.category, task.taskCount, task.labels, resolved.baseScore);
+}
+
+export interface SubtaskItem {
+  id: string;
+  title: string;
+  completed: boolean;
+  todoistId?: string;
+}
+
+export function buildSubtasksForCount(
+  count: number,
+  existing: SubtaskItem[] = []
+): SubtaskItem[] {
+  const safeCount = Math.max(0, Math.round(count));
+  if (safeCount === 0) return [];
+  const next = existing.slice(0, safeCount);
+  while (next.length < safeCount) {
+    next.push({
+      id: crypto.randomUUID(),
+      title: `Subtarefa ${next.length + 1}`,
+      completed: false,
+    });
+  }
+  return next;
+}
+
 export interface PriorityTask {
   id: string;
   title: string;
   code: string | null;
   category: TaskCategory;
+  categoryId?: string;
+  scaleId?: string;
   inpSubtype?: InpSubtype | null;
   taskCount: number;
+  subtasks?: SubtaskItem[];
   labels: string[];
   completed: boolean;
   createdAt: string;
   completedAt?: string;
   scheduledAt?: string;
   durationMinutes?: number;
+  isRecurring?: boolean;
+  dueString?: string;
   todoistId?: string;
   todoistProjectId?: string;
   googleEventId?: string;
@@ -355,9 +624,10 @@ export interface PriorityTask {
 
 export function matchesPriorityFilter(
   task: PriorityTask,
-  filter: PriorityFilter
+  filter: PriorityFilter,
+  categories?: UserCategory[]
 ): boolean {
-  const calc = calculatePriority(task.category, task.taskCount);
+  const calc = calculateTaskPriority(task, categories);
 
   const hasScoreRule = filter.scores.length > 0 || filter.includeFixed;
   if (hasScoreRule) {
@@ -368,8 +638,12 @@ export function matchesPriorityFilter(
     }
   }
 
-  if (filter.categories.length > 0 && !filter.categories.includes(task.category)) {
-    return false;
+  if (filter.categories.length > 0) {
+    const resolved = resolveTaskCategoryDisplay(task, categories);
+    const matchesLegacy = filter.categories.includes(task.category);
+    const matchesScale = Boolean(resolved.scaleId && filter.categories.includes(resolved.scaleId));
+    const matchesCat = Boolean(resolved.categoryId && filter.categories.includes(resolved.categoryId));
+    if (!matchesLegacy && !matchesScale && !matchesCat) return false;
   }
 
   if (filter.labelNames.length > 0) {
@@ -381,18 +655,81 @@ export function matchesPriorityFilter(
   return true;
 }
 
-/**
- * Sorts active tasks first (fixed-time tasks pinned cleanly or sorted by score desc),
- * then completed tasks at the bottom.
- */
-export function sortTasksByPriority(tasks: PriorityTask[]): PriorityTask[] {
+export type TaskSortMode =
+  | 'priority_desc'
+  | 'priority_asc'
+  | 'date_asc'
+  | 'date_desc'
+  | 'alpha_asc'
+  | 'created_desc';
+
+export const TASK_SORT_OPTIONS: Array<{ value: TaskSortMode; label: string }> = [
+  { value: 'priority_desc', label: 'Prioridade (Maior → Menor)' },
+  { value: 'priority_asc', label: 'Prioridade (Menor → Maior)' },
+  { value: 'date_asc', label: 'Data / Hora (Mais próxima)' },
+  { value: 'date_desc', label: 'Data / Hora (Mais distante)' },
+  { value: 'alpha_asc', label: 'Alfabética (A → Z)' },
+  { value: 'created_desc', label: 'Mais recentes' },
+];
+
+export function sortTasksByMode(
+  tasks: PriorityTask[],
+  mode: TaskSortMode,
+  categories?: UserCategory[]
+): PriorityTask[] {
+  if (mode === 'priority_desc') {
+    return sortTasksByPriority(tasks, categories);
+  }
   return [...tasks].sort((a, b) => {
     if (a.completed !== b.completed) {
       return a.completed ? 1 : -1;
     }
 
-    const pa = calculatePriority(a.category, a.taskCount).score;
-    const pb = calculatePriority(b.category, b.taskCount).score;
+    if (mode === 'priority_asc') {
+      const pa = calculateTaskPriority(a, categories).score;
+      const pb = calculateTaskPriority(b, categories).score;
+      if (pa === null && pb === null) return (a.scheduledAt || '').localeCompare(b.scheduledAt || '');
+      if (pa === null) return 1;
+      if (pb === null) return -1;
+      if (pa !== pb) return pa - pb;
+      return a.title.localeCompare(b.title, 'pt-BR');
+    }
+
+    if (mode === 'date_asc' || mode === 'date_desc') {
+      const da = a.scheduledAt || '';
+      const db = b.scheduledAt || '';
+      if (!da && !db) {
+        return (calculateTaskPriority(b, categories).score ?? 0) - (calculateTaskPriority(a, categories).score ?? 0);
+      }
+      if (!da) return 1;
+      if (!db) return -1;
+      return mode === 'date_asc' ? da.localeCompare(db) : db.localeCompare(da);
+    }
+
+    if (mode === 'alpha_asc') {
+      return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' });
+    }
+
+    // created_desc
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+}
+
+/**
+ * Sorts active tasks first (fixed-time tasks pinned cleanly or sorted by score desc),
+ * then completed tasks at the bottom.
+ */
+export function sortTasksByPriority(
+  tasks: PriorityTask[],
+  categories?: UserCategory[]
+): PriorityTask[] {
+  return [...tasks].sort((a, b) => {
+    if (a.completed !== b.completed) {
+      return a.completed ? 1 : -1;
+    }
+
+    const pa = calculateTaskPriority(a, categories).score;
+    const pb = calculateTaskPriority(b, categories).score;
 
     if (pa === null && pb === null) {
       if (a.scheduledAt && b.scheduledAt) {

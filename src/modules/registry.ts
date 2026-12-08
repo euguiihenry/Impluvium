@@ -1,4 +1,4 @@
-export type ModuleId = 'hub' | 'priority' | 'calendar' | 'focus' | 'notes';
+export type ModuleId = 'hub' | 'priority' | 'calendar' | 'finance' | 'focus' | 'notes';
 
 export interface HubModuleMeta {
   id: ModuleId;
@@ -23,6 +23,11 @@ export const HUB_MODULES: HubModuleMeta[] = [
     id: 'calendar',
     name: 'Calendário',
     tagline: 'Múltiplas contas Google, eventos (CRUD) e tarefas agendadas no estilo Notion Calendar.',
+  },
+  {
+    id: 'finance',
+    name: 'Finanças',
+    tagline: 'Open Finance (Meu Pluggy): saldo em conta, extrato e faturas do cartão.',
   },
   {
     id: 'focus',

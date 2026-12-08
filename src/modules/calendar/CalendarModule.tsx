@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
-  Menu,
+  PanelLeft,
+  PanelRight,
   Plus,
   RefreshCw,
   Settings,
@@ -12,11 +13,23 @@ import {
 } from 'lucide-react';
 import {
   listCalendarEventsForRange,
+  resolveEventColor,
   type CalendarEventPayload,
   type GoogleAccountConnection,
   type GoogleCalendarEventItem,
 } from '../../lib/googleCalendar';
-import { EventDialog } from '../../components/EventDialog';
+import { layoutOverlappingEvents } from '../../lib/calendarLayout';
+import { AvatarImg } from '../../components/AvatarImg';
+import {
+  getBlockedStripeColors,
+  mergeBlockedEvents,
+  sortCalendarsAlphabetically,
+  type DisplayCalendarEvent,
+} from '../../lib/calendarBlocking';
+import {
+  EventInspectorPanel,
+  type InspectorMode,
+} from '../../components/EventInspectorPanel';
 
 type CalendarViewMode = 'week' | 'day' | 'month';
 
@@ -30,15 +43,38 @@ interface CalendarModuleProps {
     accountId: string;
     calendarId: string;
     eventId?: string;
+    sourceAccountId?: string;
+    sourceCalendarId?: string;
+    targetEventIdForRecurrence?: string;
     payload: CalendarEventPayload;
   }) => Promise<void>;
   onDeleteEvent: (event: GoogleCalendarEventItem) => Promise<void>;
   onOpenSettings: () => void;
+  onRefreshAccounts?: () => void;
+  focusEventRequest?: { event: DisplayCalendarEvent; nonce: number } | null;
+  prefs?: { viewMode?: CalendarViewMode; panelOpen?: boolean };
+  onPrefsChange?: (next: { viewMode: CalendarViewMode; panelOpen: boolean }) => void;
 }
 
-const HOUR_HEIGHT = 46;
+interface DragInteraction {
+  mode: 'move' | 'resize';
+  event: DisplayCalendarEvent;
+  originClientX: number;
+  originClientY: number;
+  grabOffsetMinutes: number;
+  origStartMinutes: number;
+  origDurationMinutes: number;
+  currentDayIndex: number;
+  currentStartMinutes: number;
+  currentDurationMinutes: number;
+  hasMoved: boolean;
+}
+
+const HOUR_HEIGHT = 48; // 48px/h => 8px per 10 minutes (crisp integer pixels!)
+const SNAP_MINUTES = 10;
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const WEEKDAY_NAMES = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const TIME_GUTTER_PX = 56;
 
 function startOfDay(d: Date): Date {
   const copy = new Date(d);
@@ -79,6 +115,17 @@ function toYmd(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+function formatMinutesHm(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(24 * 60, totalMinutes));
+  const h = Math.floor(clamped / 60) % 24;
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function snapTo10Min(mins: number): number {
+  return Math.round(mins / SNAP_MINUTES) * SNAP_MINUTES;
+}
+
 export function CalendarModule({
   accounts,
   hasGoogleClientId,
@@ -88,24 +135,92 @@ export function CalendarModule({
   onCreateOrUpdateEvent,
   onDeleteEvent,
   onOpenSettings,
+  onRefreshAccounts,
+  focusEventRequest,
+  prefs,
+  onPrefsChange,
 }: CalendarModuleProps) {
-  const [viewMode, setViewMode] = useState<CalendarViewMode>('week');
+  const [viewMode, setViewMode] = useState<CalendarViewMode>(() => {
+    if (prefs?.viewMode && ['week', 'day', 'month'].includes(prefs.viewMode)) {
+      return prefs.viewMode;
+    }
+    try {
+      const raw = localStorage.getItem('impluvium-cal-prefs-v1');
+      const parsed = raw ? (JSON.parse(raw) as { viewMode?: CalendarViewMode }) : null;
+      return parsed?.viewMode && ['week', 'day', 'month'].includes(parsed.viewMode)
+        ? parsed.viewMode
+        : 'week';
+    } catch {
+      return 'week';
+    }
+  });
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const [events, setEvents] = useState<GoogleCalendarEventItem[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
 
-  const [eventDialogOpen, setEventDialogOpen] = useState(false);
-  const [editingEvent, setEditingEvent] = useState<GoogleCalendarEventItem | null>(null);
+  const [panelOpen, setPanelOpen] = useState<boolean>(() => {
+    if (typeof prefs?.panelOpen === 'boolean') return prefs.panelOpen;
+    try {
+      const raw = localStorage.getItem('impluvium-cal-prefs-v1');
+      const parsed = raw ? (JSON.parse(raw) as { panelOpen?: boolean }) : null;
+      return typeof parsed?.panelOpen === 'boolean' ? parsed.panelOpen : true;
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    if (prefs?.viewMode && ['week', 'day', 'month'].includes(prefs.viewMode)) {
+      setViewMode(prefs.viewMode);
+    }
+    if (typeof prefs?.panelOpen === 'boolean') {
+      setPanelOpen(prefs.panelOpen);
+    }
+  }, [prefs?.viewMode, prefs?.panelOpen]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'impluvium-cal-prefs-v1',
+        JSON.stringify({ viewMode, panelOpen })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+    onPrefsChange?.({ viewMode, panelOpen });
+  }, [viewMode, panelOpen]);
+  const [inspectorMode, setInspectorMode] = useState<InspectorMode>('idle');
+  const [editingEvent, setEditingEvent] = useState<DisplayCalendarEvent | null>(null);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [draftDateTimeLocal, setDraftDateTimeLocal] = useState<string | undefined>(undefined);
+  const [draftDurationMinutes, setDraftDurationMinutes] = useState<number>(60);
+  const [previewSlot, setPreviewSlot] = useState<{
+    dayYmd: string;
+    startMinutes: number;
+    durationMinutes: number;
+  } | null>(null);
+  const [createDrag, setCreateDrag] = useState<{
+    day: Date;
+    dayYmd: string;
+    anchorMinutes: number;
+    currentMinutes: number;
+    originClientY: number;
+    hasDragged: boolean;
+  } | null>(null);
+  const suppressNextColClickRef = useRef(false);
+
+  const [dragState, setDragState] = useState<DragInteraction | null>(null);
 
   const gridScrollRef = useRef<HTMLDivElement>(null);
+  const timeGridRef = useRef<HTMLDivElement>(null);
   const today = useMemo(() => new Date(), []);
 
   useEffect(() => {
-    if (gridScrollRef.current) {
+    if (gridScrollRef.current && (viewMode === 'week' || viewMode === 'day')) {
       const targetHour = Math.max(0, new Date().getHours() - 2);
       gridScrollRef.current.scrollTop = targetHour * HOUR_HEIGHT;
     }
@@ -148,6 +263,341 @@ export function CalendarModule({
     };
   }, [accounts, rangeStart, rangeEnd, refreshNonce]);
 
+  // Notion Calendar keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedEventId(null);
+        setEditingEvent(null);
+        setInspectorMode('idle');
+        setDragState(null);
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+      if (isTyping || document.querySelector('dialog[open]')) return;
+
+      const k = e.key.toLowerCase();
+      if (k === 't') {
+        e.preventDefault();
+        setAnchorDate(new Date());
+      } else if (k === 'd') {
+        e.preventDefault();
+        setViewMode('day');
+      } else if (k === 'w') {
+        e.preventDefault();
+        setViewMode('week');
+      } else if (k === 'm') {
+        e.preventDefault();
+        setViewMode('month');
+      } else if (k === 'c') {
+        e.preventDefault();
+        setSelectedEventId(null);
+        setEditingEvent(null);
+        setDraftDateTimeLocal(undefined);
+        setInspectorMode('create');
+        setPanelOpen(true);
+      } else if (k === ']') {
+        e.preventDefault();
+        setPanelOpen((v) => !v);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setAnchorDate((prev) => {
+          const next = new Date(prev);
+          if (viewMode === 'day') next.setDate(prev.getDate() - 1);
+          else if (viewMode === 'week') next.setDate(prev.getDate() - 7);
+          else next.setMonth(prev.getMonth() - 1);
+          return next;
+        });
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setAnchorDate((prev) => {
+          const next = new Date(prev);
+          if (viewMode === 'day') next.setDate(prev.getDate() + 1);
+          else if (viewMode === 'week') next.setDate(prev.getDate() + 7);
+          else next.setMonth(prev.getMonth() + 1);
+          return next;
+        });
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [viewMode]);
+
+  const handleSaveAndRefresh = async (params: {
+    accountId: string;
+    calendarId: string;
+    eventId?: string;
+    sourceAccountId?: string;
+    sourceCalendarId?: string;
+    targetEventIdForRecurrence?: string;
+    payload: CalendarEventPayload;
+  }) => {
+    await onCreateOrUpdateEvent(params);
+    setRefreshNonce((n) => n + 1);
+  };
+
+  const handleDeleteAndRefresh = async (ev: GoogleCalendarEventItem) => {
+    await onDeleteEvent(ev);
+    setRefreshNonce((n) => n + 1);
+  };
+
+  const selectEventForInspector = (ev: DisplayCalendarEvent) => {
+    setSelectedEventId(ev.id);
+    setEditingEvent(ev);
+    setInspectorMode('edit');
+    setPanelOpen(true);
+  };
+
+  // Merged display events: hides duplicate Busy shadow blocks from other calendars
+  // and attaches them to the main event (`blockedShadows`) for Notion-style card stripes!
+  const displayEvents = useMemo(() => mergeBlockedEvents(events), [events]);
+
+  // Keep editingEvent fresh when events reload (e.g., after adding/removing a Busy block)
+  useEffect(() => {
+    if (!selectedEventId || inspectorMode !== 'edit') return;
+    const found = displayEvents.find((d) => d.id === selectedEventId);
+    if (found) setEditingEvent(found);
+  }, [displayEvents, selectedEventId, inspectorMode]);
+
+  // Open & focus a specific event when navigated from Hub's DaySchedule / All-Day list
+  useEffect(() => {
+    if (!focusEventRequest) return;
+    const ev = focusEventRequest.event;
+    if (ev.start.dateTime) {
+      setAnchorDate(new Date(ev.start.dateTime));
+    } else if (ev.start.date) {
+      setAnchorDate(new Date(`${ev.start.date}T00:00:00`));
+    }
+    selectEventForInspector(ev);
+  }, [focusEventRequest?.nonce]);
+
+  // Free 10-minute snapped pointer drag & resize handler across the entire grid
+  useEffect(() => {
+    if (!dragState) return;
+
+    const onPointerMove = (e: PointerEvent) => {
+      const gridEl = timeGridRef.current;
+      if (!gridEl) return;
+
+      const dx = e.clientX - dragState.originClientX;
+      const dy = e.clientY - dragState.originClientY;
+      const movedEnough = dragState.hasMoved || Math.hypot(dx, dy) >= 4;
+      if (!movedEnough) return;
+
+      const rect = gridEl.getBoundingClientRect();
+      const relY = e.clientY - rect.top;
+      const rawMinutesAtCursor = (relY / HOUR_HEIGHT) * 60;
+
+      if (dragState.mode === 'move') {
+        const colsLeft = rect.left + TIME_GUTTER_PX;
+        const colsWidth = Math.max(1, rect.width - TIME_GUTTER_PX);
+        const colRatio = (e.clientX - colsLeft) / colsWidth;
+        const dayIdx = Math.max(
+          0,
+          Math.min(visibleDays.length - 1, Math.floor(colRatio * visibleDays.length))
+        );
+
+        const unsnappedStart = rawMinutesAtCursor - dragState.grabOffsetMinutes;
+        const maxStart = 24 * 60 - SNAP_MINUTES;
+        const snappedStart = Math.max(0, Math.min(maxStart, snapTo10Min(unsnappedStart)));
+
+        setDragState((prev) =>
+          prev
+            ? {
+                ...prev,
+                hasMoved: true,
+                currentDayIndex: dayIdx,
+                currentStartMinutes: snappedStart,
+              }
+            : null
+        );
+      } else {
+        // Resize bottom edge in 10-minute increments
+        const unsnappedEnd = rawMinutesAtCursor;
+        const snappedEnd = Math.max(
+          dragState.origStartMinutes + SNAP_MINUTES,
+          Math.min(24 * 60, snapTo10Min(unsnappedEnd))
+        );
+        const newDuration = snappedEnd - dragState.origStartMinutes;
+        setDragState((prev) =>
+          prev
+            ? {
+                ...prev,
+                hasMoved: true,
+                currentDurationMinutes: newDuration,
+              }
+            : null
+        );
+      }
+    };
+
+    const onPointerUp = () => {
+      const finished = dragState;
+      setDragState(null);
+      if (!finished) return;
+
+      if (!finished.hasMoved) {
+        // Treated as clean click -> select event in right inspector!
+        selectEventForInspector(finished.event);
+        return;
+      }
+
+      const targetDay = visibleDays[finished.currentDayIndex];
+      if (!targetDay) return;
+
+      const newStart = new Date(targetDay);
+      newStart.setHours(
+        Math.floor(finished.currentStartMinutes / 60),
+        finished.currentStartMinutes % 60,
+        0,
+        0
+      );
+      const newEnd = new Date(
+        newStart.getTime() + finished.currentDurationMinutes * 60_000
+      );
+
+      // Optimistic local state update so card stays right where dropped without flicker
+      const shadowIds = new Set(finished.event.blockedShadows.map((s) => s.id));
+      setEvents((prev) =>
+        prev.map((item) => {
+          if (item.id === finished.event.id || shadowIds.has(item.id)) {
+            return {
+              ...item,
+              start: { ...item.start, dateTime: newStart.toISOString() },
+              end: { ...item.end, dateTime: newEnd.toISOString() },
+            };
+          }
+          return item;
+        })
+      );
+
+      const toLocalDateTime = (dt: Date) =>
+        `${toYmd(dt)}T${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+
+      void Promise.all([
+        onCreateOrUpdateEvent({
+          accountId: finished.event.accountId,
+          calendarId: finished.event.calendarId,
+          eventId: finished.event.id,
+          payload: {
+            summary: finished.event.summary || '(Sem título)',
+            description: finished.event.description,
+            location: finished.event.location,
+            allDay: false,
+            startLocal: toLocalDateTime(newStart),
+            endLocal: toLocalDateTime(newEnd),
+          },
+        }),
+        ...finished.event.blockedShadows.map((shadow) =>
+          onCreateOrUpdateEvent({
+            accountId: shadow.accountId,
+            calendarId: shadow.calendarId,
+            eventId: shadow.id,
+            payload: {
+              summary: shadow.summary || 'Busy',
+              description: shadow.description,
+              location: shadow.location,
+              allDay: false,
+              startLocal: toLocalDateTime(newStart),
+              endLocal: toLocalDateTime(newEnd),
+              transparency: shadow.transparency ?? 'opaque',
+              visibility: shadow.visibility ?? 'private',
+              colorId: shadow.colorId ?? '8',
+              blockedFromEventId: finished.event.id,
+            },
+          }).catch(() => undefined)
+        ),
+      ]).then(() => setRefreshNonce((n) => n + 1));
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [dragState, visibleDays, editingEvent]);
+
+  // Drag-to-create ghost block on empty grid slots (Notion Calendar style)
+  useEffect(() => {
+    if (!createDrag) return;
+
+    const onPointerMove = (e: PointerEvent) => {
+      const gridEl = timeGridRef.current;
+      if (!gridEl) return;
+      const rect = gridEl.getBoundingClientRect();
+      const rawMins = ((e.clientY - rect.top) / HOUR_HEIGHT) * 60;
+      const snapped = Math.max(0, Math.min(24 * 60, snapTo10Min(rawMins)));
+      const moved = createDrag.hasDragged || Math.abs(e.clientY - createDrag.originClientY) >= 8;
+      if (!moved) return;
+      setCreateDrag((prev) => (prev ? { ...prev, currentMinutes: snapped, hasDragged: true } : null));
+    };
+
+    const onPointerUp = () => {
+      if (createDrag.hasDragged) {
+        suppressNextColClickRef.current = true;
+        const startMins = Math.min(createDrag.anchorMinutes, createDrag.currentMinutes);
+        const durMins = Math.max(20, Math.abs(createDrag.currentMinutes - createDrag.anchorMinutes));
+        openNewEventAtMinutes(createDrag.day, startMins, durMins);
+      }
+      setCreateDrag(null);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [createDrag]);
+
+  const startCardDrag = (
+    evt: React.PointerEvent,
+    ev: DisplayCalendarEvent,
+    dayIndex: number,
+    mode: 'move' | 'resize'
+  ) => {
+    if (evt.button !== 0 || !ev.start.dateTime) return;
+    evt.stopPropagation();
+
+    const s = new Date(ev.start.dateTime);
+    const e = ev.end.dateTime
+      ? new Date(ev.end.dateTime)
+      : new Date(s.getTime() + 45 * 60_000);
+    const startMins = s.getHours() * 60 + s.getMinutes();
+    const durMins = Math.max(
+      SNAP_MINUTES,
+      Math.round((e.getTime() - s.getTime()) / 60_000)
+    );
+
+    const gridRect = timeGridRef.current?.getBoundingClientRect();
+    const cursorMins = gridRect
+      ? ((evt.clientY - gridRect.top) / HOUR_HEIGHT) * 60
+      : startMins;
+    const grabOffset = Math.max(0, Math.min(durMins, cursorMins - startMins));
+
+    setDragState({
+      mode,
+      event: ev,
+      originClientX: evt.clientX,
+      originClientY: evt.clientY,
+      grabOffsetMinutes: grabOffset,
+      origStartMinutes: startMins,
+      origDurationMinutes: durMins,
+      currentDayIndex: dayIndex,
+      currentStartMinutes: startMins,
+      currentDurationMinutes: durMins,
+      hasMoved: false,
+    });
+  };
+
   const miniMonthDays = useMemo(() => {
     const first = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1);
     const start = startOfWeek(first);
@@ -179,35 +629,44 @@ export function CalendarModule({
     }).format(anchorDate);
   }, [viewMode, anchorDate]);
 
-  const openNewEventAt = (day: Date, hour = 9) => {
-    const d = new Date(day);
-    d.setHours(hour, 0, 0, 0);
-    const local = `${toYmd(d)}T${String(hour).padStart(2, '0')}:00`;
+  const openNewEventAtMinutes = (day: Date, totalMinutes = 9 * 60, durationMinutes = 60) => {
+    const clamped = Math.max(0, Math.min(23 * 60 + 50, snapTo10Min(totalMinutes)));
+    const h = Math.floor(clamped / 60);
+    const m = clamped % 60;
+    const local = `${toYmd(day)}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    setPreviewSlot(null);
+    setSelectedEventId(null);
     setEditingEvent(null);
     setDraftDateTimeLocal(local);
-    setEventDialogOpen(true);
+    setDraftDurationMinutes(durationMinutes);
+    setInspectorMode('create');
+    setPanelOpen(true);
   };
 
-  const handleSaveAndRefresh = async (params: {
-    accountId: string;
-    calendarId: string;
-    eventId?: string;
-    payload: CalendarEventPayload;
-  }) => {
-    await onCreateOrUpdateEvent(params);
-    setRefreshNonce((n) => n + 1);
-  };
-
-  const handleDeleteAndRefresh = async (ev: GoogleCalendarEventItem) => {
-    await onDeleteEvent(ev);
-    setRefreshNonce((n) => n + 1);
-  };
+  const todayEvents = useMemo(() => {
+    const todayYmd = toYmd(today);
+    return displayEvents
+      .filter((ev) => {
+        if (ev.start.dateTime) return isSameDay(new Date(ev.start.dateTime), today);
+        if (ev.start.date) {
+          const e = ev.end.date || ev.start.date;
+          return todayYmd >= ev.start.date && todayYmd < e;
+        }
+        return false;
+      })
+      .sort((a, b) => {
+        const ta = a.start.dateTime ? new Date(a.start.dateTime).getTime() : 0;
+        const tb = b.start.dateTime ? new Date(b.start.dateTime).getTime() : 0;
+        return ta - tb;
+      });
+  }, [displayEvents, today]);
 
   const nowMinutes = today.getHours() * 60 + today.getMinutes();
   const nowTopPx = (nowMinutes / 60) * HOUR_HEIGHT;
+  const gridColsTemplate = `${TIME_GUTTER_PX}px repeat(${visibleDays.length}, minmax(0, 1fr))`;
 
   return (
-    <div className="workspace-layout">
+    <div className={`workspace-layout cal-workspace ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}>
       <div
         className={`sidebar-backdrop ${sidebarOpen ? 'is-open' : ''}`}
         onClick={() => setSidebarOpen(false)}
@@ -296,23 +755,10 @@ export function CalendarModule({
           {!hasGoogleClientId && (
             <div className="cal-connect-box">
               <p className="hint-text" style={{ margin: '0 0 0.5rem' }}>
-                Configure o Google OAuth Client ID (ou <code>VITE_GOOGLE_CLIENT_ID</code>) para entrar com suas contas Google.
+                Configure <code>VITE_GOOGLE_CLIENT_ID</code> no <code>.env</code>.
               </p>
               <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-                <Settings size={13} /> Configurar Client ID
-              </button>
-            </div>
-          )}
-
-          {hasGoogleClientId && accounts.length === 0 && (
-            <div className="cal-connect-box">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                style={{ width: '100%' }}
-                onClick={() => void onConnectAccount()}
-              >
-                <UserPlus size={14} /> Entrar com Google
+                <Settings size={13} /> Configurações
               </button>
             </div>
           )}
@@ -324,13 +770,7 @@ export function CalendarModule({
                 <div key={acc.id} className="cal-account-block">
                   <div className="cal-account-header">
                     <div className="cal-account-user">
-                      {acc.picture ? (
-                        <img src={acc.picture} alt="" className="cal-avatar" />
-                      ) : (
-                        <span className="cal-avatar-fallback">
-                          {(acc.name || acc.email)[0]?.toUpperCase()}
-                        </span>
-                      )}
+                      <AvatarImg src={acc.picture} name={acc.name || acc.email} />
                       <div className="cal-account-meta">
                         <strong className="cal-account-email">{acc.email}</strong>
                         {expired && (
@@ -356,7 +796,7 @@ export function CalendarModule({
                   </div>
 
                   <div className="cal-list-checks">
-                    {acc.calendars.map((cal) => {
+                    {sortCalendarsAlphabetically(acc.calendars).map((cal) => {
                       const checked = acc.visibleCalendarIds.includes(cal.id);
                       return (
                         <label key={cal.id} className="cal-check-row">
@@ -378,184 +818,309 @@ export function CalendarModule({
         </section>
       </aside>
 
-      <div className="main-pane">
-        <header className="topbar">
-          <div className="topbar-left">
-            <button
-              type="button"
-              className="btn btn-sm mobile-menu-btn"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Abrir calendários"
-            >
-              <Menu size={16} />
-            </button>
-            <button type="button" className="btn btn-sm" onClick={() => setAnchorDate(new Date())}>
-              Hoje
-            </button>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+      <div className={`cal-main-split ${panelOpen ? 'has-inspector' : ''}`}>
+        <div className="main-pane">
+          <header className="topbar">
+            <div className="topbar-left">
               <button
                 type="button"
-                className="icon-btn"
-                onClick={() => shiftPeriod(-1)}
-                aria-label="Período anterior"
+                className="btn btn-sm sidebar-toggle-btn"
+                style={{ height: '32px', minHeight: '32px', width: '32px', padding: 0, justifyContent: 'center' }}
+                onClick={() => {
+                  if (window.innerWidth <= 900) {
+                    setSidebarOpen((v) => !v);
+                  } else {
+                    setSidebarCollapsed((v) => !v);
+                  }
+                }}
+                title="Mostrar/ocultar barra lateral"
+                aria-label="Mostrar/ocultar barra lateral"
               >
-                <ChevronLeft size={16} />
+                <PanelLeft size={16} />
               </button>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => shiftPeriod(1)}
-                aria-label="Próximo período"
-              >
-                <ChevronRight size={16} />
+              <button type="button" className="btn btn-sm" onClick={() => setAnchorDate(new Date())}>
+                Hoje
               </button>
-            </div>
-            <h1 className="cal-header-title">{headerTitle}</h1>
-          </div>
-
-          <div className="topbar-right">
-            <div className="cal-view-switch" role="group" aria-label="Modo de visualização">
-              {(
-                [
-                  { id: 'day', label: 'Dia' },
-                  { id: 'week', label: 'Semana' },
-                  { id: 'month', label: 'Mês' },
-                ] as const
-              ).map((m) => (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
                 <button
-                  key={m.id}
                   type="button"
-                  className={`btn btn-sm ${viewMode === m.id ? 'btn-primary' : 'btn-ghost'}`}
-                  onClick={() => setViewMode(m.id)}
+                  className="icon-btn"
+                  onClick={() => shiftPeriod(-1)}
+                  aria-label="Período anterior"
                 >
-                  {m.label}
+                  <ChevronLeft size={16} />
                 </button>
-              ))}
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => shiftPeriod(1)}
+                  aria-label="Próximo período"
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+              <h1 className="cal-header-title">{headerTitle}</h1>
             </div>
 
-            {accounts.length > 0 && (
+            <div className="topbar-right">
+              <div className="cal-view-switch" role="group" aria-label="Modo de visualização">
+                {(
+                  [
+                    { id: 'day', label: 'Dia' },
+                    { id: 'week', label: 'Semana' },
+                    { id: 'month', label: 'Mês' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`btn btn-sm ${viewMode === m.id ? 'btn-primary' : 'btn-ghost'}`}
+                    onClick={() => setViewMode(m.id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              {accounts.length > 0 && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => {
+                    onRefreshAccounts?.();
+                    setRefreshNonce((n) => n + 1);
+                  }}
+                  title="Sincronizar eventos"
+                  aria-label="Sincronizar eventos"
+                >
+                  <RefreshCw size={15} className={loadingEvents ? 'spin' : ''} />
+                </button>
+              )}
+
               <button
                 type="button"
-                className="icon-btn"
-                onClick={() => setRefreshNonce((n) => n + 1)}
-                title="Sincronizar eventos"
-                aria-label="Sincronizar eventos"
+                className={`icon-btn ${panelOpen ? 'is-active' : ''}`}
+                onClick={() => setPanelOpen((v) => !v)}
+                title="Alternar painel lateral (])"
+                aria-label="Alternar painel lateral"
               >
-                <RefreshCw size={15} className={loadingEvents ? 'spin' : ''} />
+                <PanelRight size={16} />
               </button>
-            )}
-
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => {
-                if (accounts.length === 0) {
-                  void onConnectAccount();
-                } else {
-                  openNewEventAt(anchorDate, 9);
-                }
-              }}
-            >
-              <Plus size={15} /> Novo evento
-            </button>
-          </div>
-        </header>
-
-        {(viewMode === 'week' || viewMode === 'day') && (
-          <div className="cal-grid-wrap">
-            <div
-              className="cal-days-header"
-              style={{
-                gridTemplateColumns: `54px repeat(${visibleDays.length}, minmax(0, 1fr))`,
-              }}
-            >
-              <div className="cal-tz-cell">GMT-3</div>
-              {visibleDays.map((day) => {
-                const isTod = isSameDay(day, today);
-                return (
-                  <div
-                    key={day.toISOString()}
-                    className={`cal-day-head ${isTod ? 'is-today' : ''}`}
-                  >
-                    <span className="cal-day-wd">{WEEKDAY_NAMES[day.getDay()]}</span>
-                    <span className="cal-day-num">{day.getDate()}</span>
-                  </div>
-                );
-              })}
             </div>
+          </header>
 
-            <div
-              className="cal-allday-row"
-              style={{
-                gridTemplateColumns: `54px repeat(${visibleDays.length}, minmax(0, 1fr))`,
-              }}
-            >
-              <div className="cal-allday-label">Dia todo</div>
-              {visibleDays.map((day) => {
-                const dayYmd = toYmd(day);
-                const dayAllDayEvents = events.filter((ev) => {
-                  if (!ev.start.date || ev.start.dateTime) return false;
-                  const s = ev.start.date;
-                  const e = ev.end.date || s;
-                  return dayYmd >= s && dayYmd < e;
-                });
-
-                return (
-                  <div key={day.toISOString()} className="cal-allday-cell">
-                    {dayAllDayEvents.map((ev) => (
-                      <button
-                        key={ev.id}
-                        type="button"
-                        className="cal-allday-chip"
-                        style={{
-                          borderLeftColor: ev.calendarColor || 'var(--notion-blue)',
-                        }}
-                        onClick={() => {
-                          setEditingEvent(ev);
-                          setEventDialogOpen(true);
-                        }}
-                      >
-                        {ev.summary}
-                      </button>
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-
+          {/* WEEK or DAY VIEW — Unified scroll container so column borders ALWAYS align 100% */}
+          {(viewMode === 'week' || viewMode === 'day') && (
             <div className="cal-time-scroll" ref={gridScrollRef}>
+              {/* Sticky Header + All-day inside the SAME scroll container -> zero scrollbar shift! */}
+              <div className="cal-sticky-header">
+                <div
+                  className="cal-days-header"
+                  style={{ gridTemplateColumns: gridColsTemplate }}
+                >
+                  <div className="cal-tz-cell">GMT-3</div>
+                  {visibleDays.map((day) => {
+                    const isTod = isSameDay(day, today);
+                    return (
+                      <div
+                        key={day.toISOString()}
+                        className={`cal-day-head ${isTod ? 'is-today' : ''}`}
+                      >
+                        <span className="cal-day-wd">{WEEKDAY_NAMES[day.getDay()]}</span>
+                        <span className="cal-day-num">{day.getDate()}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div
+                  className="cal-allday-row"
+                  style={{ gridTemplateColumns: gridColsTemplate }}
+                >
+                  <div className="cal-allday-label">Dia todo</div>
+                  {visibleDays.map((day) => {
+                    const dayYmd = toYmd(day);
+                    const dayAllDayEvents = displayEvents.filter((ev) => {
+                      if (!ev.start.date || ev.start.dateTime) return false;
+                      const s = ev.start.date;
+                      const e = ev.end.date || s;
+                      return dayYmd >= s && dayYmd < e;
+                    });
+
+                    return (
+                      <div key={day.toISOString()} className="cal-allday-cell">
+                        {dayAllDayEvents.map((ev) => {
+                          const itemColor = resolveEventColor(ev);
+                          const blockedColors = getBlockedStripeColors(ev);
+                          const isSelected = selectedEventId === ev.id;
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              className={`cal-allday-chip ${isSelected ? 'is-selected' : ''}`}
+                              style={{
+                                borderColor: isSelected
+                                  ? itemColor
+                                  : `color-mix(in srgb, ${itemColor} 38%, transparent)`,
+                                borderLeftColor: itemColor,
+                                backgroundColor: isSelected
+                                  ? itemColor
+                                  : `color-mix(in srgb, ${itemColor} 24%, var(--bg-surface))`,
+                                ...(isSelected ? { color: '#fff' } : {}),
+                              }}
+                              onClick={() => selectEventForInspector(ev)}
+                            >
+                              {blockedColors.length > 0 && (
+                                <span className="cal-blocked-stripes" aria-hidden="true">
+                                  {blockedColors.map((bc) => (
+                                    <span key={bc} style={{ backgroundColor: bc }} />
+                                  ))}
+                                </span>
+                              )}
+                              <span>{ev.summary}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 00h–23h Grid */}
               <div
-                className="cal-time-grid"
+                ref={timeGridRef}
+                className={`cal-time-grid ${dragState?.hasMoved ? 'is-dragging' : ''}`}
                 style={{
-                  gridTemplateColumns: `54px repeat(${visibleDays.length}, minmax(0, 1fr))`,
+                  gridTemplateColumns: gridColsTemplate,
                   height: `${24 * HOUR_HEIGHT}px`,
                 }}
               >
                 <div className="cal-hours-col">
                   {HOURS.map((h) => (
                     <div key={h} className="cal-hour-cell" style={{ height: `${HOUR_HEIGHT}px` }}>
-                      <span>{String(h).padStart(2, '0')}:00</span>
+                      <span>{h === 0 ? '' : `${String(h).padStart(2, '0')}:00`}</span>
                     </div>
                   ))}
                 </div>
 
-                {visibleDays.map((day) => {
+                {visibleDays.map((day, dayIdx) => {
                   const isTod = isSameDay(day, today);
-                  const dayTimedEvents = events.filter((ev) => {
+                  const dayTimedEvents = displayEvents.filter((ev) => {
                     if (!ev.start.dateTime) return false;
+                    // While actively dragging an event across days, render it in its live target day!
+                    if (dragState?.hasMoved && dragState.event.id === ev.id) {
+                      return dragState.currentDayIndex === dayIdx;
+                    }
                     return isSameDay(new Date(ev.start.dateTime), day);
                   });
 
+                  const layoutInput = dayTimedEvents.map((ev) => {
+                    const isDragged = dragState?.hasMoved && dragState.event.id === ev.id;
+                    if (isDragged && dragState) {
+                      return {
+                        id: ev.id,
+                        startMinutes: dragState.currentStartMinutes,
+                        endMinutes:
+                          dragState.currentStartMinutes + dragState.currentDurationMinutes,
+                      };
+                    }
+                    const s = new Date(ev.start.dateTime!);
+                    const e = ev.end.dateTime
+                      ? new Date(ev.end.dateTime)
+                      : new Date(s.getTime() + 45 * 60_000);
+                    const startMinutes = s.getHours() * 60 + s.getMinutes();
+                    const dur = Math.max(
+                      SNAP_MINUTES,
+                      Math.round((e.getTime() - s.getTime()) / 60_000)
+                    );
+                    return { id: ev.id, startMinutes, endMinutes: startMinutes + dur };
+                  });
+                  const layoutMap = layoutOverlappingEvents(layoutInput);
+
+                  const dayYmd = toYmd(day);
+                  let ghostStartMins: number | null = null;
+                  let ghostDurMins = 60;
+                  let ghostIsPreview = false;
+
+                  if (createDrag && createDrag.dayYmd === dayYmd && createDrag.hasDragged) {
+                    ghostStartMins = Math.min(createDrag.anchorMinutes, createDrag.currentMinutes);
+                    ghostDurMins = Math.max(20, Math.abs(createDrag.currentMinutes - createDrag.anchorMinutes));
+                  } else if (
+                    inspectorMode === 'create' &&
+                    draftDateTimeLocal &&
+                    draftDateTimeLocal.startsWith(dayYmd)
+                  ) {
+                    const [, tStr = '09:00'] = draftDateTimeLocal.split('T');
+                    const [gh, gm] = tStr.split(':').map(Number);
+                    ghostStartMins = (gh || 0) * 60 + (gm || 0);
+                    ghostDurMins = draftDurationMinutes;
+                  } else if (previewSlot && previewSlot.dayYmd === dayYmd) {
+                    ghostStartMins = previewSlot.startMinutes;
+                    ghostDurMins = previewSlot.durationMinutes;
+                    ghostIsPreview = true;
+                  }
+
                   return (
-                    <div key={day.toISOString()} className="cal-day-col">
+                    <div
+                      key={day.toISOString()}
+                      className="cal-day-col"
+                      onPointerDown={(evt) => {
+                        if (evt.button !== 0) return;
+                        if ((evt.target as HTMLElement).closest('.cal-event-block, .cal-draft-block')) {
+                          return;
+                        }
+                        const rect = evt.currentTarget.getBoundingClientRect();
+                        const rawMins = ((evt.clientY - rect.top) / HOUR_HEIGHT) * 60;
+                        const snapped = Math.max(0, Math.min(23 * 60 + 50, snapTo10Min(rawMins)));
+                        setCreateDrag({
+                          day,
+                          dayYmd,
+                          anchorMinutes: snapped,
+                          currentMinutes: Math.min(24 * 60, snapped + 60),
+                          originClientY: evt.clientY,
+                          hasDragged: false,
+                        });
+                      }}
+                      onClick={(evt) => {
+                        if ((evt.target as HTMLElement).closest('.cal-event-block, .cal-draft-block')) {
+                          return;
+                        }
+                        if (suppressNextColClickRef.current) {
+                          suppressNextColClickRef.current = false;
+                          return;
+                        }
+                        if (dragState?.hasMoved) return;
+                        if (selectedEventId || inspectorMode !== 'idle') {
+                          setSelectedEventId(null);
+                          setEditingEvent(null);
+                          setInspectorMode('idle');
+                          setPreviewSlot(null);
+                          return;
+                        }
+                        const rect = evt.currentTarget.getBoundingClientRect();
+                        const clickMins = Math.max(
+                          0,
+                          Math.min(23 * 60 + 40, snapTo10Min(((evt.clientY - rect.top) / HOUR_HEIGHT) * 60))
+                        );
+                        setPreviewSlot({
+                          dayYmd,
+                          startMinutes: clickMins,
+                          durationMinutes: 60,
+                        });
+                      }}
+                      onDoubleClick={(evt) => {
+                        if ((evt.target as HTMLElement).closest('.cal-event-block')) return;
+                        const rect = evt.currentTarget.getBoundingClientRect();
+                        const clickMins = ((evt.clientY - rect.top) / HOUR_HEIGHT) * 60;
+                        openNewEventAtMinutes(day, clickMins, 60);
+                      }}
+                    >
                       {HOURS.map((h) => (
-                        <button
+                        <div
                           key={h}
-                          type="button"
-                          className="cal-hour-slot"
+                          className="cal-hour-line-cell"
                           style={{ height: `${HOUR_HEIGHT}px` }}
-                          aria-label={`Criar evento em ${toYmd(day)} às ${h}:00`}
-                          onClick={() => openNewEventAt(day, h)}
                         />
                       ))}
 
@@ -569,40 +1134,160 @@ export function CalendarModule({
                         </div>
                       )}
 
+                      {ghostStartMins !== null && (
+                        <div
+                          className="cal-event-block cal-draft-block"
+                          style={{
+                            top: `${(ghostStartMins / 60) * HOUR_HEIGHT}px`,
+                            height: `${Math.max(18, (ghostDurMins / 60) * HOUR_HEIGHT - 2)}px`,
+                            left: '3px',
+                            width: 'calc(100% - 6px)',
+                            zIndex: 35,
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (ghostIsPreview && previewSlot) {
+                              openNewEventAtMinutes(
+                                day,
+                                previewSlot.startMinutes,
+                                previewSlot.durationMinutes
+                              );
+                            }
+                          }}
+                        >
+                          <span className="cal-event-title">(Novo evento)</span>
+                          {ghostDurMins >= 30 && (
+                            <span className="cal-event-time">
+                              {formatMinutesHm(ghostStartMins)}–{formatMinutesHm(ghostStartMins + ghostDurMins)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
                       {dayTimedEvents.map((ev) => {
+                        const isDragged = dragState?.hasMoved && dragState.event.id === ev.id;
                         const s = new Date(ev.start.dateTime!);
                         const e = ev.end.dateTime
                           ? new Date(ev.end.dateTime)
                           : new Date(s.getTime() + 45 * 60_000);
-                        const startMins = s.getHours() * 60 + s.getMinutes();
-                        const durMins = Math.max(
-                          25,
-                          Math.round((e.getTime() - s.getTime()) / 60_000)
-                        );
+
+                        const startMins =
+                          isDragged && dragState
+                            ? dragState.currentStartMinutes
+                            : s.getHours() * 60 + s.getMinutes();
+                        const durMins =
+                          isDragged && dragState
+                            ? dragState.currentDurationMinutes
+                            : Math.max(
+                                SNAP_MINUTES,
+                                Math.round((e.getTime() - s.getTime()) / 60_000)
+                              );
+
                         const topPx = (startMins / 60) * HOUR_HEIGHT;
-                        const heightPx = Math.max(22, (durMins / 60) * HOUR_HEIGHT - 2);
+                        // Clamp so blocks never overflow past 24:00 (end of the grid)
+                        const visibleDur = Math.max(SNAP_MINUTES, Math.min(durMins, 24 * 60 - startMins));
+                        const heightPx = Math.max(18, (visibleDur / 60) * HOUR_HEIGHT - 1);
+                        const itemColor = resolveEventColor(ev);
+                        const blockedColors = getBlockedStripeColors(ev);
+                        const extraLeftPad = blockedColors.length > 0 ? 4 + blockedColors.length * 4 : 0;
+                        const pos = layoutMap.get(ev.id) ?? {
+                          leftPercent: 0,
+                          widthPercent: 100,
+                          zIndex: 2,
+                        };
+                        const isSelected = selectedEventId === ev.id || isDragged;
+                        const startOnlyText = formatMinutesHm(startMins);
+                        const fullRangeText = `${startOnlyText}–${formatMinutesHm(
+                          startMins + durMins
+                        )}`;
+
+                        // Point 3: Small cards (<= 45 min) show ONLY name and start time!
+                        const isSmallCard = durMins <= 45;
+
+                        // RSVP / availability visual state (Notion Calendar style)
+                        const selfAtt = ev.attendees?.find(
+                          (a) => a.self || a.email?.toLowerCase() === ev.accountEmail.toLowerCase()
+                        );
+                        const rsvp = selfAtt?.responseStatus;
+                        const availClass =
+                          rsvp === 'declined'
+                            ? 'is-declined'
+                            : rsvp === 'tentative'
+                              ? 'is-tentative'
+                              : rsvp === 'needsAction'
+                                ? 'is-pending'
+                                : ev.transparency === 'transparent'
+                                  ? 'is-free'
+                                  : '';
+                        const softBg = availClass !== '' && availClass !== 'is-declined';
 
                         return (
-                          <button
+                          <div
                             key={ev.id}
-                            type="button"
-                            className="cal-timed-event"
+                            role="button"
+                            tabIndex={0}
+                            onPointerDown={(pEvt) => startCardDrag(pEvt, ev, dayIdx, 'move')}
+                            onClick={(cEvt) => cEvt.stopPropagation()}
+                            onKeyDown={(kEvt) => {
+                              if (kEvt.key === 'Enter') {
+                                kEvt.preventDefault();
+                                selectEventForInspector(ev);
+                              }
+                            }}
+                            className={`cal-timed-event ${isSelected ? 'is-selected' : ''} ${
+                              isSmallCard ? 'is-small' : ''
+                            } ${availClass}`}
                             style={{
                               top: `${topPx}px`,
                               height: `${heightPx}px`,
-                              borderLeftColor: ev.calendarColor || 'var(--notion-blue)',
-                            }}
-                            onClick={(evt) => {
-                              evt.stopPropagation();
-                              setEditingEvent(ev);
-                              setEventDialogOpen(true);
+                              left: isDragged ? '2px' : `calc(${pos.leftPercent}% + 2px)`,
+                              width: isDragged ? 'calc(100% - 4px)' : `calc(${pos.widthPercent}% - 4px)`,
+                              zIndex: isDragged ? 60 : isSelected ? 40 : pos.zIndex,
+                              ...(extraLeftPad ? { paddingInlineStart: `${extraLeftPad + 6}px` } : {}),
+                              borderColor: isSelected
+                                ? itemColor
+                                : `color-mix(in srgb, ${itemColor} 40%, transparent)`,
+                              borderLeftColor: itemColor,
+                              backgroundColor: isSelected
+                                ? itemColor
+                                : softBg
+                                  ? `color-mix(in srgb, ${itemColor} 9%, var(--bg-surface))`
+                                  : `color-mix(in srgb, ${itemColor} 28%, var(--bg-surface))`,
+                              ...(softBg && !isSelected ? { borderStyle: 'dashed' } : {}),
                             }}
                           >
-                            <span className="cal-timed-title">{ev.summary || '(Sem título)'}</span>
-                            <span className="cal-timed-time">
-                              {s.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </button>
+                            {blockedColors.length > 0 && (
+                              <span
+                                className="cal-card-blocked-bars"
+                                title={`Bloqueando ${ev.blockedShadows.length} calendário(s)`}
+                                aria-hidden="true"
+                              >
+                                {blockedColors.map((bc) => (
+                                  <span key={bc} style={{ backgroundColor: bc }} />
+                                ))}
+                              </span>
+                            )}
+                            {isSmallCard ? (
+                              <div className="cal-small-row">
+                                <span className="cal-timed-title">{ev.summary || '(Sem título)'}</span>
+                                <span className="cal-timed-time">{startOnlyText}</span>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="cal-timed-head">
+                                  <span className="cal-timed-title">{ev.summary || '(Sem título)'}</span>
+                                </div>
+                                <span className="cal-timed-time">{fullRangeText}</span>
+                              </>
+                            )}
+
+                            {/* Bottom 10-min resize handle */}
+                            <div
+                              className="cal-resize-handle"
+                              onPointerDown={(pEvt) => startCardDrag(pEvt, ev, dayIdx, 'resize')}
+                              title="Arraste para ajustar a duração (10 em 10 min)"
+                            />
+                          </div>
                         );
                       })}
                     </div>
@@ -610,89 +1295,107 @@ export function CalendarModule({
                 })}
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {viewMode === 'month' && (
-          <div className="cal-month-wrap">
-            <div className="cal-month-wd-row">
-              {WEEKDAY_NAMES.map((w) => (
-                <div key={w} className="cal-month-wd">{w}</div>
-              ))}
-            </div>
-            <div className="cal-month-grid">
-              {visibleDays.map((day) => {
-                const inMonth = day.getMonth() === anchorDate.getMonth();
-                const isTod = isSameDay(day, today);
-                const dayYmd = toYmd(day);
+          {viewMode === 'month' && (
+            <div className="cal-month-wrap">
+              <div className="cal-month-wd-row">
+                {WEEKDAY_NAMES.map((w) => (
+                  <div key={w} className="cal-month-wd">{w}</div>
+                ))}
+              </div>
+              <div className="cal-month-grid">
+                {visibleDays.map((day) => {
+                  const inMonth = day.getMonth() === anchorDate.getMonth();
+                  const isTod = isSameDay(day, today);
+                  const dayYmd = toYmd(day);
 
-                const dayEvents = events.filter((ev) => {
-                  if (ev.start.dateTime) {
-                    return isSameDay(new Date(ev.start.dateTime), day);
-                  }
-                  if (ev.start.date) {
-                    const e = ev.end.date || ev.start.date;
-                    return dayYmd >= ev.start.date && dayYmd < e;
-                  }
-                  return false;
-                });
+                  const dayEvents = displayEvents.filter((ev) => {
+                    if (ev.start.dateTime) {
+                      return isSameDay(new Date(ev.start.dateTime), day);
+                    }
+                    if (ev.start.date) {
+                      const e = ev.end.date || ev.start.date;
+                      return dayYmd >= ev.start.date && dayYmd < e;
+                    }
+                    return false;
+                  });
 
-                return (
-                  <div
-                    key={day.toISOString()}
-                    className={`cal-month-cell ${!inMonth ? 'is-outside' : ''} ${
-                      isTod ? 'is-today' : ''
-                    }`}
-                    onDoubleClick={() => openNewEventAt(day, 9)}
-                  >
-                    <div className="cal-month-cell-top">
-                      <span className="cal-month-day-num">{day.getDate()}</span>
-                      <button
-                        type="button"
-                        className="icon-btn cal-month-add-btn"
-                        aria-label={`Novo evento em ${dayYmd}`}
-                        onClick={() => openNewEventAt(day, 9)}
-                      >
-                        <Plus size={12} />
-                      </button>
-                    </div>
-
-                    <div className="cal-month-items">
-                      {dayEvents.slice(0, 4).map((ev) => (
+                  return (
+                    <div
+                      key={day.toISOString()}
+                      className={`cal-month-cell ${!inMonth ? 'is-outside' : ''} ${
+                        isTod ? 'is-today' : ''
+                      }`}
+                      onDoubleClick={() => openNewEventAtMinutes(day, 9 * 60)}
+                    >
+                      <div className="cal-month-cell-top">
+                        <span className="cal-month-day-num">{day.getDate()}</span>
                         <button
-                          key={ev.id}
                           type="button"
-                          className="cal-allday-chip"
-                          style={{ borderLeftColor: ev.calendarColor || 'var(--notion-blue)' }}
-                          onClick={() => {
-                            setEditingEvent(ev);
-                            setEventDialogOpen(true);
-                          }}
+                          className="icon-btn cal-month-add-btn"
+                          aria-label={`Novo evento em ${dayYmd}`}
+                          onClick={() => openNewEventAtMinutes(day, 9 * 60)}
                         >
-                          {ev.summary}
+                          <Plus size={12} />
                         </button>
-                      ))}
+                      </div>
+
+                      <div className="cal-month-items">
+                        {dayEvents.slice(0, 4).map((ev) => {
+                          const itemColor = resolveEventColor(ev);
+                          const startStr = ev.start.dateTime
+                            ? new Date(ev.start.dateTime).toLocaleTimeString('pt-BR', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })
+                            : '';
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              className="cal-allday-chip"
+                              style={{
+                                borderColor: `color-mix(in srgb, ${itemColor} 38%, transparent)`,
+                                borderLeftColor: itemColor,
+                                backgroundColor: `color-mix(in srgb, ${itemColor} 22%, var(--bg-surface))`,
+                              }}
+                              onClick={() => selectEventForInspector(ev)}
+                            >
+                              {startStr ? `${startStr} ` : ''}{ev.summary}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
+        </div>
+
+        {panelOpen && (
+          <EventInspectorPanel
+            mode={inspectorMode}
+            accounts={accounts}
+            todayEvents={todayEvents}
+            editingEvent={editingEvent}
+            draftDateTimeLocal={draftDateTimeLocal}
+            draftDurationMinutes={draftDurationMinutes}
+            onStartNewEvent={() => openNewEventAtMinutes(anchorDate, 9 * 60)}
+            onSelectEvent={selectEventForInspector}
+            onClearSelection={() => {
+              setSelectedEventId(null);
+              setEditingEvent(null);
+              setInspectorMode('idle');
+            }}
+            onCollapsePanel={() => setPanelOpen(false)}
+            onSaveEvent={handleSaveAndRefresh}
+            onDeleteEvent={handleDeleteAndRefresh}
+          />
         )}
       </div>
-
-      <EventDialog
-        open={eventDialogOpen}
-        accounts={accounts}
-        editingEvent={editingEvent}
-        initialDateTimeLocal={draftDateTimeLocal}
-        onClose={() => {
-          setEventDialogOpen(false);
-          setEditingEvent(null);
-        }}
-        onSaveEvent={handleSaveAndRefresh}
-        onDeleteEvent={handleDeleteAndRefresh}
-      />
     </div>
   );
 }

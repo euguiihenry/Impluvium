@@ -1,28 +1,39 @@
 import { useEffect, useState } from 'react';
 import {
   DEFAULT_PRIORITY_FILTERS,
+  DEFAULT_USER_CATEGORIES,
   type PriorityFilter,
   type PriorityTask,
   type TagColorKey,
   type TaskLabel,
+  type UserCategory,
 } from '../lib/priority';
 import type { AppSettings, ThemePreference } from '../components/SettingsDialog';
 import type { GoogleAccountConnection } from '../lib/googleCalendar';
+import type { OpenFinanceConnection } from '../lib/pluggy';
+
+export interface QuickNote {
+  id: string;
+  title: string;
+  body: string;
+  updatedAt: string;
+}
 
 const TASKS_STORAGE_KEY = 'calc-prioridade-tasks-v1';
 const FILTERS_STORAGE_KEY = 'calc-prioridade-filters-v1';
 const LABELS_STORAGE_KEY = 'calc-prioridade-labels-v1';
+const CATEGORIES_STORAGE_KEY = 'impluvium-categories-v1';
+const NOTES_STORAGE_KEY = 'hub-quick-notes-v1';
 const SETTINGS_STORAGE_KEY = 'calc-prioridade-settings-v1';
 const GOOGLE_ACCOUNTS_STORAGE_KEY = 'impluvium-google-accounts-v1';
 const THEME_STORAGE_KEY = 'calc-prioridade-color-scheme';
 
 const DEFAULT_SETTINGS: AppSettings = {
+  googleClientId: import.meta.env.VITE_GOOGLE_CLIENT_ID || '',
   todoistToken: '',
   todoistProjectId: '',
-  todoistAutoPush: false,
-  googleClientId: import.meta.env.VITE_GOOGLE_CLIENT_ID || '',
-  googleCalendarName: 'Ratio — Tarefas',
-  googleCalendarId: '',
+  pluggyClientId: '',
+  pluggyClientSecret: '',
 };
 
 const LABEL_COLOR_CYCLE: TagColorKey[] = [
@@ -63,13 +74,27 @@ export function usePriorityStore() {
     ])
   );
 
+  const [categories, setCategories] = useState<UserCategory[]>(() =>
+    loadJson<UserCategory[]>(CATEGORIES_STORAGE_KEY, DEFAULT_USER_CATEGORIES)
+  );
+
+  const [notes, setNotes] = useState<QuickNote[]>(() =>
+    loadJson<QuickNote[]>(NOTES_STORAGE_KEY, [
+      {
+        id: 'welcome-note',
+        title: 'Rascunho do dia',
+        body: 'Use este espaço estilo Notion para anotar observações de OCRs, IDs de chamados ou pautas de RDM.',
+        updatedAt: new Date().toISOString(),
+      },
+    ])
+  );
+
   const envClientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
 
   const [settings, setSettings] = useState<AppSettings>(() => {
     const saved = loadJson<Partial<AppSettings>>(SETTINGS_STORAGE_KEY, {});
     return {
       ...DEFAULT_SETTINGS,
-      ...saved,
       googleClientId: envClientId || saved.googleClientId || '',
     };
   });
@@ -77,6 +102,10 @@ export function usePriorityStore() {
   const [googleAccounts, setGoogleAccounts] = useState<GoogleAccountConnection[]>(() =>
     loadJson<GoogleAccountConnection[]>(GOOGLE_ACCOUNTS_STORAGE_KEY, [])
   );
+
+  const [openFinanceConnections, setOpenFinanceConnections] = useState<
+    OpenFinanceConnection[]
+  >([]);
 
   const [theme, setTheme] = useState<ThemePreference>(() => {
     try {
@@ -113,24 +142,53 @@ export function usePriorityStore() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+      localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(categories));
     } catch {
       // Ignore quota errors
     }
-  }, [settings]);
+  }, [categories]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(GOOGLE_ACCOUNTS_STORAGE_KEY, JSON.stringify(googleAccounts));
+      localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [notes]);
+
+  useEffect(() => {
+    try {
+      // Never persist user API secrets (Todoist / Pluggy) in localStorage;
+      // they live only in Supabase (RLS per user) and in memory while logged in.
+      localStorage.setItem(
+        SETTINGS_STORAGE_KEY,
+        JSON.stringify({ googleClientId: settings.googleClientId })
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }, [settings.googleClientId]);
+
+  useEffect(() => {
+    try {
+      // Never persist ephemeral Google OAuth access tokens in localStorage
+      const sanitized = googleAccounts.map((acc) => ({
+        ...acc,
+        accessToken: '',
+        expiresAt: 0,
+      }));
+      localStorage.setItem(GOOGLE_ACCOUNTS_STORAGE_KEY, JSON.stringify(sanitized));
     } catch {
       // Ignore quota errors
     }
   }, [googleAccounts]);
 
   useEffect(() => {
+    const scheme = theme === 'system' ? 'light dark' : theme;
+    document.documentElement.style.colorScheme = scheme;
     const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
     if (meta) {
-      meta.content = theme === 'system' ? 'light dark' : theme;
+      meta.content = scheme;
     }
     try {
       if (theme === 'system') localStorage.removeItem(THEME_STORAGE_KEY);
@@ -164,10 +222,16 @@ export function usePriorityStore() {
     setFilters,
     labels,
     setLabels,
+    categories,
+    setCategories,
+    notes,
+    setNotes,
     settings,
     setSettings,
     googleAccounts,
     setGoogleAccounts,
+    openFinanceConnections,
+    setOpenFinanceConnections,
     theme,
     setTheme,
     ensureLabelsExist,

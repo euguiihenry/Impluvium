@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Calendar, CheckCircle2, KeyRound, Palette, RefreshCw, X } from 'lucide-react';
+import { Cloud, CheckSquare, Landmark, LogOut, Palette, RefreshCw, X } from 'lucide-react';
 import { useModalDialog } from '../hooks/useModalDialog';
-import type { TodoistProject } from '../lib/todoist';
-import type { GoogleCalendarItem } from '../lib/googleCalendar';
+import { testPluggyCredentials } from '../lib/pluggy';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export interface AppSettings {
+  googleClientId: string;
   todoistToken: string;
   todoistProjectId: string;
-  todoistAutoPush: boolean;
-  googleClientId: string;
-  googleCalendarName: string;
-  googleCalendarId: string;
+  pluggyClientId: string;
+  pluggyClientSecret: string;
 }
 
 interface SettingsDialogProps {
@@ -22,11 +20,12 @@ interface SettingsDialogProps {
   onSaveSettings: (next: AppSettings) => void;
   theme: ThemePreference;
   onChangeTheme: (next: ThemePreference) => void;
-  todoistProjects: TodoistProject[];
-  onTestTodoist: (token: string) => Promise<TodoistProject[]>;
-  googleConnected: boolean;
-  googleCalendarSummary: string | null;
-  onConnectGoogleCalendar: (clientId: string, calendarName: string) => Promise<GoogleCalendarItem>;
+  userEmail?: string | null;
+  cloudStatus?: 'off' | 'syncing' | 'synced' | 'setup-needed';
+  cloudError?: string | null;
+  onSyncNow?: () => void;
+  onSyncTodoist?: (token: string) => Promise<void>;
+  onLogoff: () => void;
 }
 
 export function SettingsDialog({
@@ -36,54 +35,28 @@ export function SettingsDialog({
   onSaveSettings,
   theme,
   onChangeTheme,
-  todoistProjects,
-  onTestTodoist,
-  googleConnected,
-  googleCalendarSummary,
-  onConnectGoogleCalendar,
+  userEmail,
+  cloudStatus = 'off',
+  cloudError = null,
+  onSyncNow,
+  onSyncTodoist,
+  onLogoff,
 }: SettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<AppSettings>(settings);
-  const [testingTodoist, setTestingTodoist] = useState(false);
-  const [todoistStatus, setTodoistStatus] = useState<string | null>(null);
-  const [connectingGoogle, setConnectingGoogle] = useState(false);
-  const [googleStatus, setGoogleStatus] = useState<string | null>(null);
+  const [todoistTesting, setTodoistTesting] = useState(false);
+  const [pluggyTesting, setPluggyTesting] = useState(false);
+  const [pluggyTestStatus, setPluggyTestStatus] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     setDraft(settings);
+    setPluggyTestStatus(null);
   }, [settings, open]);
 
   useModalDialog(dialogRef, open, onClose);
-
-  const handleTestTodoist = async () => {
-    setTestingTodoist(true);
-    setTodoistStatus(null);
-    try {
-      const projects = await onTestTodoist(draft.todoistToken);
-      setTodoistStatus(`Conectado! ${projects.length} projeto(s) encontrado(s).`);
-      onSaveSettings(draft);
-    } catch (err) {
-      setTodoistStatus(err instanceof Error ? err.message : 'Erro ao conectar no Todoist.');
-    } finally {
-      setTestingTodoist(false);
-    }
-  };
-
-  const handleConnectGoogle = async () => {
-    setConnectingGoogle(true);
-    setGoogleStatus(null);
-    try {
-      const cal = await onConnectGoogleCalendar(draft.googleClientId, draft.googleCalendarName);
-      const updated = { ...draft, googleCalendarId: cal.id, googleCalendarName: cal.summary };
-      setDraft(updated);
-      onSaveSettings(updated);
-      setGoogleStatus(`Calendário pronto: "${cal.summary}"`);
-    } catch (err) {
-      setGoogleStatus(err instanceof Error ? err.message : 'Erro ao conectar no Google Calendar.');
-    } finally {
-      setConnectingGoogle(false);
-    }
-  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,7 +72,7 @@ export function SettingsDialog({
     >
       <form className="dialog-inner" onSubmit={handleSave}>
         <div className="dialog-header">
-          <h1 id="settings-dialog-title">Integrações & Preferências</h1>
+          <h1 id="settings-dialog-title">Configurações &amp; Preferências</h1>
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -110,132 +83,131 @@ export function SettingsDialog({
           </button>
         </div>
 
-        {/* Todoist */}
+        {/* Todoist Integration */}
         <section className="dialog-section">
           <h2>
-            <KeyRound size={17} /> Todoist (API v1)
+            <CheckSquare size={17} /> Integração Todoist (Ratio)
           </h2>
           <div className="field">
-            <label htmlFor="todoist-token">API Token do Todoist</label>
-            <input
-              id="todoist-token"
-              name="todoistToken"
-              type="password"
-              className="text-input"
-              placeholder="Cole seu API Token (Configurações -> Integrações -> Desenvolvedor)"
-              value={draft.todoistToken}
-              onChange={(e) => setDraft({ ...draft, todoistToken: e.target.value })}
-              autoComplete="off"
-            />
-          </div>
-
-          <div className="qty-stepper-row">
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={handleTestTodoist}
-              disabled={testingTodoist || !draft.todoistToken.trim()}
-            >
-              <RefreshCw size={14} />
-              {testingTodoist ? 'Conectando...' : 'Testar & Carregar Projetos'}
-            </button>
-            {todoistStatus && <span className="hint-text">{todoistStatus}</span>}
-          </div>
-
-          {todoistProjects.length > 0 && (
-            <div className="field">
-              <label htmlFor="todoist-project">Projeto padrão no Todoist</label>
-              <select
-                id="todoist-project"
+            <label htmlFor="todoist-api-token">API Token do Todoist</label>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+              <input
+                id="todoist-api-token"
+                name="todoistToken"
+                type="password"
                 className="text-input"
-                value={draft.todoistProjectId}
-                onChange={(e) => setDraft({ ...draft, todoistProjectId: e.target.value })}
-              >
-                <option value="">Caixa de Entrada (Inbox)</option>
-                {todoistProjects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+                placeholder="Cole seu API Token do Todoist"
+                value={draft.todoistToken}
+                onChange={(e) => setDraft({ ...draft, todoistToken: e.target.value })}
+              />
+              {onSyncTodoist && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={!draft.todoistToken.trim() || todoistTesting}
+                  onClick={() => {
+                    setTodoistTesting(true);
+                    void onSyncTodoist(draft.todoistToken.trim()).finally(() =>
+                      setTodoistTesting(false)
+                    );
+                  }}
+                >
+                  <RefreshCw size={14} /> {todoistTesting ? 'Sincronizando...' : 'Importar'}
+                </button>
+              )}
             </div>
-          )}
-
-          <label className="ocr-toggle-label">
-            <input
-              type="checkbox"
-              checked={draft.todoistAutoPush}
-              onChange={(e) => setDraft({ ...draft, todoistAutoPush: e.target.checked })}
-            />
-            Enviar automaticamente para o Todoist ao criar tarefa aqui
-          </label>
+          </div>
+          <span className="hint-text">
+            Encontre em Todoist → Configurações → Integrações → Desenvolvedor. Salvo na sua conta Supabase para importar labels e sincronizar tarefas do Ratio.
+          </span>
         </section>
 
-        {/* Google Calendar */}
+        {/* Pluggy / Open Finance Integration */}
         <section className="dialog-section">
           <h2>
-            <Calendar size={17} /> Google Calendar (Calendário Dedicado)
+            <Landmark size={17} /> Open Finance (Meu Pluggy)
           </h2>
           <div className="field">
-            <label htmlFor="google-client-id">Google OAuth Client ID (Web Application)</label>
+            <label htmlFor="pluggy-client-id">Pluggy Client ID</label>
             <input
-              id="google-client-id"
-              name="googleClientId"
+              id="pluggy-client-id"
+              name="pluggyClientId"
               type="text"
               className="text-input"
-              placeholder="123456789-xxxx.apps.googleusercontent.com"
-              value={draft.googleClientId}
-              onChange={(e) => setDraft({ ...draft, googleClientId: e.target.value })}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
+              placeholder="Cole seu Client ID do Meu Pluggy"
+              value={draft.pluggyClientId}
+              onChange={(e) => {
+                setPluggyTestStatus(null);
+                setDraft({ ...draft, pluggyClientId: e.target.value });
+              }}
             />
           </div>
-
           <div className="field">
-            <label htmlFor="google-cal-name">Nome do novo calendário</label>
-            <input
-              id="google-cal-name"
-              name="googleCalendarName"
-              type="text"
-              className="text-input"
-              value={draft.googleCalendarName}
-              onChange={(e) => setDraft({ ...draft, googleCalendarName: e.target.value })}
-            />
+            <label htmlFor="pluggy-client-secret">Pluggy Client Secret</label>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+              <input
+                id="pluggy-client-secret"
+                name="pluggyClientSecret"
+                type="password"
+                className="text-input"
+                placeholder="Cole seu Client Secret do Meu Pluggy"
+                value={draft.pluggyClientSecret}
+                onChange={(e) => {
+                  setPluggyTestStatus(null);
+                  setDraft({ ...draft, pluggyClientSecret: e.target.value });
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={
+                  !draft.pluggyClientId.trim() ||
+                  !draft.pluggyClientSecret.trim() ||
+                  pluggyTesting
+                }
+                onClick={() => {
+                  setPluggyTesting(true);
+                  setPluggyTestStatus(null);
+                  void testPluggyCredentials(
+                    draft.pluggyClientId.trim(),
+                    draft.pluggyClientSecret.trim()
+                  )
+                    .then(() => {
+                      setPluggyTestStatus({
+                        ok: true,
+                        text: 'Credenciais Pluggy validadas com sucesso!',
+                      });
+                    })
+                    .catch((err) => {
+                      setPluggyTestStatus({
+                        ok: false,
+                        text:
+                          err instanceof Error
+                            ? err.message
+                            : 'Erro ao validar credenciais Pluggy.',
+                      });
+                    })
+                    .finally(() => setPluggyTesting(false));
+                }}
+              >
+                <RefreshCw size={14} /> {pluggyTesting ? 'Testando...' : 'Testar'}
+              </button>
+            </div>
           </div>
-
-          <div className="qty-stepper-row">
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={handleConnectGoogle}
-              disabled={connectingGoogle || !draft.googleClientId.trim()}
+          {pluggyTestStatus && (
+            <span
+              className="hint-text"
+              style={{
+                color: pluggyTestStatus.ok ? 'var(--tier-low)' : 'var(--tier-critical)',
+                fontWeight: 600,
+              }}
             >
-              <CheckCircle2 size={14} />
-              {connectingGoogle
-                ? 'Autenticando...'
-                : googleConnected
-                  ? 'Reconectar / Garantir Calendário'
-                  : 'Conectar & Criar Calendário'}
-            </button>
-            {(googleStatus || googleCalendarSummary) && (
-              <span className="hint-text">
-                {googleStatus || `Conectado: ${googleCalendarSummary}`}
-              </span>
-            )}
-          </div>
-
-          <details>
-            <summary className="hint-text" style={{ cursor: 'pointer' }}>
-              Como gerar seu Google OAuth Client ID (1 minuto)
-            </summary>
-            <ol className="hint-text" style={{ paddingInlineStart: '1.2rem', margin: '0.4rem 0 0' }}>
-              <li>Acesse Google Cloud Console &gt; APIs e Serviços &gt; Biblioteca e ative a <strong>Google Calendar API</strong>.</li>
-              <li>Em Credenciais &gt; Criar Credenciais &gt; <strong>ID do cliente OAuth (Aplicativo da Web)</strong>.</li>
-              <li>Em <strong>Origens JavaScript autorizadas</strong>, adicione <code>{window.location.origin}</code>.</li>
-              <li>Cole o Client ID acima e clique em <em>Conectar &amp; Criar Calendário</em>.</li>
-            </ol>
-          </details>
+              {pluggyTestStatus.text}
+            </span>
+          )}
+          <span className="hint-text">
+            Cada usuário informa seu próprio Client ID e Client Secret (Meu Pluggy / Dashboard Pluggy). As credenciais e conexões Open Finance ficam salvas na sua conta Supabase.
+          </span>
         </section>
 
         {/* Theme */}
@@ -266,6 +238,56 @@ export function SettingsDialog({
               ))}
             </div>
           </fieldset>
+        </section>
+
+        {/* Session / Logoff & Cloud Sync */}
+        <section className="dialog-section">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <div>
+              <strong style={{ fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Cloud size={15} /> Sessão &amp; Nuvem Supabase
+              </strong>
+              <p className="hint-text" style={{ margin: '0.15rem 0 0' }}>
+                {userEmail ? `Conectado como ${userEmail}` : 'Conta Google conectada'}
+                {' • '}
+                {cloudStatus === 'synced'
+                  ? 'Sincronizado na nuvem'
+                  : cloudStatus === 'syncing'
+                    ? 'Sincronizando...'
+                    : cloudStatus === 'setup-needed'
+                      ? 'Execute supabase/schema.sql no SQL Editor para ativar o sync'
+                      : 'Modo local'}
+              </p>
+              {cloudStatus === 'setup-needed' && cloudError && (
+                <p className="hint-text" style={{ margin: '0.25rem 0 0', color: 'var(--danger)' }}>
+                  Detalhe: {cloudError}
+                </p>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              {onSyncNow && cloudStatus !== 'off' && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={onSyncNow}
+                  disabled={cloudStatus === 'syncing'}
+                >
+                  <RefreshCw size={14} /> Sincronizar
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
+                onClick={() => {
+                  dialogRef.current?.close();
+                  onLogoff();
+                }}
+              >
+                <LogOut size={14} /> Sair (Logoff)
+              </button>
+            </div>
+          </div>
         </section>
 
         <div className="dialog-footer">

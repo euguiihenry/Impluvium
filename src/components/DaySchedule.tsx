@@ -1,20 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { EventDetailCard } from './EventDetailCard';
 import {
   calculatePriority,
   type PriorityTask,
 } from '../lib/priority';
 import {
   listCalendarEventsForRange,
+  resolveEventColor,
   type GoogleAccountConnection,
   type GoogleCalendarEventItem,
 } from '../lib/googleCalendar';
+import { layoutOverlappingEvents } from '../lib/calendarLayout';
+import {
+  getBlockedStripeColors,
+  mergeBlockedEvents,
+  type DisplayCalendarEvent,
+} from '../lib/calendarBlocking';
 
 interface DayScheduleProps {
   tasks: PriorityTask[];
   accounts?: GoogleAccountConnection[];
   onScheduleNewTask: () => void;
   onSelectTask?: (task: PriorityTask) => void;
+  onOpenEventInCalendar?: (ev: DisplayCalendarEvent) => void;
+  onDayEventsChange?: (info: { selectedDay: Date; allDayEvents: DisplayCalendarEvent[] }) => void;
 }
 
 interface ScheduleBlock {
@@ -23,9 +33,12 @@ interface ScheduleBlock {
   startMinutes: number; // minutes from 00:00
   durationMinutes: number;
   tierClass: string;
+  accentColor?: string;
+  blockedColors?: string[];
   badgeText: string;
   source: 'task' | 'gcal';
   task?: PriorityTask;
+  gcalEvent?: DisplayCalendarEvent;
 }
 
 const START_HOUR = 0;
@@ -66,10 +79,13 @@ export function DaySchedule({
   accounts = [],
   onScheduleNewTask,
   onSelectTask,
+  onOpenEventInCalendar,
+  onDayEventsChange,
 }: DayScheduleProps) {
   const [selectedDay, setSelectedDay] = useState<Date>(() => new Date());
   const [now, setNow] = useState<Date>(() => new Date());
   const [gcalEvents, setGcalEvents] = useState<GoogleCalendarEventItem[]>([]);
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -107,6 +123,21 @@ export function DaySchedule({
     };
   }, [accounts, selectedDay]);
 
+  useEffect(() => {
+    if (!onDayEventsChange) return;
+    const ymd = `${selectedDay.getFullYear()}-${String(selectedDay.getMonth() + 1).padStart(2, '0')}-${String(selectedDay.getDate()).padStart(2, '0')}`;
+    const rawAllDay = gcalEvents.filter((ev) => {
+      if (ev.start?.dateTime || !ev.start?.date) return false;
+      const startD = ev.start.date;
+      const endD = ev.end?.date || startD;
+      return endD > startD ? ymd >= startD && ymd < endD : ymd === startD;
+    });
+    onDayEventsChange({
+      selectedDay,
+      allDayEvents: mergeBlockedEvents(rawAllDay),
+    });
+  }, [gcalEvents, selectedDay, onDayEventsChange]);
+
   const blocks = useMemo<ScheduleBlock[]>(() => {
     const list: ScheduleBlock[] = [];
     const seenGcalIds = new Set<string>();
@@ -117,7 +148,7 @@ export function DaySchedule({
       if (Number.isNaN(d.getTime()) || !isSameLocalDay(d, selectedDay)) continue;
 
       if (task.googleEventId) seenGcalIds.add(task.googleEventId);
-      const calc = calculatePriority(task.category, task.taskCount);
+      const calc = calculatePriority(task.category, task.taskCount, task.labels);
       const startMinutes = d.getHours() * 60 + d.getMinutes();
       const duration = task.durationMinutes ?? 45;
 
@@ -133,7 +164,8 @@ export function DaySchedule({
       });
     }
 
-    for (const ev of gcalEvents) {
+    const mergedGcal = mergeBlockedEvents(gcalEvents);
+    for (const ev of mergedGcal) {
       if (seenGcalIds.has(ev.id) || !ev.start?.dateTime) continue;
       const start = new Date(ev.start.dateTime);
       const end = ev.end?.dateTime ? new Date(ev.end.dateTime) : new Date(start.getTime() + 45 * 60_000);
@@ -147,13 +179,28 @@ export function DaySchedule({
         startMinutes,
         durationMinutes: duration,
         tierClass: 'tier-medium',
-        badgeText: 'GCal',
+        accentColor: resolveEventColor(ev),
+        blockedColors: getBlockedStripeColors(ev),
+        badgeText: '',
         source: 'gcal',
+        gcalEvent: ev,
       });
     }
 
     return list.sort((a, b) => a.startMinutes - b.startMinutes);
   }, [tasks, gcalEvents, selectedDay]);
+
+  const blockLayout = useMemo(
+    () =>
+      layoutOverlappingEvents(
+        blocks.map((b) => ({
+          id: b.id,
+          startMinutes: b.startMinutes,
+          endMinutes: b.startMinutes + b.durationMinutes,
+        }))
+      ),
+    [blocks]
+  );
 
   const isToday = isSameLocalDay(selectedDay, now);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
@@ -163,7 +210,13 @@ export function DaySchedule({
     isToday && nowMinutes >= minTimelineMinutes && nowMinutes <= maxTimelineMinutes;
   const nowOffsetPx = ((nowMinutes - minTimelineMinutes) / 60) * HOUR_HEIGHT;
 
+  const selectedBlock = useMemo(
+    () => blocks.find((b) => b.id === selectedBlockId) ?? null,
+    [blocks, selectedBlockId]
+  );
+
   const shiftDay = (delta: number) => {
+    setSelectedBlockId(null);
     setSelectedDay((prev) => {
       const next = new Date(prev);
       next.setDate(prev.getDate() + delta);
@@ -264,18 +317,47 @@ export function DaySchedule({
             {blocks.map((block) => {
               const clampedStart = Math.max(minTimelineMinutes, block.startMinutes);
               const topPx = ((clampedStart - minTimelineMinutes) / 60) * HOUR_HEIGHT;
-              const heightPx = Math.max(26, (block.durationMinutes / 60) * HOUR_HEIGHT - 2);
+              const visibleDur = Math.max(10, Math.min(block.durationMinutes, maxTimelineMinutes - clampedStart));
+              const heightPx = Math.max(26, (visibleDur / 60) * HOUR_HEIGHT - 2);
+              const pos = blockLayout.get(block.id) ?? {
+                leftPercent: 0,
+                widthPercent: 100,
+                zIndex: 2,
+              };
+              const isSelected = selectedBlockId === block.id;
 
               return (
                 <button
                   key={block.id}
                   type="button"
-                  className={`schedule-event ${block.tierClass}`}
-                  style={{ top: `${topPx}px`, height: `${heightPx}px` }}
-                  onClick={() => block.task && onSelectTask?.(block.task)}
+                  className={`schedule-event ${block.tierClass} ${isSelected ? 'is-selected' : ''}`}
+                  style={{
+                    top: `${topPx}px`,
+                    height: `${heightPx}px`,
+                    left: `${pos.leftPercent}%`,
+                    width: `${pos.widthPercent}%`,
+                    zIndex: isSelected ? 40 : pos.zIndex,
+                    ...(block.accentColor
+                      ? {
+                          borderColor: isSelected
+                            ? block.accentColor
+                            : `color-mix(in srgb, ${block.accentColor} 42%, transparent)`,
+                          borderLeftColor: block.accentColor,
+                          backgroundColor: isSelected
+                            ? `color-mix(in srgb, ${block.accentColor} 45%, var(--bg-surface))`
+                            : `color-mix(in srgb, ${block.accentColor} 28%, var(--bg-surface))`,
+                        }
+                      : {}),
+                  }}
+                  onClick={() => {
+                    setSelectedBlockId(block.id);
+                    if (block.task) onSelectTask?.(block.task);
+                  }}
                   title={`${block.title} (${formatTimeRange(block.startMinutes, block.durationMinutes)})`}
                 >
-                  <span className="schedule-event-badge">{block.badgeText}</span>
+                  {block.badgeText && (
+                    <span className="schedule-event-badge">{block.badgeText}</span>
+                  )}
                   <span className="schedule-event-title">{block.title}</span>
                   <span className="schedule-event-time">
                     {formatTimeRange(block.startMinutes, block.durationMinutes)}
@@ -286,6 +368,17 @@ export function DaySchedule({
           </div>
         </div>
       </div>
+
+      {selectedBlock?.gcalEvent && (
+        <EventDetailCard
+          event={selectedBlock.gcalEvent}
+          accounts={accounts}
+          dateLabel={dayHeading}
+          timeLabel={formatTimeRange(selectedBlock.startMinutes, selectedBlock.durationMinutes)}
+          onClose={() => setSelectedBlockId(null)}
+          onOpenInCalendar={onOpenEventInCalendar}
+        />
+      )}
 
       {blocks.length === 0 && (
         <div className="schedule-empty-note">

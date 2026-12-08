@@ -1,65 +1,68 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
+  ArrowUpDown,
   Calendar,
-  CalendarPlus,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
-  Download,
   Edit3,
   Filter,
   Inbox,
   Layers,
-  Menu,
+  PanelLeft,
   Plus,
-  RefreshCw,
+  Repeat,
   Search,
-  Send,
-  Settings,
   Table2,
   Tag,
   Trash2,
-  X,
+  User,
 } from 'lucide-react';
 import {
   CATEGORY_META,
   TAG_COLORS,
-  calculatePriority,
+  TASK_SORT_OPTIONS,
+  calculateTaskPriority,
   matchesPriorityFilter,
-  sortTasksByPriority,
+  resolveTaskCategoryDisplay,
+  sortTasksByMode,
   type PriorityFilter,
   type PriorityTask,
   type TagColorKey,
-  type TaskCategory,
   type TaskLabel,
+  type TaskSortMode,
+  type UserCategory,
 } from '../../lib/priority';
-import { DaySchedule } from '../../components/DaySchedule';
+import { toLocalScheduleString } from '../../lib/todoist';
 
-const REFERENCE_ROWS: Array<{
-  category: TaskCategory;
-  sizeBucket: 'rapida' | 'media' | 'grande';
-  label: string;
-  base: number;
-  adj: string;
-  score: number;
-}> = [
-  { category: 'incidente_solicitacao', sizeBucket: 'rapida', label: 'T1: Incidente / Solicitação (<= 2)', base: 9, adj: '+1', score: 10 },
-  { category: 'incidente_solicitacao', sizeBucket: 'media', label: 'T1: Incidente / Solicitação (3 a 5)', base: 9, adj: '0', score: 9 },
-  { category: 'incidente_solicitacao', sizeBucket: 'grande', label: 'T1: Incidente / Solicitação (>= 6)', base: 9, adj: '-1', score: 8 },
-  { category: 'tarefa_dev', sizeBucket: 'rapida', label: 'T1: Tarefa / Dev (<= 2)', base: 7, adj: '+1', score: 8 },
-  { category: 'tarefa_dev', sizeBucket: 'media', label: 'T1: Tarefa / Dev (3 a 5)', base: 7, adj: '0', score: 7 },
-  { category: 'tarefa_dev', sizeBucket: 'grande', label: 'T1: Tarefa / Dev (>= 6)', base: 7, adj: '-1', score: 6 },
-  { category: 'ocr', sizeBucket: 'rapida', label: 'T1: OCR (<= 2)', base: 5, adj: '+1', score: 6 },
-  { category: 'ocr', sizeBucket: 'media', label: 'T1: OCR (3 a 5)', base: 5, adj: '0', score: 5 },
-  { category: 'ocr', sizeBucket: 'grande', label: 'T1: OCR (>= 6)', base: 5, adj: '-1', score: 4 },
-  { category: 'apex', sizeBucket: 'rapida', label: 'T2: Oracle APEX (<= 2)', base: 2, adj: '+1', score: 3 },
-  { category: 'apex', sizeBucket: 'media', label: 'T2: Oracle APEX (3 a 5)', base: 2, adj: '0', score: 2 },
-  { category: 'apex', sizeBucket: 'grande', label: 'T2: Oracle APEX (>= 6)', base: 2, adj: '-1', score: 1 },
-];
+function formatFilterPriorityFlag(flt: PriorityFilter): string | null {
+  const sorted = [...new Set(flt.scores)].sort((a, b) => b - a);
+  const parts: string[] = [];
+  if (sorted.length > 0) {
+    const isContiguous = sorted.every(
+      (val, idx) => idx === 0 || sorted[idx - 1] - val === 1
+    );
+    if (sorted.length === 1) {
+      parts.push(`P${String(sorted[0]).padStart(2, '0')}`);
+    } else if (isContiguous) {
+      parts.push(
+        `P${String(sorted[0]).padStart(2, '0')} a P${String(sorted[sorted.length - 1]).padStart(2, '0')}`
+      );
+    } else {
+      parts.push(sorted.map((s) => `P${s}`).join(', '));
+    }
+  }
+  if (flt.includeFixed) {
+    parts.push('Horário Fixo');
+  }
+  return parts.length > 0 ? parts.join(' • ') : null;
+}
 
-type ActiveNav =
-  | { kind: 'view'; id: 'pending' | 't1' | 't2' | 'fixed' | 'schedule' | 'done' | 'all' }
+export type ActiveNav =
+  | { kind: 'view'; id: 'pending' | 'scheduled' | 'done' | 'all' }
+  | { kind: 'category'; categoryId: string }
   | { kind: 'filter'; filterId: string }
   | { kind: 'label'; labelName: string };
 
@@ -75,56 +78,112 @@ export interface PriorityModuleProps {
   tasks: PriorityTask[];
   filters: PriorityFilter[];
   labels: TaskLabel[];
-  syncingTodoist: boolean;
-  integrationsConnected: boolean;
-  onBackToHub: () => void;
+  categories: UserCategory[];
   onOpenQuickAdd: () => void;
-  onOpenSettings: () => void;
-  onImportTodoist: () => void;
-  onExportIcs: (activeTasks: PriorityTask[]) => void;
+  onSelectTask: (task: PriorityTask) => void;
   onToggleComplete: (task: PriorityTask) => void;
-  onInlineCountChange: (id: string, delta: number) => void;
-  onInlineToggleOcr: (id: string) => void;
-  onToggleTaskLabel: (taskId: string, labelName: string) => void;
-  onPushTaskToTodoist: (task: PriorityTask) => void;
-  onScheduleTask: (task: PriorityTask) => void;
   onDeleteTask: (id: string) => void;
   onClearCompleted: () => void;
+  onOpenCategoryDialog: (editing: UserCategory | null) => void;
+  onDeleteCategory: (categoryId: string) => void;
   onOpenFilterDialog: (editing: PriorityFilter | null) => void;
   onDeleteFilter: (filterId: string) => void;
   onOpenLabelDialog: (editing: TaskLabel | null) => void;
   onDeleteLabel: (lbl: TaskLabel) => void;
+  prefs?: { activeNav?: ActiveNav; showMatrix?: boolean; sortPrefs?: Record<string, TaskSortMode> };
+  onPrefsChange?: (next: {
+    activeNav: ActiveNav;
+    showMatrix: boolean;
+    sortPrefs: Record<string, TaskSortMode>;
+  }) => void;
 }
 
 export function PriorityModule({
   tasks,
   filters,
   labels,
-  syncingTodoist,
-  integrationsConnected,
-  onBackToHub,
+  categories,
   onOpenQuickAdd,
-  onOpenSettings,
-  onImportTodoist,
-  onExportIcs,
+  onSelectTask,
   onToggleComplete,
-  onInlineCountChange,
-  onInlineToggleOcr,
-  onToggleTaskLabel,
-  onPushTaskToTodoist,
-  onScheduleTask,
   onDeleteTask,
   onClearCompleted,
+  onOpenCategoryDialog,
+  onDeleteCategory,
   onOpenFilterDialog,
   onDeleteFilter,
   onOpenLabelDialog,
   onDeleteLabel,
+  prefs,
+  onPrefsChange,
 }: PriorityModuleProps) {
-  const [activeNav, setActiveNav] = useState<ActiveNav>({ kind: 'view', id: 'pending' });
+  const [activeNav, setActiveNav] = useState<ActiveNav>(() => {
+    if (prefs?.activeNav) return prefs.activeNav;
+    try {
+      const raw = localStorage.getItem('impluvium-ratio-prefs-v1');
+      const parsed = raw ? (JSON.parse(raw) as { activeNav?: ActiveNav }) : null;
+      return parsed?.activeNav ?? { kind: 'view', id: 'pending' };
+    } catch {
+      return { kind: 'view', id: 'pending' };
+    }
+  });
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [showMatrix, setShowMatrix] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [showMatrix, setShowMatrix] = useState<boolean>(() => {
+    if (typeof prefs?.showMatrix === 'boolean') return prefs.showMatrix;
+    try {
+      const raw = localStorage.getItem('impluvium-ratio-prefs-v1');
+      const parsed = raw ? (JSON.parse(raw) as { showMatrix?: boolean }) : null;
+      return Boolean(parsed?.showMatrix);
+    } catch {
+      return false;
+    }
+  });
   const [searchQuery, setSearchQuery] = useState('');
-  const [labelPickerTaskId, setLabelPickerTaskId] = useState<string | null>(null);
+  const [showFutureScheduled, setShowFutureScheduled] = useState(true);
+  const [sortPrefs, setSortPrefs] = useState<Record<string, TaskSortMode>>(() => {
+    if (prefs?.sortPrefs) return prefs.sortPrefs;
+    try {
+      const raw = localStorage.getItem('impluvium-ratio-prefs-v1');
+      const parsed = raw ? (JSON.parse(raw) as { sortPrefs?: Record<string, TaskSortMode> }) : null;
+      return parsed?.sortPrefs ?? {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    if (prefs?.activeNav) setActiveNav(prefs.activeNav);
+    if (typeof prefs?.showMatrix === 'boolean') setShowMatrix(prefs.showMatrix);
+    if (prefs?.sortPrefs) setSortPrefs(prefs.sortPrefs);
+  }, [prefs?.activeNav, prefs?.showMatrix, prefs?.sortPrefs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'impluvium-ratio-prefs-v1',
+        JSON.stringify({ activeNav, showMatrix, sortPrefs })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+    onPrefsChange?.({ activeNav, showMatrix, sortPrefs });
+  }, [activeNav, showMatrix, sortPrefs]);
+
+  const activeSortKey =
+    activeNav.kind === 'view'
+      ? activeNav.id
+      : activeNav.kind === 'category'
+        ? `cat:${activeNav.categoryId}`
+        : activeNav.kind === 'filter'
+          ? `flt:${activeNav.filterId}`
+          : `lbl:${activeNav.labelName.toLowerCase()}`;
+
+  const activeSortMode: TaskSortMode =
+    sortPrefs[activeSortKey] ??
+    (activeNav.kind === 'view' && activeNav.id === 'scheduled'
+      ? 'date_asc'
+      : 'priority_desc');
 
   const labelColorMap = useMemo(() => {
     const map = new Map<string, TagColorKey>();
@@ -134,7 +193,10 @@ export function PriorityModule({
     return map;
   }, [labels]);
 
-  const sortedTasks = useMemo(() => sortTasksByPriority(tasks), [tasks]);
+  const sortedTasks = useMemo(
+    () => sortTasksByMode(tasks, activeSortMode, categories),
+    [tasks, activeSortMode, categories]
+  );
   const pendingTasks = useMemo(() => sortedTasks.filter((t) => !t.completed), [sortedTasks]);
 
   const activeFilterObj =
@@ -142,29 +204,41 @@ export function PriorityModule({
       ? filters.find((f) => f.id === activeNav.filterId) ?? null
       : null;
 
+  const activeCategoryObj =
+    activeNav.kind === 'category'
+      ? categories.find((c) => c.id === activeNav.categoryId) ?? null
+      : null;
+
+  const todayYmd = useMemo(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }, []);
+
+  const isFutureTask = (task: PriorityTask) => {
+    const norm = toLocalScheduleString(task.scheduledAt);
+    const dPart = norm ? norm.split('T')[0] : '';
+    return Boolean(dPart && dPart > todayYmd);
+  };
+
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return sortedTasks.filter((t) => {
       if (activeNav.kind === 'view') {
-        if (activeNav.id === 'pending' && t.completed) return false;
+        if (activeNav.id === 'pending' && (t.completed || isFutureTask(t))) return false;
+        if (
+          activeNav.id === 'scheduled' &&
+          (t.completed || (!t.scheduledAt && t.category !== 'rdm_fixo'))
+        ) {
+          return false;
+        }
         if (activeNav.id === 'done' && !t.completed) return false;
-        if (
-          activeNav.id === 't1' &&
-          (t.completed || CATEGORY_META[t.category].workgroup !== 'Trabalho 1')
-        ) {
-          return false;
-        }
-        if (
-          activeNav.id === 't2' &&
-          (t.completed || CATEGORY_META[t.category].workgroup !== 'Trabalho 2')
-        ) {
-          return false;
-        }
-        if (activeNav.id === 'fixed' && (t.completed || t.category !== 'rdm_fixo')) {
+      } else if (activeNav.kind === 'category') {
+        const resolved = resolveTaskCategoryDisplay(t, categories);
+        if (t.completed || resolved.categoryId !== activeNav.categoryId) {
           return false;
         }
       } else if (activeNav.kind === 'filter') {
-        if (!activeFilterObj || t.completed || !matchesPriorityFilter(t, activeFilterObj)) {
+        if (!activeFilterObj || t.completed || !matchesPriorityFilter(t, activeFilterObj, categories)) {
           return false;
         }
       } else if (activeNav.kind === 'label') {
@@ -184,25 +258,31 @@ export function PriorityModule({
       }
       return true;
     });
-  }, [sortedTasks, activeNav, activeFilterObj, searchQuery]);
+  }, [sortedTasks, activeNav, activeFilterObj, searchQuery, categories]);
 
   const counts = useMemo(() => {
-    const t1 = pendingTasks.filter((t) => CATEGORY_META[t.category].workgroup === 'Trabalho 1').length;
-    const t2 = pendingTasks.filter((t) => CATEGORY_META[t.category].workgroup === 'Trabalho 2').length;
-    const fixed = pendingTasks.filter((t) => t.category === 'rdm_fixo').length;
-    const scheduled = pendingTasks.filter((t) => Boolean(t.scheduledAt)).length;
+    const scheduled = pendingTasks.filter(
+      (t) => Boolean(t.scheduledAt) || t.category === 'rdm_fixo'
+    ).length;
     const done = tasks.filter((t) => t.completed).length;
     return {
-      pending: pendingTasks.length,
-      t1,
-      t2,
-      fixed,
+      pending: pendingTasks.filter((t) => !isFutureTask(t)).length,
       scheduled,
       done,
     };
-  }, [pendingTasks, tasks]);
+  }, [pendingTasks, tasks, todayYmd]);
 
   const pageHeading = useMemo(() => {
+    if (activeNav.kind === 'category') {
+      return {
+        title: activeCategoryObj?.name ?? 'Categoria',
+        subtitle: activeCategoryObj?.codes.length
+          ? `Códigos: ${activeCategoryObj.codes.join(', ')}${activeCategoryObj.defaultLabel ? ` • Etiqueta padrão: ${activeCategoryObj.defaultLabel}` : ''}`
+          : activeCategoryObj?.defaultLabel
+            ? `Etiqueta padrão: ${activeCategoryObj.defaultLabel}`
+            : 'Categoria configurável do Ratio',
+      };
+    }
     if (activeNav.kind === 'filter') {
       return {
         title: activeFilterObj?.name ?? 'Filtro',
@@ -210,17 +290,11 @@ export function PriorityModule({
       };
     }
     if (activeNav.kind === 'label') {
-      return { title: `@${activeNav.labelName}`, subtitle: 'Tarefas com esta etiqueta' };
+      return { title: activeNav.labelName, subtitle: 'Tarefas com esta etiqueta' };
     }
     switch (activeNav.id) {
-      case 't1':
-        return { title: 'Trabalho 1 (P4–P10)', subtitle: 'Incidentes, Solicitações, Dev e OCRs' };
-      case 't2':
-        return { title: 'Trabalho 2 — Oracle APEX (P1–P3)', subtitle: 'Páginas e apps do Trabalho 2' };
-      case 'fixed':
-        return { title: 'Horário Fixo (RDM / Reunião)', subtitle: 'Demandas fora da régua 1–10 por horário definido' };
-      case 'schedule':
-        return { title: 'Agenda Ratio (Tarefas)', subtitle: 'Calendário dedicado apenas às tarefas agendadas do Ratio' };
+      case 'scheduled':
+        return { title: 'Agendadas', subtitle: 'Tarefas com horário definido' };
       case 'done':
         return { title: 'Concluídas', subtitle: 'Histórico de tarefas finalizadas' };
       case 'all':
@@ -228,7 +302,7 @@ export function PriorityModule({
       default:
         return { title: 'Caixa de Entrada', subtitle: 'Fila ordenada instantaneamente pela escala 1–10' };
     }
-  }, [activeNav, activeFilterObj]);
+  }, [activeNav, activeFilterObj, activeCategoryObj]);
 
   const selectNav = (nav: ActiveNav) => {
     setActiveNav(nav);
@@ -236,7 +310,7 @@ export function PriorityModule({
   };
 
   return (
-    <div className="workspace-layout">
+    <div className={`workspace-layout ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}>
       <div
         className={`sidebar-backdrop ${sidebarOpen ? 'is-open' : ''}`}
         onClick={() => setSidebarOpen(false)}
@@ -247,25 +321,6 @@ export function PriorityModule({
         className={`sidebar ${sidebarOpen ? 'is-open' : ''}`}
         aria-label="Navegação do módulo Ratio"
       >
-        <div className="sidebar-brand">
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={onBackToHub}
-            style={{ paddingInline: '0.35rem' }}
-          >
-            <ArrowLeft size={14} /> Impluvium
-          </button>
-          <button
-            type="button"
-            className="icon-btn mobile-menu-btn"
-            onClick={() => setSidebarOpen(false)}
-            aria-label="Fechar menu"
-          >
-            <X size={17} />
-          </button>
-        </div>
-
         <button
           type="button"
           className="sidebar-add-btn"
@@ -286,10 +341,7 @@ export function PriorityModule({
             {(
               [
                 { id: 'pending', label: 'Caixa de Entrada', count: counts.pending, icon: Inbox },
-                { id: 't1', label: 'Trabalho 1 (4–10)', count: counts.t1, icon: Layers },
-                { id: 't2', label: 'Trabalho 2 (1–3)', count: counts.t2, icon: Layers },
-                { id: 'fixed', label: 'Horário Fixo (RDM)', count: counts.fixed, icon: Clock },
-                { id: 'schedule', label: 'Agenda Ratio', count: counts.scheduled, icon: Calendar },
+                { id: 'scheduled', label: 'Agendadas', count: counts.scheduled, icon: Calendar },
                 { id: 'done', label: 'Concluídas', count: counts.done, icon: CheckCircle2 },
               ] as const
             ).map((item) => {
@@ -314,6 +366,66 @@ export function PriorityModule({
           </ul>
         </nav>
 
+        <section aria-label="Categorias">
+          <div className="sidebar-section-header">
+            <span className="sidebar-section-title">Categorias</span>
+            <button
+              type="button"
+              className="icon-btn"
+              title="Nova categoria"
+              aria-label="Nova categoria"
+              onClick={() => onOpenCategoryDialog(null)}
+            >
+              <Plus size={15} />
+            </button>
+          </div>
+          <ul className="sidebar-nav-list">
+            {categories.map((cat) => {
+              const isActive = activeNav.kind === 'category' && activeNav.categoryId === cat.id;
+              const matchCount = pendingTasks.filter(
+                (t) => resolveTaskCategoryDisplay(t, categories).categoryId === cat.id
+              ).length;
+              const Icon = cat.isDefaultPersonal ? User : Layers;
+              return (
+                <li key={cat.id} className={`sidebar-item-row has-actions ${isActive ? 'is-active' : ''}`}>
+                  <button
+                    type="button"
+                    className="sidebar-nav-btn"
+                    onClick={() => selectNav({ kind: 'category', categoryId: cat.id })}
+                  >
+                    <span className="sidebar-nav-left">
+                      <Icon size={15} />
+                      <span className="sidebar-nav-text">{cat.name}</span>
+                    </span>
+                    <span className="sidebar-count">{matchCount}</span>
+                  </button>
+                  <div className="sidebar-row-actions">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`Editar categoria ${cat.name}`}
+                      onClick={() => onOpenCategoryDialog(cat)}
+                    >
+                      <Edit3 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`Excluir categoria ${cat.name}`}
+                      onClick={() => {
+                        onDeleteCategory(cat.id);
+                        if (isActive) selectNav({ kind: 'view', id: 'pending' });
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
         <section aria-label="Filtros de Prioridade">
           <div className="sidebar-section-header">
             <span className="sidebar-section-title">Filtros de Prioridade</span>
@@ -330,20 +442,29 @@ export function PriorityModule({
           <ul className="sidebar-nav-list">
             {filters.map((flt) => {
               const isActive = activeNav.kind === 'filter' && activeNav.filterId === flt.id;
-              const matchCount = pendingTasks.filter((t) => matchesPriorityFilter(t, flt)).length;
+              const matchCount = pendingTasks.filter((t) => matchesPriorityFilter(t, flt, categories)).length;
+              const priorityFlag = formatFilterPriorityFlag(flt);
               return (
-                <li key={flt.id} className={`sidebar-item-row ${isActive ? 'is-active' : ''}`}>
+                <li key={flt.id} className={`sidebar-item-row has-actions ${isActive ? 'is-active' : ''}`}>
                   <button
                     type="button"
                     className="sidebar-nav-btn"
                     onClick={() => selectNav({ kind: 'filter', filterId: flt.id })}
                   >
-                    <span className="sidebar-nav-left">
+                    <span className="sidebar-nav-left" style={{ alignItems: priorityFlag ? 'flex-start' : 'center' }}>
                       <span
                         className="color-dot"
-                        style={{ backgroundColor: TAG_COLORS[flt.color]?.dot ?? '#787774' }}
+                        style={{
+                          backgroundColor: TAG_COLORS[flt.color]?.dot ?? '#787774',
+                          marginTop: priorityFlag ? '0.32rem' : 0,
+                        }}
                       />
-                      <span className="sidebar-nav-text">{flt.name}</span>
+                      <span className="sidebar-filter-stack">
+                        <span className="sidebar-nav-text">{flt.name}</span>
+                        {priorityFlag && (
+                          <span className="sidebar-filter-flag">{priorityFlag}</span>
+                        )}
+                      </span>
                     </span>
                     <span className="sidebar-count">{matchCount}</span>
                   </button>
@@ -396,7 +517,7 @@ export function PriorityModule({
                 (t.labels ?? []).some((n) => n.toLowerCase() === lbl.name.toLowerCase())
               ).length;
               return (
-                <li key={lbl.id} className={`sidebar-item-row ${isActive ? 'is-active' : ''}`}>
+                <li key={lbl.id} className={`sidebar-item-row has-actions ${isActive ? 'is-active' : ''}`}>
                   <button
                     type="button"
                     className="sidebar-nav-btn"
@@ -407,7 +528,7 @@ export function PriorityModule({
                         size={14}
                         style={{ color: TAG_COLORS[lbl.color]?.dot ?? '#787774', flexShrink: 0 }}
                       />
-                      <span className="sidebar-nav-text">@{lbl.name}</span>
+                      <span className="sidebar-nav-text">{lbl.name}</span>
                     </span>
                     <span className="sidebar-count">{matchCount}</span>
                   </button>
@@ -444,65 +565,49 @@ export function PriorityModule({
           <div className="topbar-left">
             <button
               type="button"
-              className="btn btn-sm mobile-menu-btn"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Abrir barra lateral"
+              className="btn btn-sm sidebar-toggle-btn"
+              style={{ height: '34px', minHeight: '34px', width: '34px', padding: 0, justifyContent: 'center' }}
+              onClick={() => {
+                if (window.innerWidth <= 900) {
+                  setSidebarOpen((v) => !v);
+                } else {
+                  setSidebarCollapsed((v) => !v);
+                }
+              }}
+              title="Mostrar/ocultar barra lateral"
+              aria-label="Mostrar/ocultar barra lateral"
             >
-              <Menu size={16} />
+              <PanelLeft size={16} />
             </button>
+          </div>
+
+          <div className="topbar-right">
             <search>
               <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                 <Search
-                  size={14}
-                  style={{ position: 'absolute', left: '0.65rem', color: 'var(--text-muted)' }}
+                  size={13}
+                  style={{ position: 'absolute', left: '0.6rem', color: 'var(--text-muted)', pointerEvents: 'none' }}
                   aria-hidden="true"
                 />
                 <input
                   type="search"
                   aria-label="Buscar tarefas, códigos ou etiquetas"
-                  className="text-input"
-                  style={{ minHeight: '32px', paddingInlineStart: '1.95rem', width: '230px', fontSize: '0.84rem' }}
-                  placeholder="Buscar código, nome ou @..."
+                  className="text-input topbar-search-input"
+                  placeholder="Buscar..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
               </div>
             </search>
-          </div>
 
-          <div className="topbar-right">
             <button
               type="button"
               className={`btn btn-sm ${showMatrix ? 'btn-primary' : ''}`}
+              style={{ height: '34px', minHeight: '34px' }}
               onClick={() => setShowMatrix((v) => !v)}
             >
               <Table2 size={15} />
               Tabela 1–10
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={onImportTodoist}
-              disabled={syncingTodoist}
-            >
-              <RefreshCw size={14} />
-              {syncingTodoist ? 'Sincronizando...' : 'Importar Todoist'}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => onExportIcs(pendingTasks)}
-            >
-              <Download size={14} />
-              .ics
-            </button>
-
-            <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-              <span className={`status-dot ${integrationsConnected ? 'connected' : ''}`} />
-              <Settings size={14} />
-              Integrações
             </button>
           </div>
         </header>
@@ -533,27 +638,45 @@ export function PriorityModule({
             </div>
           </div>
 
-          {activeNav.kind === 'view' && activeNav.id === 'schedule' ? (
-            <DaySchedule
-              tasks={tasks}
-              onScheduleNewTask={onOpenQuickAdd}
-              onSelectTask={onScheduleTask}
-            />
-          ) : (
           <section aria-label="Lista de tarefas">
             <div className="list-toolbar">
               <span className="hint-text">
                 {filteredTasks.length} {filteredTasks.length === 1 ? 'tarefa' : 'tarefas'}
               </span>
-              {activeNav.kind === 'filter' && activeFilterObj && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => onOpenFilterDialog(activeFilterObj)}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <label
+                  htmlFor="ratio-sort-select"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-muted)', fontSize: '0.78rem' }}
                 >
-                  <Filter size={13} /> Configurar este filtro
-                </button>
-              )}
+                  <ArrowUpDown size={13} />
+                  <select
+                    id="ratio-sort-select"
+                    aria-label="Ordenar tarefas"
+                    className="select-input"
+                    style={{ height: '28px', minHeight: '28px', padding: '0 0.5rem', fontSize: '0.78rem', width: 'auto' }}
+                    value={activeSortMode}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as TaskSortMode;
+                      setSortPrefs((prev) => ({ ...prev, [activeSortKey]: nextMode }));
+                    }}
+                  >
+                    {TASK_SORT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {activeNav.kind === 'filter' && activeFilterObj && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => onOpenFilterDialog(activeFilterObj)}
+                  >
+                    <Filter size={13} /> Configurar este filtro
+                  </button>
+                )}
+              </div>
             </div>
 
             {filteredTasks.length === 0 ? (
@@ -569,13 +692,62 @@ export function PriorityModule({
                   <Plus size={14} /> Adicionar tarefa
                 </button>
               </div>
-            ) : (
-              <ul className="task-list">
-                {filteredTasks.map((task) => {
-                  const calc = calculatePriority(task.category, task.taskCount);
-                  const meta = CATEGORY_META[task.category];
+            ) : activeNav.kind === 'view' && activeNav.id === 'scheduled' ? (
+              (() => {
+                const nowDate = new Date();
+                const todayYmd = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+                const todayOrPast: PriorityTask[] = [];
+                const futureList: PriorityTask[] = [];
+
+                for (const t of filteredTasks) {
+                  const norm = toLocalScheduleString(t.scheduledAt);
+                  const dPart = norm ? norm.split('T')[0] : '';
+                  if (dPart && dPart > todayYmd) {
+                    futureList.push(t);
+                  } else {
+                    todayOrPast.push(t);
+                  }
+                }
+
+                // futureList preserves activeSortMode order from filteredTasks
+
+                const renderRow = (task: PriorityTask) => {
+                  const calc = calculateTaskPriority(task, categories);
+                  const resolved = resolveTaskCategoryDisplay(task, categories);
                   const tierClass = getTierClass(calc.score);
-                  const isPickerOpen = labelPickerTaskId === task.id;
+
+                  let schedDateLabel = '';
+                  let schedTimeLabel = '';
+                  let schedDatePart = '';
+                  const normalizedSched = toLocalScheduleString(task.scheduledAt);
+                  if (normalizedSched) {
+                    if (normalizedSched.includes('T')) {
+                      const [datePart, timePart] = normalizedSched.split('T');
+                      schedDatePart = datePart;
+                      const [y, m, day] = datePart.split('-').map(Number);
+                      const d = new Date(y, (m || 1) - 1, day || 1);
+                      schedDateLabel = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                      schedTimeLabel = timePart.slice(0, 5);
+                    } else {
+                      schedDatePart = normalizedSched;
+                      const [y, m, day] = normalizedSched.split('-').map(Number);
+                      const d = new Date(y, (m || 1) - 1, day || 1);
+                      schedDateLabel = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                    }
+                  }
+                  const schedColor = !schedDatePart
+                    ? '#4ade80'
+                    : schedDatePart < todayYmd
+                      ? '#f87171'
+                      : schedDatePart === todayYmd
+                        ? '#4ade80'
+                        : '#a78bfa';
+                  const durationLabel =
+                    task.durationMinutes && task.durationMinutes > 0
+                      ? task.durationMinutes < 60
+                        ? `${task.durationMinutes}min`
+                        : `${Math.floor(task.durationMinutes / 60)}h${task.durationMinutes % 60 > 0 ? String(task.durationMinutes % 60).padStart(2, '0') : ''}`
+                      : '';
 
                   return (
                     <li
@@ -584,7 +756,7 @@ export function PriorityModule({
                     >
                       <button
                         type="button"
-                        className={`todoist-check ${tierClass}`}
+                        className="todoist-check"
                         aria-pressed={task.completed}
                         aria-label={task.completed ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
                         onClick={() => onToggleComplete(task)}
@@ -592,34 +764,48 @@ export function PriorityModule({
                         {task.completed && <Check size={12} strokeWidth={3} />}
                       </button>
 
-                      <div className="task-body">
+                      <div
+                        className="task-body"
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => onSelectTask(task)}
+                      >
                         <div className="task-headline">
-                          <span className={`priority-pill ${tierClass}`}>
-                            {calc.score !== null ? `P${calc.score}` : 'FIXO'}
-                          </span>
-                          {task.code && <span className="code-pill">{task.code}</span>}
                           <span className="task-title-text">{task.title}</span>
+                          {task.code && <span className="code-pill">{task.code}</span>}
                         </div>
 
                         <div className="task-meta-line">
-                          <span>
-                            {meta.workgroup} • {meta.shortLabel}
-                            {task.category === 'incidente_solicitacao' && task.inpSubtype
-                              ? ` (${task.inpSubtype === 'incidente' ? 'Incidente' : 'Solicitação'})`
-                              : ''}
+                          <span
+                            className={`priority-pill ${tierClass}`}
+                            style={{ fontSize: '0.68rem', padding: '0.02rem 0.36rem' }}
+                          >
+                            {calc.score !== null ? `P${calc.score}` : 'AGEND'}
                           </span>
-                          <span>•</span>
-                          <span>{calc.sizeLabel}</span>
+                          <span>{resolved.categoryName}</span>
 
-                          {task.scheduledAt && (
-                            <span className="sync-badge" style={{ background: 'var(--bg-sidebar)' }}>
+                          {schedDateLabel && (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.22rem', color: schedColor }}>
                               <Calendar size={11} />
-                              {new Date(task.scheduledAt).toLocaleString('pt-BR', {
-                                day: '2-digit',
-                                month: '2-digit',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
+                              {schedDateLabel}
+                            </span>
+                          )}
+                          {schedTimeLabel && (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.22rem', color: schedColor }}>
+                              <Clock size={11} />
+                              {schedTimeLabel}
+                            </span>
+                          )}
+                          {durationLabel && (
+                            <span style={{ color: 'var(--text-muted)' }}>
+                              {durationLabel}
+                            </span>
+                          )}
+                          {task.isRecurring && (
+                            <span
+                              title={task.dueString || 'Tarefa recorrente'}
+                              style={{ display: 'inline-flex', alignItems: 'center', color: schedColor }}
+                            >
+                              <Repeat size={11} />
                             </span>
                           )}
 
@@ -630,115 +816,228 @@ export function PriorityModule({
                                 key={lblName}
                                 type="button"
                                 className="label-chip"
-                                title={`Filtrar por @${lblName}`}
-                                onClick={() => selectNav({ kind: 'label', labelName: lblName })}
+                                title={`Filtrar por ${lblName}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  selectNav({ kind: 'label', labelName: lblName });
+                                }}
                               >
                                 <span
                                   className="color-dot"
                                   style={{ backgroundColor: TAG_COLORS[cKey].dot }}
                                 />
-                                @{lblName}
+                                {lblName}
                               </button>
                             );
                           })}
-
-                          {task.todoistId && <span className="sync-badge todoist">Todoist</span>}
-                          {task.googleEventId && <span className="sync-badge gcal">GCal</span>}
                         </div>
-
-                        {isPickerOpen && (
-                          <div className="qa-tray" style={{ marginBlockStart: '0.45rem' }}>
-                            {labels.map((lbl) => {
-                              const attached = (task.labels ?? []).some(
-                                (n) => n.toLowerCase() === lbl.name.toLowerCase()
-                              );
-                              return (
-                                <button
-                                  key={lbl.id}
-                                  type="button"
-                                  className={`label-chip ${attached ? 'is-selected' : ''}`}
-                                  onClick={() => onToggleTaskLabel(task.id, lbl.name)}
-                                >
-                                  <span
-                                    className="color-dot"
-                                    style={{ backgroundColor: TAG_COLORS[lbl.color].dot }}
-                                  />
-                                  @{lbl.name}
-                                  {attached && <Check size={11} />}
-                                </button>
-                              );
-                            })}
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => onOpenLabelDialog(null)}
-                            >
-                              + Criar
-                            </button>
-                          </div>
-                        )}
                       </div>
 
                       <div className="task-row-actions">
-                        <div className="inline-qty-chip" title="Ajustar quantidade">
-                          <button
-                            type="button"
-                            aria-label="Diminuir quantidade"
-                            onClick={() => onInlineCountChange(task.id, -1)}
-                          >
-                            −
-                          </button>
-                          <span>{task.taskCount}</span>
-                          <button
-                            type="button"
-                            aria-label="Aumentar quantidade"
-                            onClick={() => onInlineCountChange(task.id, 1)}
-                          >
-                            +
-                          </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onDeleteTask(task.id)}
+                          aria-label={`Remover ${task.title}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                };
+
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+                    <div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          paddingBlockEnd: '0.4rem',
+                          borderBottom: '1px solid var(--border-subtle)',
+                          marginBlockEnd: '0.35rem',
+                        }}
+                      >
+                        <strong style={{ fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                          Hoje ({todayOrPast.length})
+                        </strong>
+                      </div>
+                      {todayOrPast.length === 0 ? (
+                        <p className="hint-text" style={{ margin: '0.4rem 0' }}>
+                          Nenhuma tarefa agendada para hoje.
+                        </p>
+                      ) : (
+                        <ul className="task-list">{todayOrPast.map(renderRow)}</ul>
+                      )}
+                    </div>
+
+                    {futureList.length > 0 && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setShowFutureScheduled((v) => !v)}
+                          aria-expanded={showFutureScheduled}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.4rem',
+                            width: '100%',
+                            padding: '0 0 0.4rem',
+                            border: 0,
+                            borderBottom: '1px solid var(--border-subtle)',
+                            marginBlockEnd: '0.35rem',
+                            background: 'transparent',
+                            color: 'var(--text-muted)',
+                            fontSize: '0.84rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          {showFutureScheduled ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                          <span>Futuras ({futureList.length})</span>
+                          <span style={{ fontWeight: 400, fontSize: '0.76rem', marginInlineStart: 'auto' }}>
+                            {showFutureScheduled ? 'Ocultar' : 'Mostrar'}
+                          </span>
+                        </button>
+                        {showFutureScheduled && (
+                          <ul className="task-list">{futureList.map(renderRow)}</ul>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
+            ) : (
+              <ul className="task-list">
+                {filteredTasks.map((task) => {
+                  const calc = calculateTaskPriority(task, categories);
+                  const resolved = resolveTaskCategoryDisplay(task, categories);
+                  const tierClass = getTierClass(calc.score);
+
+                  let schedDateLabel = '';
+                  let schedTimeLabel = '';
+                  let schedDatePart = '';
+                  const normalizedSched = toLocalScheduleString(task.scheduledAt);
+                  if (normalizedSched) {
+                    if (normalizedSched.includes('T')) {
+                      const [datePart, timePart] = normalizedSched.split('T');
+                      schedDatePart = datePart;
+                      const [y, m, day] = datePart.split('-').map(Number);
+                      const d = new Date(y, (m || 1) - 1, day || 1);
+                      schedDateLabel = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                      schedTimeLabel = timePart.slice(0, 5);
+                    } else {
+                      schedDatePart = normalizedSched;
+                      const [y, m, day] = normalizedSched.split('-').map(Number);
+                      const d = new Date(y, (m || 1) - 1, day || 1);
+                      schedDateLabel = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                    }
+                  }
+                  const nowDate = new Date();
+                  const todayYmd = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+                  const schedColor = !schedDatePart
+                    ? '#4ade80'
+                    : schedDatePart < todayYmd
+                      ? '#f87171'
+                      : schedDatePart === todayYmd
+                        ? '#4ade80'
+                        : '#a78bfa';
+                  const durationLabel =
+                    task.durationMinutes && task.durationMinutes > 0
+                      ? task.durationMinutes < 60
+                        ? `${task.durationMinutes}min`
+                        : `${Math.floor(task.durationMinutes / 60)}h${task.durationMinutes % 60 > 0 ? String(task.durationMinutes % 60).padStart(2, '0') : ''}`
+                      : '';
+
+                  return (
+                    <li
+                      key={task.id}
+                      className={`task-row ${task.completed ? 'is-completed' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className="todoist-check"
+                        aria-pressed={task.completed}
+                        aria-label={task.completed ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
+                        onClick={() => onToggleComplete(task)}
+                      >
+                        {task.completed && <Check size={12} strokeWidth={3} />}
+                      </button>
+
+                      <div
+                        className="task-body"
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => onSelectTask(task)}
+                      >
+                        <div className="task-headline">
+                          <span className="task-title-text">{task.title}</span>
+                          {task.code && <span className="code-pill">{task.code}</span>}
                         </div>
 
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${task.category === 'ocr' ? 'btn-primary' : ''}`}
-                          onClick={() => onInlineToggleOcr(task.id)}
-                          title="Alternar OCR (Base 5) / Tarefa Dev (Base 7)"
-                        >
-                          OCR
-                        </button>
-
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${isPickerOpen ? 'btn-primary' : ''}`}
-                          onClick={() => setLabelPickerTaskId(isPickerOpen ? null : task.id)}
-                          title="Atribuir etiquetas"
-                          aria-label="Atribuir etiquetas"
-                        >
-                          <Tag size={13} />
-                        </button>
-
-                        {!task.todoistId && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => onPushTaskToTodoist(task)}
-                            title="Enviar ao Todoist"
-                            aria-label="Enviar ao Todoist"
+                        <div className="task-meta-line">
+                          <span
+                            className={`priority-pill ${tierClass}`}
+                            style={{ fontSize: '0.68rem', padding: '0.02rem 0.36rem' }}
                           >
-                            <Send size={13} />
-                          </button>
-                        )}
+                            {calc.score !== null ? `P${calc.score}` : 'AGEND'}
+                          </span>
+                          <span>{resolved.categoryName}</span>
 
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => onScheduleTask(task)}
-                          title="Agendar no Google Calendar"
-                          aria-label="Agendar no Google Calendar"
-                        >
-                          <CalendarPlus size={13} />
-                        </button>
+                          {schedDateLabel && (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.22rem', color: schedColor }}>
+                              <Calendar size={11} />
+                              {schedDateLabel}
+                            </span>
+                          )}
+                          {schedTimeLabel && (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.22rem', color: schedColor }}>
+                              <Clock size={11} />
+                              {schedTimeLabel}
+                            </span>
+                          )}
+                          {durationLabel && (
+                            <span style={{ color: 'var(--text-muted)' }}>
+                              {durationLabel}
+                            </span>
+                          )}
+                          {task.isRecurring && (
+                            <span
+                              title={task.dueString || 'Tarefa recorrente'}
+                              style={{ display: 'inline-flex', alignItems: 'center', color: schedColor }}
+                            >
+                              <Repeat size={11} />
+                            </span>
+                          )}
 
+                          {(task.labels ?? []).map((lblName) => {
+                            const cKey = labelColorMap.get(lblName.toLowerCase()) ?? 'gray';
+                            return (
+                              <button
+                                key={lblName}
+                                type="button"
+                                className="label-chip"
+                                title={`Filtrar por ${lblName}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  selectNav({ kind: 'label', labelName: lblName });
+                                }}
+                              >
+                                <span
+                                  className="color-dot"
+                                  style={{ backgroundColor: TAG_COLORS[cKey].dot }}
+                                />
+                                {lblName}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                      </div>
+
+                      <div className="task-row-actions">
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
@@ -767,32 +1066,35 @@ export function PriorityModule({
               </button>
             )}
           </section>
-          )}
 
           {showMatrix && (
             <aside className="notion-callout" aria-label="Tabela da escala de prioridade">
-              <strong>Tabela da Escala (1 a 10)</strong>
+              <strong>Escalas das Categorias (1 a 10)</strong>
               <p className="hint-text" style={{ margin: '0.2rem 0 0' }}>
-                <code>Prioridade = min(10, max(1, Base + AjusteTamanho))</code> — Trabalho 1: 4–10; Trabalho 2: 1–3.
+                <code>Prioridade = min(10, max(1, Base + AjusteTamanho))</code> — Ajuste de tamanho: +1 (&le;2), 0 (3–5), −1 (&ge;6).
               </p>
               <table className="matrix-table">
                 <thead>
                   <tr>
-                    <th>Contexto / Tamanho</th>
+                    <th>Categoria / Escala</th>
                     <th>Base</th>
-                    <th>Ajuste</th>
-                    <th>Nota</th>
+                    <th>Rápida (&le;2)</th>
+                    <th>Média (3–5)</th>
+                    <th>Grande (&ge;6)</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {REFERENCE_ROWS.map((row) => (
-                    <tr key={`${row.category}-${row.sizeBucket}`}>
-                      <td>{row.label}</td>
-                      <td>{row.base}</td>
-                      <td>{row.adj}</td>
-                      <td><strong>P{row.score}</strong></td>
-                    </tr>
-                  ))}
+                  {categories.flatMap((cat) =>
+                    cat.scales.map((sc) => (
+                      <tr key={`${cat.id}-${sc.id}`}>
+                        <td>{cat.name} — {sc.name}</td>
+                        <td>{sc.baseScore === null ? 'Fixo' : sc.baseScore}</td>
+                        <td>{sc.baseScore === null ? 'Fixo' : `P${Math.min(10, Math.max(1, sc.baseScore + 1))}`}</td>
+                        <td>{sc.baseScore === null ? 'Fixo' : `P${sc.baseScore}`}</td>
+                        <td>{sc.baseScore === null ? 'Fixo' : `P${Math.min(10, Math.max(1, sc.baseScore - 1))}`}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </aside>

@@ -27,18 +27,63 @@ export interface GoogleAccountConnection {
   visibleCalendarIds: string[];
 }
 
+export interface GoogleEventAttendee {
+  email: string;
+  self?: boolean;
+  displayName?: string;
+  responseStatus?: 'needsAction' | 'declined' | 'tentative' | 'accepted';
+  organizer?: boolean;
+}
+
 export interface GoogleCalendarEventItem {
   id: string;
+  recurringEventId?: string;
   calendarId: string;
   accountId: string;
   accountEmail: string;
+  creator?: { email?: string; displayName?: string; self?: boolean };
+  organizer?: { email?: string; displayName?: string; self?: boolean };
   calendarColor?: string;
+  colorId?: string;
   summary: string;
   description?: string;
   location?: string;
+  hangoutLink?: string;
+  recurrence?: string[];
+  attendees?: GoogleEventAttendee[];
+  transparency?: 'opaque' | 'transparent';
+  visibility?: 'default' | 'public' | 'private';
+  reminders?: {
+    useDefault: boolean;
+    overrides?: Array<{ method: 'popup' | 'email'; minutes: number }>;
+  };
+  extendedProperties?: {
+    private?: Record<string, string>;
+  };
   start: { dateTime?: string; date?: string; timeZone?: string };
   end: { dateTime?: string; date?: string; timeZone?: string };
   htmlLink?: string;
+}
+
+export const GOOGLE_EVENT_COLOR_MAP: Record<string, string> = {
+  '1': '#7986cb',  // Lavender
+  '2': '#33b679',  // Sage
+  '3': '#8e24aa',  // Grape
+  '4': '#e67c73',  // Flamingo
+  '5': '#f6bf26',  // Banana
+  '6': '#f4511e',  // Tangerine
+  '7': '#039be5',  // Peacock
+  '8': '#616161',  // Graphite
+  '9': '#3f51b5',  // Blueberry
+  '10': '#0b8043', // Basil
+  '11': '#d50000', // Tomato
+};
+
+export function resolveEventColor(ev: { colorId?: string; calendarColor?: string }): string {
+  if (ev.colorId && GOOGLE_EVENT_COLOR_MAP[ev.colorId]) {
+    return GOOGLE_EVENT_COLOR_MAP[ev.colorId];
+  }
+  return ev.calendarColor || '#2383e2';
 }
 
 interface GoogleTokenResponse {
@@ -175,7 +220,40 @@ export async function listUserCalendars(accessToken: string): Promise<GoogleCale
     '/users/me/calendarList',
     accessToken
   );
-  return data.items ?? [];
+  return [...(data.items ?? [])].sort((a, b) =>
+    (a.summary || '').localeCompare(b.summary || '', 'pt-BR', { sensitivity: 'base' })
+  );
+}
+
+/** Builds a full account connection from an existing Google access token (e.g. Supabase provider_token). */
+export async function buildGoogleAccountFromToken(
+  accessToken: string,
+  expiresAt: number
+): Promise<GoogleAccountConnection> {
+  const [profile, calendars] = await Promise.all([
+    fetchGoogleUserProfile(accessToken),
+    listUserCalendars(accessToken),
+  ]);
+  const defaultVisible = calendars
+    .filter((c) => c.primary || c.accessRole === 'owner')
+    .map((c) => c.id);
+  return {
+    id: profile.id,
+    email: profile.email,
+    name: profile.name,
+    picture: profile.picture,
+    accessToken,
+    expiresAt,
+    calendars,
+    visibleCalendarIds: defaultVisible.length > 0 ? defaultVisible : calendars.slice(0, 3).map((c) => c.id),
+  };
+}
+
+export async function silentRefreshGoogleToken(
+  clientId: string,
+  loginHint: string
+): Promise<{ accessToken: string; expiresAt: number }> {
+  return requestGoogleAccessToken(clientId, '', loginHint);
 }
 
 /**
@@ -184,13 +262,26 @@ export async function listUserCalendars(accessToken: string): Promise<GoogleCale
  */
 export async function connectGoogleAccount(
   clientId: string,
-  options: { prompt?: '' | 'consent' | 'select_account'; loginHint?: string } = {}
+  options: {
+    prompt?: '' | 'consent' | 'select_account';
+    loginHint?: string;
+    fallbackToInteractive?: boolean;
+  } = {}
 ): Promise<GoogleAccountConnection> {
-  const auth = await requestGoogleAccessToken(
-    clientId,
-    options.prompt ?? 'select_account',
-    options.loginHint
-  );
+  let auth: { accessToken: string; expiresAt: number };
+  try {
+    auth = await requestGoogleAccessToken(
+      clientId,
+      options.prompt ?? 'select_account',
+      options.loginHint
+    );
+  } catch (err) {
+    if (options.prompt === '' && options.fallbackToInteractive) {
+      auth = await requestGoogleAccessToken(clientId, 'select_account', options.loginHint);
+    } else {
+      throw err;
+    }
+  }
   const [profile, calendars] = await Promise.all([
     fetchGoogleUserProfile(auth.accessToken),
     listUserCalendars(auth.accessToken),
@@ -211,32 +302,6 @@ export async function connectGoogleAccount(
     visibleCalendarIds:
       defaultVisible.length > 0 ? defaultVisible : calendars.slice(0, 3).map((c) => c.id),
   };
-}
-
-/**
- * Finds an existing calendar by name or creates a brand new dedicated calendar
- * for the app ("Ratio — Tarefas" by default).
- */
-export async function ensureDedicatedCalendar(
-  accessToken: string,
-  calendarName = 'Ratio — Tarefas'
-): Promise<GoogleCalendarItem> {
-  const existing = await listUserCalendars(accessToken);
-  const matched = existing.find(
-    (c) => c.summary.trim().toLowerCase() === calendarName.trim().toLowerCase()
-  );
-  if (matched) return matched;
-
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
-  return gcalFetch<GoogleCalendarItem>('/calendars', accessToken, {
-    method: 'POST',
-    body: JSON.stringify({
-      summary: calendarName.trim() || 'Ratio — Tarefas',
-      description:
-        'Calendário dedicado gerado pelo módulo Ratio no Impluvium (OCR, INP, Tarefas/Dev, Oracle APEX e RDMs).',
-      timeZone,
-    }),
-  });
 }
 
 export async function listCalendarEventsForRange(
@@ -290,34 +355,84 @@ export interface CalendarEventPayload {
   allDay: boolean;
   startLocal: string; // YYYY-MM-DD (if allDay) or YYYY-MM-DDTHH:mm
   endLocal: string;   // YYYY-MM-DD (if allDay) or YYYY-MM-DDTHH:mm
+  recurrenceRule?: string; // e.g. 'RRULE:FREQ=WEEKLY'
+  attendeeEmails?: string[];
+  addGoogleMeet?: boolean;
+  transparency?: 'opaque' | 'transparent';
+  visibility?: 'default' | 'public' | 'private';
+  reminderMinutes?: number | 'default';
+  colorId?: string;
+  blockedFromEventId?: string;
+  attendeesOverride?: GoogleEventAttendee[];
 }
 
 function buildGoogleEventBody(payload: CalendarEventPayload) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
 
+  const base: Record<string, unknown> = {
+    summary: payload.summary,
+    description: payload.description ?? '',
+    location: payload.location ?? '',
+  };
+
   if (payload.allDay) {
     const startDate = payload.startLocal.slice(0, 10);
-    // Google Calendar all-day end date is exclusive
     const endD = new Date(`${payload.endLocal.slice(0, 10)}T00:00:00`);
     endD.setDate(endD.getDate() + 1);
     const endDate = endD.toISOString().slice(0, 10);
 
-    return {
-      summary: payload.summary,
-      description: payload.description || undefined,
-      location: payload.location || undefined,
-      start: { date: startDate },
-      end: { date: endDate },
+    base.start = { date: startDate };
+    base.end = { date: endDate };
+  } else {
+    base.start = { dateTime: new Date(payload.startLocal).toISOString(), timeZone };
+    base.end = { dateTime: new Date(payload.endLocal).toISOString(), timeZone };
+  }
+
+  if (payload.recurrenceRule !== undefined) {
+    base.recurrence = payload.recurrenceRule ? [payload.recurrenceRule] : [];
+  }
+  if (payload.attendeesOverride !== undefined) {
+    base.attendees = payload.attendeesOverride.map(({ email, responseStatus, displayName }) => ({
+      email,
+      ...(responseStatus ? { responseStatus } : {}),
+      ...(displayName ? { displayName } : {}),
+    }));
+  } else if (payload.attendeeEmails !== undefined) {
+    base.attendees = payload.attendeeEmails.map((email) => ({ email }));
+  }
+  if (payload.transparency) {
+    base.transparency = payload.transparency;
+  }
+  if (payload.visibility) {
+    base.visibility = payload.visibility;
+  }
+  if (payload.colorId !== undefined) {
+    base.colorId = payload.colorId || null;
+  }
+  if (payload.blockedFromEventId) {
+    base.extendedProperties = {
+      private: { impluviumBlockedFromId: payload.blockedFromEventId },
+    };
+  }
+  if (payload.reminderMinutes !== undefined) {
+    base.reminders =
+      payload.reminderMinutes === 'default'
+        ? { useDefault: true }
+        : {
+            useDefault: false,
+            overrides: [{ method: 'popup', minutes: payload.reminderMinutes }],
+          };
+  }
+  if (payload.addGoogleMeet) {
+    base.conferenceData = {
+      createRequest: {
+        requestId: crypto.randomUUID(),
+        conferenceSolutionKey: { type: 'hangoutsMeet' },
+      },
     };
   }
 
-  return {
-    summary: payload.summary,
-    description: payload.description || undefined,
-    location: payload.location || undefined,
-    start: { dateTime: new Date(payload.startLocal).toISOString(), timeZone },
-    end: { dateTime: new Date(payload.endLocal).toISOString(), timeZone },
-  };
+  return base;
 }
 
 export async function createGoogleEvent(
@@ -325,8 +440,9 @@ export async function createGoogleEvent(
   calendarId: string,
   payload: CalendarEventPayload
 ): Promise<{ id: string; htmlLink?: string }> {
+  const qs = payload.addGoogleMeet ? '?conferenceDataVersion=1' : '';
   return gcalFetch<{ id: string; htmlLink?: string }>(
-    `/calendars/${encodeURIComponent(calendarId)}/events`,
+    `/calendars/${encodeURIComponent(calendarId)}/events${qs}`,
     accessToken,
     {
       method: 'POST',
@@ -341,13 +457,99 @@ export async function updateGoogleEvent(
   eventId: string,
   payload: CalendarEventPayload
 ): Promise<{ id: string; htmlLink?: string }> {
+  const qs = payload.addGoogleMeet ? '?conferenceDataVersion=1' : '';
   return gcalFetch<{ id: string; htmlLink?: string }>(
-    `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
+    `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}${qs}`,
     accessToken,
     {
       method: 'PATCH',
       body: JSON.stringify(buildGoogleEventBody(payload)),
     }
+  );
+}
+
+const recurrenceMasterCache = new Map<string, string[]>();
+
+export async function fetchMasterRecurrence(
+  accessToken: string,
+  calendarId: string,
+  recurringEventId: string
+): Promise<string[]> {
+  const cacheKey = `${calendarId}:::${recurringEventId}`;
+  const cached = recurrenceMasterCache.get(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const master = await gcalFetch<{ recurrence?: string[] }>(
+      `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(recurringEventId)}`,
+      accessToken
+    );
+    const rules = master?.recurrence ?? [];
+    recurrenceMasterCache.set(cacheKey, rules);
+    return rules;
+  } catch {
+    return [];
+  }
+}
+
+export function formatRruleLabel(rrule: string): string {
+  const upper = rrule.toUpperCase();
+  if (!upper.startsWith('RRULE:')) return 'Personalizado';
+  if (upper === 'RRULE:FREQ=DAILY') return 'Todos os dias';
+  if (upper === 'RRULE:FREQ=WEEKLY') return 'Toda semana';
+  if (upper === 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR') return 'Dias úteis (Seg–Sex)';
+  if (upper === 'RRULE:FREQ=MONTHLY') return 'Todo mês';
+  if (upper === 'RRULE:FREQ=YEARLY') return 'Todo ano';
+
+  const dayMap: Record<string, string> = {
+    SU: 'Dom',
+    MO: 'Seg',
+    TU: 'Ter',
+    WE: 'Qua',
+    TH: 'Qui',
+    FR: 'Sex',
+    SA: 'Sáb',
+  };
+
+  const freqMatch = upper.match(/FREQ=([A-Z]+)/);
+  const intervalMatch = upper.match(/INTERVAL=(\d+)/);
+  const byDayMatch = upper.match(/BYDAY=([A-Z,0-9+-]+)/);
+
+  const interval = intervalMatch ? Number(intervalMatch[1]) : 1;
+  const freq = freqMatch?.[1] ?? '';
+  const days = byDayMatch
+    ? byDayMatch[1]
+        .split(',')
+        .map((d) => dayMap[d.replace(/[^A-Z]/g, '')] || d)
+        .join(', ')
+    : '';
+
+  if (freq === 'WEEKLY') {
+    const prefix = interval > 1 ? `A cada ${interval} semanas` : 'Toda semana';
+    return days ? `${prefix} (${days})` : prefix;
+  }
+  if (freq === 'DAILY') {
+    return interval > 1 ? `A cada ${interval} dias` : 'Todos os dias';
+  }
+  if (freq === 'MONTHLY') {
+    return interval > 1 ? `A cada ${interval} meses` : 'Todo mês';
+  }
+  if (freq === 'YEARLY') {
+    return interval > 1 ? `A cada ${interval} anos` : 'Todo ano';
+  }
+  return 'Personalizado (repetição)';
+}
+
+export async function moveGoogleEventSameAccount(
+  accessToken: string,
+  sourceCalendarId: string,
+  destinationCalendarId: string,
+  eventId: string
+): Promise<{ id: string }> {
+  return gcalFetch<{ id: string }>(
+    `/calendars/${encodeURIComponent(sourceCalendarId)}/events/${encodeURIComponent(eventId)}/move?destination=${encodeURIComponent(destinationCalendarId)}`,
+    accessToken,
+    { method: 'POST' }
   );
 }
 
@@ -360,70 +562,6 @@ export async function deleteGoogleEvent(
     `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
     accessToken,
     { method: 'DELETE' }
-  );
-}
-
-/**
- * Creates a Google Calendar event inside the dedicated secondary calendar for a Ratio task.
- */
-export async function createCalendarEventForTask(
-  accessToken: string,
-  calendarId: string,
-  task: PriorityTask,
-  startIsoLocal?: string,
-  durationMinutes = 45
-): Promise<{ id: string; htmlLink?: string }> {
-  const calc = calculatePriority(task.category, task.taskCount);
-  const meta = CATEGORY_META[task.category];
-  const scoreBadge = calc.score !== null ? `[P${calc.score}]` : '[FIXO]';
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
-
-  const startDate = startIsoLocal ? new Date(startIsoLocal) : suggestStartTime(calc.score);
-  const endDate = new Date(startDate.getTime() + durationMinutes * 60_000);
-
-  const subtypeText =
-    task.category === 'incidente_solicitacao' && task.inpSubtype
-      ? ` (${task.inpSubtype === 'incidente' ? 'Incidente' : 'Solicitação'})`
-      : '';
-
-  const colorId =
-    calc.score === null
-      ? '9'
-      : calc.score >= 9
-        ? '11'
-        : calc.score >= 7
-          ? '6'
-          : calc.score >= 4
-            ? '5'
-            : '7';
-
-  return gcalFetch<{ id: string; htmlLink?: string }>(
-    `/calendars/${encodeURIComponent(calendarId)}/events`,
-    accessToken,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        summary: `${scoreBadge} ${task.title}`,
-        description: [
-          `Contexto: ${meta.workgroup} — ${meta.label}${subtypeText}`,
-          `Prioridade: ${calc.score !== null ? `${calc.score}/10` : 'Horário Fixo'}`,
-          `Quantidade de tarefas: ${task.taskCount} (${calc.sizeLabel})`,
-          task.code ? `Código: ${task.code}` : null,
-          task.notes ? `Notas: ${task.notes}` : null,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-        start: {
-          dateTime: startDate.toISOString(),
-          timeZone,
-        },
-        end: {
-          dateTime: endDate.toISOString(),
-          timeZone,
-        },
-        colorId,
-      }),
-    }
   );
 }
 
@@ -452,7 +590,7 @@ export function buildIcsForTasks(tasks: PriorityTask[], calendarName = 'Ratio'):
 
   for (const task of tasks) {
     if (task.completed) continue;
-    const calc = calculatePriority(task.category, task.taskCount);
+    const calc = calculatePriority(task.category, task.taskCount, task.labels);
     const duration = task.durationMinutes ?? (task.taskCount >= 6 ? 90 : task.taskCount <= 2 ? 30 : 60);
 
     const start = task.scheduledAt ? new Date(task.scheduledAt) : new Date(cursor);

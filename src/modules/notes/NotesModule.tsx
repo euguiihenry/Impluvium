@@ -1,43 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useState, type Dispatch, type SetStateAction } from 'react';
 import { FileText, Plus, Trash2 } from 'lucide-react';
+import type { QuickNote } from '../../hooks/usePriorityStore';
 
-interface QuickNote {
-  id: string;
-  title: string;
-  body: string;
-  updatedAt: string;
+interface NotesModuleProps {
+  notes: QuickNote[];
+  setNotes: Dispatch<SetStateAction<QuickNote[]>>;
 }
 
-const NOTES_STORAGE_KEY = 'hub-quick-notes-v1';
-
-function loadNotes(): QuickNote[] {
-  try {
-    const raw = localStorage.getItem(NOTES_STORAGE_KEY);
-    if (raw) return JSON.parse(raw) as QuickNote[];
-  } catch {
-    // Ignore storage errors
-  }
-  return [
-    {
-      id: 'welcome-note',
-      title: 'Rascunho do dia',
-      body: 'Use este espaço estilo Notion para anotar observações de OCRs, IDs de chamados ou pautas de RDM.',
-      updatedAt: new Date().toISOString(),
-    },
-  ];
-}
-
-export function NotesModule() {
-  const [notes, setNotes] = useState<QuickNote[]>(loadNotes);
+export function NotesModule({ notes, setNotes }: NotesModuleProps) {
   const [activeId, setActiveId] = useState<string>(() => notes[0]?.id ?? '');
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [notes]);
 
   const activeNote = notes.find((n) => n.id === activeId) ?? notes[0] ?? null;
 
@@ -79,7 +50,7 @@ export function NotesModule() {
             <FileText size={24} /> Notas Rápidas
           </h1>
           <p className="page-subtitle">
-            Rascunhos rápidos salvos localmente no seu navegador.
+            Rascunhos sincronizados com sua conta na nuvem (Supabase) e em cache local.
           </p>
         </div>
         <button type="button" className="btn btn-primary btn-sm" onClick={handleAddNote}>

@@ -35,7 +35,7 @@ export function LabelDialog({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = name.trim().replace(/^@+/, '').replace(/\s+/g, '_');
+    const cleanName = name.trim().replace(/^@+/, '').replace(/\s{2,}/g, ' ');
     if (!cleanName) return;
 
     onSave({

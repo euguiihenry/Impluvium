@@ -4,14 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <script>
-      try {
-        var savedTheme = localStorage.getItem('calc-prioridade-color-scheme');
-        if (savedTheme === 'light' || savedTheme === 'dark') {
-          document.querySelector('meta[name="color-scheme"]').content = savedTheme;
-        }
-      } catch (e) {}
-    </script>
+    <script src="/theme-init.js"></script>
     <link rel="icon" type="image/svg+xml" href="/impluvium-logo.svg" />
     <title>Impluvium</title>
     <script src="https://accounts.google.com/gsi/client" async defer></script>

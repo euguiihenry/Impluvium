@@ -1,58 +1,86 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Calendar,
-  FileText,
-  Home,
   ListChecks,
+  LogOut,
+  Monitor,
+  Moon,
   Plus,
   Settings,
-  Timer,
+  Sun,
 } from 'lucide-react';
 import {
-  parseTaskInput,
   type PriorityFilter,
   type PriorityTask,
-  type TaskCategory,
+  type SubtaskItem,
   type TaskLabel,
+  type UserCategory,
 } from './lib/priority';
 import {
-  closeTodoistTask,
-  createTodoistTask,
-  fetchTodoistActiveTasks,
-  fetchTodoistLabels,
-  fetchTodoistProjects,
-  reopenTodoistTask,
-  updateTodoistTaskPriority,
-  type TodoistProject,
-} from './lib/todoist';
-import {
-  buildIcsForTasks,
+  buildGoogleAccountFromToken,
   connectGoogleAccount,
-  createCalendarEventForTask,
   createGoogleEvent,
   deleteGoogleEvent,
-  ensureDedicatedCalendar,
-  requestGoogleAccessToken,
+  listUserCalendars,
+  moveGoogleEventSameAccount,
+  silentRefreshGoogleToken,
   updateGoogleEvent,
   type CalendarEventPayload,
+  type GoogleAccountConnection,
   type GoogleCalendarEventItem,
-  type GoogleCalendarItem,
 } from './lib/googleCalendar';
+import {
+  closeTodoistTask,
+  createTodoistLabel,
+  createTodoistSubtask,
+  createTodoistTask,
+  deleteTodoistLabel,
+  deleteTodoistTask,
+  fetchTodoistActiveTasks,
+  fetchTodoistLabels,
+  fetchTodoistTask,
+  mapTodoistColorToTagColor,
+  reopenTodoistTask,
+  todoistTaskToPriorityTask,
+  updateTodoistLabel,
+  updateTodoistTask,
+} from './lib/todoist';
 import { usePriorityStore } from './hooks/usePriorityStore';
 import { type ModuleId } from './modules/registry';
 import { HubDashboard } from './modules/hub/HubDashboard';
 import { PriorityModule } from './modules/priority/PriorityModule';
 import { CalendarModule } from './modules/calendar/CalendarModule';
+import { FinanceModule } from './modules/finance/FinanceModule';
 import { FocusModule } from './modules/focus/FocusModule';
 import { NotesModule } from './modules/notes/NotesModule';
 import { SettingsDialog } from './components/SettingsDialog';
-import { ScheduleDialog } from './components/ScheduleDialog';
 import { FilterDialog } from './components/FilterDialog';
+import { CategoryDialog } from './components/CategoryDialog';
+import { TaskDetailDialog } from './components/TaskDetailDialog';
+import { AvatarImg } from './components/AvatarImg';
+import { EventDialog } from './components/EventDialog';
+import type { DisplayCalendarEvent } from './lib/calendarBlocking';
 import { LabelDialog } from './components/LabelDialog';
 import { QuickAddDialog } from './components/QuickAddDialog';
 import { ImpluviumLogo } from './components/ImpluviumLogo';
 import { LoginScreen } from './components/LoginScreen';
-import { LogIn } from 'lucide-react';
+import type { Session } from '@supabase/supabase-js';
+import {
+  checkBetaEmailAccess,
+  isSupabaseConfigured,
+  signInWithGoogleViaSupabase,
+  signOutSupabase,
+  supabase,
+} from './lib/supabase';
+import {
+  loadWorkspaceFromCloud,
+  type ModulePreferences,
+  syncFiltersToCloud,
+  syncGoogleAccountsToCloud,
+  syncNotesToCloud,
+  syncOpenFinanceConnectionsToCloud,
+  syncPreferencesToCloud,
+} from './lib/supabaseSync';
 
 export default function App() {
   const {
@@ -62,39 +90,357 @@ export default function App() {
     setFilters,
     labels,
     setLabels,
+    categories,
+    setCategories,
+    notes,
+    setNotes,
     settings,
     setSettings,
     googleAccounts,
     setGoogleAccounts,
+    openFinanceConnections,
+    setOpenFinanceConnections,
     theme,
     setTheme,
     ensureLabelsExist,
   } = usePriorityStore();
 
-  const [activeModule, setActiveModule] = useState<ModuleId>('hub');
-  const [guestMode, setGuestMode] = useState<boolean>(() => {
+  const [activeModule, setActiveModule] = useState<ModuleId>(() => {
     try {
-      return localStorage.getItem('impluvium-guest-mode-v1') === 'true';
+      const saved = localStorage.getItem('impluvium-active-module-v1') as ModuleId | null;
+      return saved && ['hub', 'priority', 'calendar', 'focus', 'notes'].includes(saved)
+        ? saved
+        : 'hub';
     } catch {
-      return false;
+      return 'hub';
     }
   });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('impluvium-active-module-v1', activeModule);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeModule]);
+
+  // Supabase Auth session (official login)
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(!supabase);
+  const [betaStatus, setBetaStatus] = useState<'idle' | 'checking' | 'allowed' | 'denied'>(
+    'idle'
+  );
+  const [betaGateError, setBetaGateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase) return;
+    void supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setAuthReady(true);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_evt, s) => setSession(s));
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  // Enforce Beta email allowlist (fail-closed) before loading workspace or cloud data
+  useEffect(() => {
+    const email = session?.user?.email;
+    if (!isSupabaseConfigured || !session) {
+      setBetaStatus('idle');
+      return;
+    }
+    if (!email) {
+      setBetaStatus('denied');
+      setBetaGateError('Conta Google sem e-mail verificado.');
+      void signOutSupabase();
+      return;
+    }
+
+    let cancelled = false;
+    setBetaStatus('checking');
+    void checkBetaEmailAccess(email)
+      .then((allowed) => {
+        if (cancelled) return;
+        if (allowed) {
+          setBetaStatus('allowed');
+          return;
+        }
+        setBetaStatus('denied');
+        setBetaGateError(
+          `A conta ${email} ainda não foi liberada no Beta. Informe o e-mail e o código de acesso.`
+        );
+        void signOutSupabase();
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setBetaStatus('denied');
+        setBetaGateError(
+          'Não foi possível validar seu acesso Beta no momento. Tente novamente.'
+        );
+        void signOutSupabase();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session, session?.user?.id, session?.user?.email]);
+
+  // Use Google provider_token from Supabase to connect the Calendar account
+  useEffect(() => {
+    const token = session?.provider_token;
+    if (!token) return;
+    let cancelled = false;
+    void buildGoogleAccountFromToken(token, Date.now() + 55 * 60_000)
+      .then((conn) => {
+        if (cancelled) return;
+        setGoogleAccounts((prev) => {
+          const existing = prev.find((a) => a.id === conn.id || a.email === conn.email);
+          if (!existing) return [conn, ...prev];
+          return prev.map((a) =>
+            a.id === existing.id ? { ...conn, visibleCalendarIds: a.visibleCalendarIds } : a
+          );
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.provider_token, setGoogleAccounts]);
 
   // Global dialogs
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [scheduleTarget, setScheduleTarget] = useState<PriorityTask | null>(null);
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const [editingFilter, setEditingFilter] = useState<PriorityFilter | null>(null);
   const [labelDialogOpen, setLabelDialogOpen] = useState(false);
   const [editingLabel, setEditingLabel] = useState<TaskLabel | null>(null);
+  const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<UserCategory | null>(null);
+  const [editingTask, setEditingTask] = useState<PriorityTask | null>(null);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [globalEventDialogOpen, setGlobalEventDialogOpen] = useState(false);
+  const [calendarFocusRequest, setCalendarFocusRequest] = useState<{
+    event: DisplayCalendarEvent;
+    nonce: number;
+  } | null>(null);
+  const createMenuRef = useRef<HTMLDivElement>(null);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
 
-  // Integrations runtime state
-  const [todoistProjects, setTodoistProjects] = useState<TodoistProject[]>([]);
-  const [syncingTodoist, setSyncingTodoist] = useState(false);
-  const [googleAuth, setGoogleAuth] = useState<{ token: string; expiresAt: number } | null>(null);
-  const [googleCalendarSummary, setGoogleCalendarSummary] = useState<string | null>(null);
+  useEffect(() => {
+    if (!createMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (createMenuRef.current && !createMenuRef.current.contains(e.target as Node)) {
+        setCreateMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCreateMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [createMenuOpen]);
+
+  // Google Calendar, Todoist & Cloud Sync runtime state
+  const lastSyncedTodoistTokenRef = useRef<string>('');
+  const [cloudStatus, setCloudStatus] = useState<'off' | 'syncing' | 'synced' | 'setup-needed'>('off');
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [cloudBannerDismissed, setCloudBannerDismissed] = useState(false);
+  const [modulePrefs, setModulePrefs] = useState<ModulePreferences>({});
+  const cloudLoadedUserRef = useRef<string | null>(null);
+
+  const updateModuleSectionPrefs = useCallback(
+    <K extends keyof Omit<ModulePreferences, 'activeModule'>>(
+      key: K,
+      nextVal: ModulePreferences[K]
+    ) => {
+      setModulePrefs((prev) => {
+        if (JSON.stringify(prev[key]) === JSON.stringify(nextVal)) return prev;
+        return { ...prev, [key]: nextVal };
+      });
+    },
+    []
+  );
+
+  const formatCloudError = (err: unknown): string => {
+    if (err instanceof Error) return err.message;
+    if (err && typeof err === 'object' && 'message' in err) {
+      const msg = String((err as { message: unknown }).message);
+      const code = 'code' in err ? String((err as { code: unknown }).code) : '';
+      return code ? `${msg} (${code})` : msg;
+    }
+    return 'Erro desconhecido ao acessar o Supabase.';
+  };
+
+  const pushWorkspaceToCloud = async (userId: string) => {
+    await Promise.all([
+      syncFiltersToCloud(userId, filters),
+      syncNotesToCloud(userId, notes),
+      syncGoogleAccountsToCloud(userId, googleAccounts),
+      syncOpenFinanceConnectionsToCloud(userId, openFinanceConnections),
+      syncPreferencesToCloud(userId, {
+        todoistToken: settings.todoistToken,
+        todoistProjectId: settings.todoistProjectId,
+        pluggyClientId: settings.pluggyClientId,
+        pluggyClientSecret: settings.pluggyClientSecret,
+        theme,
+        modulePrefs: { ...modulePrefs, activeModule, categories },
+      }),
+    ]);
+  };
+
+  const loadOrSeedCloudWorkspace = async (userId: string, isCancelled?: () => boolean) => {
+    setCloudStatus('syncing');
+    setCloudError(null);
+    try {
+      const snap = await loadWorkspaceFromCloud(userId);
+      if (isCancelled?.()) return;
+
+      const hasCloudData =
+        snap.filters.length > 0 ||
+        snap.notes.length > 0 ||
+        snap.googleAccounts.length > 0 ||
+        snap.openFinanceConnections.length > 0 ||
+        snap.preferences !== null;
+
+      if (hasCloudData) {
+        if (snap.filters.length > 0) setFilters(snap.filters);
+        if (snap.preferences !== null || snap.notes.length > 0) setNotes(snap.notes);
+        if (snap.googleAccounts.length > 0) {
+          setGoogleAccounts((prev) => {
+            const merged = new Map<string, GoogleAccountConnection>();
+            for (const live of prev) {
+              merged.set(live.email.toLowerCase(), live);
+            }
+            for (const cloudAcc of snap.googleAccounts) {
+              const key = cloudAcc.email.toLowerCase();
+              const live = merged.get(key);
+              if (live) {
+                merged.set(key, {
+                  ...cloudAcc,
+                  accessToken: live.accessToken || cloudAcc.accessToken,
+                  expiresAt: live.expiresAt || cloudAcc.expiresAt,
+                  calendars: live.calendars.length > 0 ? live.calendars : cloudAcc.calendars,
+                  visibleCalendarIds: cloudAcc.visibleCalendarIds,
+                });
+              } else {
+                merged.set(key, cloudAcc);
+              }
+            }
+            return Array.from(merged.values());
+          });
+        }
+        if (snap.openFinanceConnections.length > 0) {
+          setOpenFinanceConnections(snap.openFinanceConnections);
+        }
+        if (snap.preferences) {
+          setTheme(snap.preferences.theme);
+          setSettings((prev) => ({
+            ...prev,
+            todoistToken: snap.preferences!.todoistToken || prev.todoistToken,
+            todoistProjectId: snap.preferences!.todoistProjectId || prev.todoistProjectId,
+            pluggyClientId: snap.preferences!.pluggyClientId || prev.pluggyClientId,
+            pluggyClientSecret:
+              snap.preferences!.pluggyClientSecret || prev.pluggyClientSecret,
+          }));
+          const mp = snap.preferences.modulePrefs || {};
+          setModulePrefs(mp);
+          if (Array.isArray(mp.categories) && mp.categories.length > 0) {
+            setCategories(mp.categories);
+          }
+          if (
+            mp.activeModule &&
+            ['hub', 'priority', 'calendar', 'finance', 'focus', 'notes'].includes(
+              mp.activeModule
+            )
+          ) {
+            setActiveModule(mp.activeModule);
+          }
+        }
+      } else {
+        await pushWorkspaceToCloud(userId);
+      }
+
+      if (!isCancelled?.()) {
+        cloudLoadedUserRef.current = userId;
+        setCloudStatus('synced');
+        setCloudError(null);
+      }
+    } catch (err) {
+      if (!isCancelled?.()) {
+        cloudLoadedUserRef.current = null;
+        setCloudStatus('setup-needed');
+        setCloudError(formatCloudError(err));
+        setCloudBannerDismissed(false);
+      }
+    }
+  };
+
+  // Load workspace data from Supabase Postgres only after Beta check passes
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId || !supabase) {
+      cloudLoadedUserRef.current = null;
+      setCloudStatus('off');
+      setCloudError(null);
+      setSettings((prev) => ({
+        ...prev,
+        todoistToken: '',
+        todoistProjectId: '',
+        pluggyClientId: '',
+        pluggyClientSecret: '',
+      }));
+      setOpenFinanceConnections([]);
+      return;
+    }
+    if (betaStatus !== 'allowed') return;
+
+    let cancelled = false;
+    void loadOrSeedCloudWorkspace(userId, () => cancelled);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id, betaStatus]);
+
+  // Debounced auto-sync to Supabase Postgres whenever workspace data changes
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId || cloudLoadedUserRef.current !== userId) return;
+
+    setCloudStatus('syncing');
+    const timer = window.setTimeout(() => {
+      void pushWorkspaceToCloud(userId)
+        .then(() => {
+          setCloudStatus('synced');
+          setCloudError(null);
+        })
+        .catch((err) => {
+          setCloudStatus('setup-needed');
+          setCloudError(formatCloudError(err));
+          setCloudBannerDismissed(false);
+        });
+    }, 700);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    session?.user?.id,
+    filters,
+    notes,
+    googleAccounts,
+    openFinanceConnections,
+    settings.todoistToken,
+    settings.todoistProjectId,
+    settings.pluggyClientId,
+    settings.pluggyClientSecret,
+    theme,
+    modulePrefs,
+    activeModule,
+    categories,
+  ]);
 
   const toastTimerRef = useRef<number | null>(null);
 
@@ -132,119 +478,278 @@ export default function App() {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
+  const syncWithTodoist = useCallback(
+    async (tokenOverride?: string, silent = false) => {
+      const token = (tokenOverride ?? settings.todoistToken).trim();
+      if (!token) return;
+
+      try {
+        const [todoistLabels, todoistTasks] = await Promise.all([
+          fetchTodoistLabels(token),
+          fetchTodoistActiveTasks(token, settings.todoistProjectId || undefined),
+        ]);
+
+        setLabels(
+          todoistLabels.map((lbl) => ({
+            id: lbl.id,
+            name: lbl.name,
+            color: mapTodoistColorToTagColor(lbl.color),
+          }))
+        );
+
+        setTasks((prev) => {
+          const existingByTodoistId = new Map<string, PriorityTask>();
+          for (const t of prev) {
+            if (t.todoistId) existingByTodoistId.set(t.todoistId, t);
+          }
+
+          const childrenByParentId = new Map<string, SubtaskItem[]>();
+          const topLevelTasks = [];
+          for (const tt of todoistTasks) {
+            if (tt.parent_id) {
+              const list = childrenByParentId.get(tt.parent_id) ?? [];
+              list.push({
+                id: `todoist-sub-${tt.id}`,
+                title: tt.content,
+                completed: false,
+                todoistId: tt.id,
+              });
+              childrenByParentId.set(tt.parent_id, list);
+            } else {
+              topLevelTasks.push(tt);
+            }
+          }
+
+          const imported = topLevelTasks.map((tt) =>
+            todoistTaskToPriorityTask(
+              tt,
+              existingByTodoistId.get(tt.id),
+              categories,
+              childrenByParentId.get(tt.id)
+            )
+          );
+          const completedHistory = prev.filter((t) => t.completed);
+          const localUnsynced = prev.filter((t) => !t.completed && !t.todoistId);
+          return [...imported, ...localUnsynced, ...completedHistory];
+        });
+
+        lastSyncedTodoistTokenRef.current = token;
+        if (!silent) {
+          showToast(
+            `Todoist sincronizado: ${todoistTasks.length} tarefas e ${todoistLabels.length} labels.`
+          );
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(
+            err instanceof Error ? err.message : 'Erro ao sincronizar com o Todoist.',
+            true
+          );
+        }
+      }
+    },
+    [settings.todoistToken, settings.todoistProjectId, setLabels, setTasks]
+  );
+
+  useEffect(() => {
+    const token = settings.todoistToken.trim();
+    if (!token || lastSyncedTodoistTokenRef.current === token) return;
+    void syncWithTodoist(token, true);
+  }, [settings.todoistToken, syncWithTodoist]);
+
   const handleCreateTask = async (newTask: PriorityTask, newLabelNames: string[]) => {
+    const token = settings.todoistToken.trim();
+    const missingLabels = newLabelNames.filter(
+      (name) => !labels.some((l) => l.name.toLowerCase() === name.toLowerCase())
+    );
     ensureLabelsExist(newLabelNames);
     setTasks((prev) => [newTask, ...prev]);
 
-    if (settings.todoistAutoPush && settings.todoistToken.trim()) {
-      try {
-        const created = await createTodoistTask(
-          settings.todoistToken,
-          newTask,
-          settings.todoistProjectId || undefined
-        );
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.id === newTask.id
-              ? { ...t, todoistId: created.id, todoistProjectId: created.project_id }
-              : t
-          )
-        );
-        showToast('Tarefa adicionada e enviada ao Todoist!');
-      } catch (err) {
-        showToast(
-          err instanceof Error
-            ? `Salva localmente, mas falhou no Todoist: ${err.message}`
-            : 'Falha ao enviar para o Todoist.',
-          true
-        );
-      }
-    }
-  };
+    if (!token) return;
 
-  const syncUpdatedTaskToTodoist = (updated: PriorityTask) => {
-    if (!updated.todoistId || !settings.todoistToken.trim()) return;
-    void updateTodoistTaskPriority(settings.todoistToken, updated).catch((err) => {
+    try {
+      for (const lblName of missingLabels) {
+        try {
+          const createdLbl = await createTodoistLabel(token, lblName, 'blue');
+          setLabels((prev) =>
+            prev.map((l) =>
+              l.name.toLowerCase() === lblName.toLowerCase()
+                ? { ...l, id: createdLbl.id, color: mapTodoistColorToTagColor(createdLbl.color) }
+                : l
+            )
+          );
+        } catch {
+          // Ignore if label already exists on Todoist
+        }
+      }
+
+      const created = await createTodoistTask(
+        token,
+        newTask,
+        settings.todoistProjectId || undefined,
+        categories
+      );
+
+      let syncedSubtasks = newTask.subtasks;
+      if (newTask.subtasks && newTask.subtasks.length > 0) {
+        const nextSubs = [...newTask.subtasks];
+        for (let i = 0; i < nextSubs.length; i++) {
+          try {
+            const createdSub = await createTodoistSubtask(
+              token,
+              created.id,
+              nextSubs[i].title,
+              created.project_id
+            );
+            nextSubs[i] = { ...nextSubs[i], todoistId: createdSub.id };
+          } catch {
+            // Keep subtask locally even if Todoist child creation fails
+          }
+        }
+        syncedSubtasks = nextSubs;
+      }
+
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === newTask.id
+            ? {
+                ...t,
+                todoistId: created.id,
+                todoistProjectId: created.project_id,
+                subtasks: syncedSubtasks,
+              }
+            : t
+        )
+      );
+      showToast('Tarefa salva no Todoist!');
+    } catch (err) {
       showToast(
-        err instanceof Error ? `Erro ao atualizar no Todoist: ${err.message}` : 'Erro ao atualizar Todoist.',
+        err instanceof Error ? err.message : 'Erro ao salvar tarefa no Todoist.',
         true
       );
-    });
+    }
   };
 
   const handleToggleComplete = async (task: PriorityTask) => {
     const nextCompleted = !task.completed;
-    setTasks((prev) =>
-      prev.map((t) =>
-        t.id === task.id
-          ? {
-              ...t,
-              completed: nextCompleted,
-              completedAt: nextCompleted ? new Date().toISOString() : undefined,
-            }
-          : t
-      )
-    );
+    const token = settings.todoistToken.trim();
+    const isSyncedRecurring = Boolean(nextCompleted && task.isRecurring && token && task.todoistId);
 
-    if (task.todoistId) {
-      if (!settings.todoistToken.trim()) {
-        showToast('Concluída no app. Configure seu token Todoist para sincronizar lá também.');
-        return;
-      }
-      try {
-        if (nextCompleted) {
-          await closeTodoistTask(settings.todoistToken, task.todoistId);
-          showToast(`"${task.title}" concluída no app e no Todoist!`);
+    if (!isSyncedRecurring) {
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === task.id
+            ? {
+                ...t,
+                completed: nextCompleted,
+                completedAt: nextCompleted ? new Date().toISOString() : undefined,
+              }
+            : t
+        )
+      );
+    }
+
+    if (!token || !task.todoistId) return;
+
+    try {
+      if (nextCompleted) {
+        await closeTodoistTask(token, task.todoistId);
+        if (task.isRecurring) {
+          const refreshed = await fetchTodoistTask(token, task.todoistId);
+          const nextTask = todoistTaskToPriorityTask(
+            refreshed,
+            { ...task, completed: false, completedAt: undefined },
+            categories,
+            task.subtasks
+          );
+          setTasks((prev) =>
+            prev.map((t) => (t.id === task.id ? { ...nextTask, completed: false } : t))
+          );
+          showToast('Próxima recorrência atualizada no Todoist!');
         } else {
-          await reopenTodoistTask(settings.todoistToken, task.todoistId);
-          showToast(`"${task.title}" reaberta no app e no Todoist!`);
+          showToast('Tarefa concluída no Todoist!');
         }
-      } catch (err) {
-        showToast(
-          err instanceof Error
-            ? `Erro ao sincronizar conclusão com Todoist: ${err.message}`
-            : 'Erro ao atualizar Todoist.',
-          true
+      } else {
+        await reopenTodoistTask(token, task.todoistId);
+        showToast('Tarefa reaberta no Todoist!');
+      }
+    } catch (err) {
+      if (!isSyncedRecurring) {
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === task.id
+              ? { ...t, completed: task.completed, completedAt: task.completedAt }
+              : t
+          )
         );
       }
+      showToast(
+        err instanceof Error ? err.message : 'Erro ao atualizar conclusão no Todoist.',
+        true
+      );
     }
   };
 
-  const handleInlineCountChange = (id: string, delta: number) => {
-    const target = tasks.find((t) => t.id === id);
-    if (!target) return;
-    const updated: PriorityTask = {
-      ...target,
-      taskCount: Math.max(1, target.taskCount + delta),
-    };
-    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
-    syncUpdatedTaskToTodoist(updated);
-  };
-
-  const handleInlineToggleOcr = (id: string) => {
-    const target = tasks.find((t) => t.id === id);
-    if (!target) return;
-    const nextCategory: TaskCategory = target.category === 'ocr' ? 'tarefa_dev' : 'ocr';
-    const updated: PriorityTask = { ...target, category: nextCategory };
-    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
-    syncUpdatedTaskToTodoist(updated);
-  };
-
-  const handleToggleTaskLabel = (taskId: string, labelName: string) => {
-    const target = tasks.find((t) => t.id === taskId);
-    if (!target) return;
-    const current = target.labels ?? [];
-    const exists = current.some((l) => l.toLowerCase() === labelName.toLowerCase());
-    const nextLabels = exists
-      ? current.filter((l) => l.toLowerCase() !== labelName.toLowerCase())
-      : [...current, labelName];
-    const updated: PriorityTask = { ...target, labels: nextLabels };
-    setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
-    syncUpdatedTaskToTodoist(updated);
-  };
-
   const handleDeleteTask = (id: string) => {
+    const target = tasks.find((t) => t.id === id);
     setTasks((prev) => prev.filter((t) => t.id !== id));
+    const token = settings.todoistToken.trim();
+    if (token && target?.todoistId) {
+      void deleteTodoistTask(token, target.todoistId).catch(() => undefined);
+    }
+  };
+
+  const handleSaveTaskDetails = async (updated: PriorityTask) => {
+    const previous = tasks.find((t) => t.id === updated.id);
+    setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+
+    const token = settings.todoistToken.trim();
+    if (!token || !updated.todoistId) {
+      showToast('Tarefa atualizada!');
+      return;
+    }
+
+    try {
+      await updateTodoistTask(token, updated, categories);
+      if (previous && previous.completed !== updated.completed) {
+        if (updated.completed) {
+          await closeTodoistTask(token, updated.todoistId);
+        } else {
+          await reopenTodoistTask(token, updated.todoistId);
+        }
+      }
+      if (updated.subtasks && updated.subtasks.length > 0) {
+        const nextSubs = [...updated.subtasks];
+        let changed = false;
+        for (let i = 0; i < nextSubs.length; i++) {
+          if (!nextSubs[i].todoistId) {
+            try {
+              const createdSub = await createTodoistSubtask(
+                token,
+                updated.todoistId,
+                nextSubs[i].title,
+                updated.todoistProjectId
+              );
+              nextSubs[i] = { ...nextSubs[i], todoistId: createdSub.id };
+              changed = true;
+            } catch {
+              // Keep locally
+            }
+          }
+        }
+        if (changed) {
+          setTasks((prev) =>
+            prev.map((t) => (t.id === updated.id ? { ...t, subtasks: nextSubs } : t))
+          );
+        }
+      }
+      showToast('Alterações salvas no Todoist!');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Erro ao atualizar tarefa no Todoist.',
+        true
+      );
+    }
   };
 
   const handleSaveFilter = (saved: PriorityFilter) => {
@@ -259,12 +764,24 @@ export default function App() {
     setFilters((prev) => prev.filter((f) => f.id !== filterId));
   };
 
-  const handleSaveLabel = (saved: TaskLabel) => {
-    const previousName = editingLabel?.name;
-    setLabels((prev) => {
-      const exists = prev.some((l) => l.id === saved.id);
-      return exists ? prev.map((l) => (l.id === saved.id ? saved : l)) : [...prev, saved];
+  const handleSaveCategory = (saved: UserCategory) => {
+    setCategories((prev) => {
+      const exists = prev.some((c) => c.id === saved.id);
+      return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [...prev, saved];
     });
+    showToast(`Categoria "${saved.name}" salva!`);
+  };
+
+  const handleDeleteCategory = (categoryId: string) => {
+    setCategories((prev) => prev.filter((c) => c.id !== categoryId));
+  };
+
+  const handleSaveLabel = async (saved: TaskLabel) => {
+    const previousName = editingLabel?.name;
+    const isExisting = labels.some((l) => l.id === saved.id);
+    setLabels((prev) =>
+      isExisting ? prev.map((l) => (l.id === saved.id ? saved : l)) : [...prev, saved]
+    );
     if (previousName && previousName !== saved.name) {
       setTasks((prev) =>
         prev.map((t) => ({
@@ -273,10 +790,43 @@ export default function App() {
         }))
       );
     }
-    showToast(`Etiqueta "@${saved.name}" salva!`);
+
+    const token = settings.todoistToken.trim();
+    if (!token) {
+      showToast(`Etiqueta "@${saved.name}" salva!`);
+      return;
+    }
+
+    try {
+      if (isExisting) {
+        const updated = await updateTodoistLabel(token, saved.id, saved.name, saved.color);
+        setLabels((prev) =>
+          prev.map((l) =>
+            l.id === saved.id
+              ? { id: updated.id, name: updated.name, color: mapTodoistColorToTagColor(updated.color) }
+              : l
+          )
+        );
+      } else {
+        const created = await createTodoistLabel(token, saved.name, saved.color);
+        setLabels((prev) =>
+          prev.map((l) =>
+            l.id === saved.id
+              ? { id: created.id, name: created.name, color: mapTodoistColorToTagColor(created.color) }
+              : l
+          )
+        );
+      }
+      showToast(`Etiqueta "@${saved.name}" salva no Todoist!`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Erro ao salvar etiqueta no Todoist.',
+        true
+      );
+    }
   };
 
-  const handleDeleteLabel = (lbl: TaskLabel) => {
+  const handleDeleteLabel = async (lbl: TaskLabel) => {
     setLabels((prev) => prev.filter((l) => l.id !== lbl.id));
     setTasks((prev) =>
       prev.map((t) => ({
@@ -284,181 +834,39 @@ export default function App() {
         labels: (t.labels ?? []).filter((n) => n.toLowerCase() !== lbl.name.toLowerCase()),
       }))
     );
-  };
 
-  const handlePushTaskToTodoist = async (task: PriorityTask) => {
-    if (!settings.todoistToken.trim()) {
-      setSettingsOpen(true);
-      showToast('Configure seu API Token do Todoist primeiro.');
-      return;
-    }
-    try {
-      const created = await createTodoistTask(
-        settings.todoistToken,
-        task,
-        settings.todoistProjectId || undefined
-      );
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.id === task.id
-            ? { ...t, todoistId: created.id, todoistProjectId: created.project_id }
-            : t
-        )
-      );
-      showToast(`"${task.title}" enviada ao Todoist!`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erro ao enviar ao Todoist.', true);
-    }
-  };
-
-  const handleImportTodoist = async () => {
-    if (!settings.todoistToken.trim()) {
-      setSettingsOpen(true);
-      showToast('Informe o API Token do Todoist nas configurações.');
-      return;
-    }
-    setSyncingTodoist(true);
-    try {
-      const [remoteTasks, remoteLabels] = await Promise.all([
-        fetchTodoistActiveTasks(settings.todoistToken, settings.todoistProjectId || undefined),
-        fetchTodoistLabels(settings.todoistToken).catch(() => []),
-      ]);
-
-      const allImportedLabelNames = new Set<string>(remoteLabels.map((l) => l.name));
-      for (const rt of remoteTasks) {
-        for (const l of rt.labels ?? []) allImportedLabelNames.add(l);
-      }
-      ensureLabelsExist(Array.from(allImportedLabelNames));
-
-      setTasks((prev) => {
-        const existingIds = new Set(prev.map((t) => t.todoistId).filter(Boolean));
-        const imported: PriorityTask[] = [];
-
-        for (const rt of remoteTasks) {
-          if (existingIds.has(rt.id)) continue;
-          const cleanTitle = rt.content.replace(/^\[(P\d+|FIXO)\]\s*/i, '').trim();
-          const info = parseTaskInput(cleanTitle);
-          const qtyMatch = rt.description?.match(/Qtd tarefas:\s*(\d+)/i);
-          const count = qtyMatch ? Math.max(1, Number(qtyMatch[1])) : 1;
-
-          imported.push({
-            id: crypto.randomUUID(),
-            title: cleanTitle,
-            code: info.code,
-            category: info.detectedCategory ?? 'tarefa_dev',
-            inpSubtype: info.detectedInpSubtype,
-            taskCount: count,
-            labels: Array.from(new Set([...(rt.labels ?? []), ...info.extractedLabels])),
-            completed: false,
-            createdAt: new Date().toISOString(),
-            scheduledAt: rt.due?.datetime ? rt.due.datetime.slice(0, 16) : undefined,
-            todoistId: rt.id,
-            todoistProjectId: rt.project_id,
-            notes: rt.description || undefined,
-          });
-        }
-
-        if (imported.length === 0) {
-          showToast('Tudo sincronizado! Nenhuma tarefa nova encontrada no Todoist.');
-          return prev;
-        }
-        showToast(`${imported.length} tarefa(s) importada(s) do Todoist!`);
-        return [...imported, ...prev];
-      });
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Falha ao importar do Todoist.', true);
-    } finally {
-      setSyncingTodoist(false);
-    }
-  };
-
-  const handleTestTodoist = async (token: string): Promise<TodoistProject[]> => {
-    const projects = await fetchTodoistProjects(token);
-    setTodoistProjects(projects);
-    return projects;
-  };
-
-  const handleConnectGoogleCalendar = async (
-    clientId: string,
-    calendarName: string
-  ): Promise<GoogleCalendarItem> => {
-    const auth = await requestGoogleAccessToken(clientId, 'consent');
-    setGoogleAuth({ token: auth.accessToken, expiresAt: auth.expiresAt });
-    const cal = await ensureDedicatedCalendar(auth.accessToken, calendarName);
-    setGoogleCalendarSummary(cal.summary);
-    showToast(`Calendário "${cal.summary}" conectado!`);
-    return cal;
-  };
-
-  const ensureValidGoogleSession = async (): Promise<{ token: string; calendarId: string }> => {
-    if (!settings.googleClientId.trim()) {
-      throw new Error('Configure o Google OAuth Client ID nas configurações.');
-    }
-
-    let token = googleAuth?.token;
-    if (!token || !googleAuth || Date.now() > googleAuth.expiresAt - 60_000) {
-      const auth = await requestGoogleAccessToken(settings.googleClientId, '');
-      token = auth.accessToken;
-      setGoogleAuth({ token: auth.accessToken, expiresAt: auth.expiresAt });
-    }
-
-    let calId = settings.googleCalendarId;
-    if (!calId) {
-      const cal = await ensureDedicatedCalendar(token, settings.googleCalendarName);
-      calId = cal.id;
-      setGoogleCalendarSummary(cal.summary);
-      setSettings((prev) => ({ ...prev, googleCalendarId: cal.id, googleCalendarName: cal.summary }));
-    }
-
-    return { token, calendarId: calId };
-  };
-
-  const handleConfirmSchedule = async (
-    task: PriorityTask,
-    startIsoLocal: string,
-    durationMinutes: number
-  ) => {
-    if (!settings.googleClientId.trim()) {
-      const updatedTask = { ...task, scheduledAt: startIsoLocal, durationMinutes };
-      const ics = buildIcsForTasks([updatedTask], settings.googleCalendarName);
-      downloadFile(ics, `${task.code || 'tarefa'}.ics`, 'text/calendar');
-      setTasks((prev) =>
-        prev.map((t) => (t.id === task.id ? { ...t, scheduledAt: startIsoLocal, durationMinutes } : t))
-      );
-      showToast('Arquivo .ics baixado! (Ou conecte o Google OAuth nas Configurações para enviar direto).');
-      return;
-    }
+    const token = settings.todoistToken.trim();
+    if (!token) return;
 
     try {
-      const { token, calendarId } = await ensureValidGoogleSession();
-      const created = await createCalendarEventForTask(
-        token,
-        calendarId,
-        task,
-        startIsoLocal,
-        durationMinutes
-      );
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.id === task.id
-            ? { ...t, scheduledAt: startIsoLocal, durationMinutes, googleEventId: created.id }
-            : t
-        )
-      );
-      showToast(`Evento criado no calendário "${settings.googleCalendarName}"!`);
+      await deleteTodoistLabel(token, lbl.id);
+      showToast(`Etiqueta "@${lbl.name}" removida do Todoist.`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erro ao agendar no Google Calendar.', true);
+      showToast(
+        err instanceof Error ? err.message : 'Erro ao remover etiqueta no Todoist.',
+        true
+      );
     }
   };
 
-  const handleExportAllIcs = (activePending: PriorityTask[]) => {
-    if (activePending.length === 0) {
-      showToast('Adicione pelo menos uma tarefa pendente para exportar.');
-      return;
+  const handleLogoff = async () => {
+    // Flush cloud sync before signing out so added Google accounts & settings are preserved
+    if (session?.user?.id) {
+      await syncGoogleAccountsToCloud(session.user.id, googleAccounts).catch(() => undefined);
     }
-    const ics = buildIcsForTasks(activePending, settings.googleCalendarName);
-    downloadFile(ics, 'calc-prioridade-agenda.ics', 'text/calendar');
-    showToast('Arquivo .ics gerado! Importe no Google Calendar ou conecte via OAuth.');
+    cloudLoadedUserRef.current = null;
+    await signOutSupabase();
+    setSession(null);
+    // Clear ephemeral access tokens locally on logoff while keeping saved accounts in Supabase (and in localStorage when not using Supabase)
+    if (isSupabaseConfigured) {
+      setGoogleAccounts((prev) =>
+        prev.map((acc) => ({ ...acc, accessToken: '', expiresAt: 0 }))
+      );
+    } else {
+      setGoogleAccounts([]);
+    }
+    setActiveModule('hub');
+    showToast('Você saiu da sua conta.');
   };
 
   const handleConnectGoogleAccount = async (loginHint?: string, clientIdOverride?: string) => {
@@ -472,6 +880,7 @@ export default function App() {
       const conn = await connectGoogleAccount(activeClientId, {
         prompt: loginHint ? '' : 'select_account',
         loginHint,
+        fallbackToInteractive: Boolean(loginHint),
       });
       setGoogleAccounts((prev) => {
         const existing = prev.find((a) => a.id === conn.id || a.email === conn.email);
@@ -488,13 +897,6 @@ export default function App() {
             : a
         );
       });
-      setGoogleAuth({ token: conn.accessToken, expiresAt: conn.expiresAt });
-      setGuestMode(false);
-      try {
-        localStorage.removeItem('impluvium-guest-mode-v1');
-      } catch {
-        // Ignore storage errors
-      }
       showToast(`Conta ${conn.email} conectada!`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Falha ao conectar conta Google.', true);
@@ -503,24 +905,93 @@ export default function App() {
   };
 
   const handleRemoveGoogleAccount = (accountId: string) => {
-    setGoogleAccounts((prev) => prev.filter((a) => a.id !== accountId));
+    const nextAccounts = googleAccounts.filter((a) => a.id !== accountId);
+    setGoogleAccounts(nextAccounts);
+    if (session?.user?.id) {
+      void syncGoogleAccountsToCloud(session.user.id, nextAccounts);
+    }
     showToast('Conta Google desconectada.');
   };
 
   const handleToggleCalendarVisibility = (accountId: string, calendarId: string) => {
-    setGoogleAccounts((prev) =>
-      prev.map((acc) => {
-        if (acc.id !== accountId) return acc;
-        const exists = acc.visibleCalendarIds.includes(calendarId);
-        return {
-          ...acc,
-          visibleCalendarIds: exists
-            ? acc.visibleCalendarIds.filter((id) => id !== calendarId)
-            : [...acc.visibleCalendarIds, calendarId],
-        };
-      })
-    );
+    const nextAccounts = googleAccounts.map((acc) => {
+      if (acc.id !== accountId) return acc;
+      const exists = acc.visibleCalendarIds.includes(calendarId);
+      return {
+        ...acc,
+        visibleCalendarIds: exists
+          ? acc.visibleCalendarIds.filter((id) => id !== calendarId)
+          : [...acc.visibleCalendarIds, calendarId],
+      };
+    });
+    setGoogleAccounts(nextAccounts);
+    if (session?.user?.id) {
+      void syncGoogleAccountsToCloud(session.user.id, nextAccounts);
+    }
   };
+
+  const refreshingAccountsRef = useRef(false);
+  const silentRefreshFailedRef = useRef<Set<string>>(new Set());
+
+  const refreshExpiredGoogleAccounts = useCallback(
+    async (forceAll = false) => {
+      const clientId = settings.googleClientId.trim();
+      if (!clientId || refreshingAccountsRef.current) return;
+
+      const nowMs = Date.now();
+      const targets = googleAccounts.filter((acc) => {
+        const needsRefresh = !acc.accessToken || nowMs > acc.expiresAt - 5 * 60_000;
+        if (!needsRefresh) return false;
+        if (!forceAll && silentRefreshFailedRef.current.has(acc.email.toLowerCase())) {
+          return false;
+        }
+        return true;
+      });
+      if (targets.length === 0) return;
+
+      refreshingAccountsRef.current = true;
+      try {
+        for (const acc of targets) {
+          try {
+            const auth = await silentRefreshGoogleToken(clientId, acc.email);
+            silentRefreshFailedRef.current.delete(acc.email.toLowerCase());
+            const calendars = await listUserCalendars(auth.accessToken).catch(
+              () => acc.calendars
+            );
+            setGoogleAccounts((prev) =>
+              prev.map((a) =>
+                a.id === acc.id
+                  ? {
+                      ...a,
+                      accessToken: auth.accessToken,
+                      expiresAt: auth.expiresAt,
+                      calendars: calendars.length > 0 ? calendars : a.calendars,
+                    }
+                  : a
+              )
+            );
+          } catch {
+            silentRefreshFailedRef.current.add(acc.email.toLowerCase());
+          }
+        }
+      } finally {
+        refreshingAccountsRef.current = false;
+      }
+    },
+    [googleAccounts, settings.googleClientId, setGoogleAccounts]
+  );
+
+  // Keep connected Google Calendar sessions alive automatically in background
+  useEffect(() => {
+    const clientId = settings.googleClientId.trim();
+    if (!clientId || googleAccounts.length === 0) return;
+
+    void refreshExpiredGoogleAccounts(false);
+    const id = window.setInterval(() => {
+      void refreshExpiredGoogleAccounts(false);
+    }, 5 * 60_000);
+    return () => window.clearInterval(id);
+  }, [settings.googleClientId, googleAccounts.length, refreshExpiredGoogleAccounts]);
 
   const getFreshAccountToken = async (accountId: string): Promise<string> => {
     const acc = googleAccounts.find((a) => a.id === accountId);
@@ -531,7 +1002,9 @@ export default function App() {
     const refreshed = await connectGoogleAccount(settings.googleClientId, {
       prompt: '',
       loginHint: acc.email,
+      fallbackToInteractive: true,
     });
+    silentRefreshFailedRef.current.delete(acc.email.toLowerCase());
     setGoogleAccounts((prev) =>
       prev.map((a) =>
         a.id === acc.id
@@ -546,15 +1019,47 @@ export default function App() {
     accountId: string;
     calendarId: string;
     eventId?: string;
+    sourceAccountId?: string;
+    sourceCalendarId?: string;
+    targetEventIdForRecurrence?: string;
     payload: CalendarEventPayload;
   }) => {
     try {
-      const token = await getFreshAccountToken(params.accountId);
+      const destToken = await getFreshAccountToken(params.accountId);
+
       if (params.eventId) {
-        await updateGoogleEvent(token, params.calendarId, params.eventId, params.payload);
-        showToast('Evento atualizado no Google Calendar!');
+        const srcAccId = params.sourceAccountId || params.accountId;
+        const srcCalId = params.sourceCalendarId || params.calendarId;
+        // Effective ID to update (master ID if recurrence rule was explicitly changed on a series)
+        const targetId = params.targetEventIdForRecurrence || params.eventId;
+
+        if (srcAccId !== params.accountId) {
+          // Cross-account transfer: create in new account (new creator!) then delete from old account
+          const srcToken = await getFreshAccountToken(srcAccId);
+          await createGoogleEvent(destToken, params.calendarId, params.payload);
+          await deleteGoogleEvent(srcToken, srcCalId, targetId);
+          showToast('Criador e calendário do evento transferidos!');
+        } else if (srcCalId !== params.calendarId) {
+          // Same-account calendar move + update fields
+          const moved = await moveGoogleEventSameAccount(
+            destToken,
+            srcCalId,
+            params.calendarId,
+            targetId
+          );
+          await updateGoogleEvent(
+            destToken,
+            params.calendarId,
+            moved.id || targetId,
+            params.payload
+          );
+          showToast('Evento movido de calendário e atualizado!');
+        } else {
+          await updateGoogleEvent(destToken, params.calendarId, targetId, params.payload);
+          showToast('Evento atualizado no Google Calendar!');
+        }
       } else {
-        await createGoogleEvent(token, params.calendarId, params.payload);
+        await createGoogleEvent(destToken, params.calendarId, params.payload);
         showToast('Evento criado no Google Calendar!');
       }
     } catch (err) {
@@ -574,131 +1079,242 @@ export default function App() {
     }
   };
 
-  const railItems: Array<{ id: ModuleId; label: string; icon: typeof Home }> = [
-    { id: 'hub', label: 'Impluvium', icon: Home },
-    { id: 'priority', label: 'Ratio', icon: ListChecks },
-    { id: 'calendar', label: 'Calendário', icon: Calendar },
-    { id: 'focus', label: 'Modo Foco', icon: Timer },
-    { id: 'notes', label: 'Notas Rápidas', icon: FileText },
-  ];
+  const [now, setNow] = useState<Date>(() => new Date());
 
-  if (googleAccounts.length === 0 && !guestMode) {
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 10_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const navbarTimeLabel = new Intl.DateTimeFormat('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(now);
+  const navbarDateLabel = new Intl.DateTimeFormat('pt-BR', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  })
+    .format(now)
+    .replace(/\./g, '');
+
+  const userDisplayName =
+    (session?.user?.user_metadata?.full_name as string | undefined) ||
+    (session?.user?.user_metadata?.name as string | undefined) ||
+    googleAccounts[0]?.name ||
+    session?.user?.email?.split('@')[0] ||
+    googleAccounts[0]?.email?.split('@')[0] ||
+    'Usuário';
+  const userAvatarUrl =
+    (session?.user?.user_metadata?.avatar_url as string | undefined) ||
+    (session?.user?.user_metadata?.picture as string | undefined) ||
+    googleAccounts[0]?.picture;
+
+  if (isSupabaseConfigured) {
+    if (!authReady) return null;
+    if (!session) {
+      return (
+        <LoginScreen
+          externalError={betaGateError}
+          onGoogleSignIn={(loginHint) => {
+            setBetaGateError(null);
+            return signInWithGoogleViaSupabase(loginHint);
+          }}
+        />
+      );
+    }
+    if (betaStatus !== 'allowed') {
+      return null;
+    }
+  } else if (googleAccounts.length === 0) {
     return (
       <LoginScreen
-        hasGoogleClientId={Boolean(settings.googleClientId.trim())}
+        configHint="Supabase não configurado: defina VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no .env (usando login Google direto por enquanto)."
         onGoogleSignIn={() => handleConnectGoogleAccount()}
-        onContinueLocal={() => {
-          setGuestMode(true);
-          try {
-            localStorage.setItem('impluvium-guest-mode-v1', 'true');
-          } catch {
-            // Ignore storage errors
-          }
-        }}
       />
     );
   }
 
   return (
     <div className="hub-shell">
-      {/* Slim Global Impluvium Rail */}
-      <nav className="hub-rail" aria-label="Módulos do Impluvium">
-        <div className="hub-rail-top">
-          <button
-            type="button"
-            className="hub-rail-logo"
-            onClick={() => setActiveModule('hub')}
-            title="Impluvium"
-            aria-label="Ir para Impluvium"
-          >
+      {/* Global Top Navbar */}
+      <header className="hub-navbar" aria-label="Barra superior do Impluvium">
+        <button
+          type="button"
+          className="hub-navbar-brand"
+          onClick={() => setActiveModule('hub')}
+          title="Ir para o Hub Impluvium"
+          aria-label="Ir para o Hub Impluvium"
+        >
+          <span className="hub-rail-logo">
             <ImpluviumLogo size={20} />
-          </button>
+          </span>
+          <span className="hub-navbar-title">Impluvium</span>
+        </button>
 
-          {railItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeModule === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`hub-rail-btn ${active ? 'is-active' : ''}`}
-                onClick={() => setActiveModule(item.id)}
-                title={item.label}
-                aria-label={item.label}
-                aria-current={active ? 'page' : undefined}
-              >
-                <Icon size={18} />
-              </button>
-            );
-          })}
+        <div className="hub-navbar-clock" aria-label={`${navbarTimeLabel}, ${navbarDateLabel}`}>
+          <span className="hub-navbar-time">{navbarTimeLabel}</span>
+          <span className="hub-navbar-sep" aria-hidden="true">•</span>
+          <span className="hub-navbar-date">{navbarDateLabel}</span>
         </div>
 
-        <div className="hub-rail-bottom">
+        <div className="hub-navbar-actions">
+          <div ref={createMenuRef} className="navbar-create-wrap">
+            <button
+              type="button"
+              className="hub-rail-btn hub-rail-add"
+              onClick={() => setCreateMenuOpen((v) => !v)}
+              title="Criar tarefa ou evento"
+              aria-label="Criar tarefa ou evento"
+              aria-expanded={createMenuOpen}
+            >
+              <Plus size={18} />
+            </button>
+
+            {createMenuOpen && (
+              <div className="navbar-create-menu" role="menu" aria-label="Escolher tipo de criação">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="navbar-create-item"
+                  onClick={() => {
+                    setCreateMenuOpen(false);
+                    setQuickAddOpen(true);
+                  }}
+                >
+                  <ListChecks size={15} />
+                  <span>Tarefa</span>
+                  <kbd className="kbd-hint" style={{ marginInlineStart: 'auto' }}>Q</kbd>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="navbar-create-item"
+                  onClick={() => {
+                    setCreateMenuOpen(false);
+                    if (googleAccounts.length === 0) {
+                      showToast('Conecte uma conta Google no Calendário para criar eventos.', true);
+                      return;
+                    }
+                    setGlobalEventDialogOpen(true);
+                  }}
+                >
+                  <Calendar size={15} />
+                  <span>Evento</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
-            className="hub-rail-btn hub-rail-add"
-            onClick={() => setQuickAddOpen(true)}
-            title="Adicionar tarefa (Q)"
-            aria-label="Adicionar tarefa"
+            className="hub-rail-btn"
+            onClick={() => {
+              const order = ['system', 'light', 'dark'] as const;
+              const next = order[(order.indexOf(theme) + 1) % order.length];
+              setTheme(next);
+            }}
+            title={
+              theme === 'system'
+                ? 'Tema: Automático (Sistema) — clique para alternar'
+                : theme === 'light'
+                  ? 'Tema: Claro — clique para alternar'
+                  : 'Tema: Escuro — clique para alternar'
+            }
+            aria-label="Alternar tema"
           >
-            <Plus size={18} />
+            {theme === 'light' ? (
+              <Sun size={18} />
+            ) : theme === 'dark' ? (
+              <Moon size={18} />
+            ) : (
+              <Monitor size={18} />
+            )}
           </button>
-          {googleAccounts[0] ? (
-            <button
-              type="button"
-              className="hub-rail-btn"
-              onClick={() => setActiveModule('calendar')}
-              title={`Conta Google: ${googleAccounts[0].email}`}
-              aria-label={`Conta Google: ${googleAccounts[0].email}`}
-            >
-              {googleAccounts[0].picture ? (
-                <img
-                  src={googleAccounts[0].picture}
-                  alt=""
-                  className="cal-avatar"
-                  style={{ width: '24px', height: '24px' }}
-                />
-              ) : (
-                <span className="cal-avatar-fallback">
-                  {(googleAccounts[0].name || googleAccounts[0].email)[0]?.toUpperCase()}
-                </span>
-              )}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="hub-rail-btn"
-              onClick={() => void handleConnectGoogleAccount()}
-              title="Entrar com Google"
-              aria-label="Entrar com Google"
-            >
-              <LogIn size={18} />
-            </button>
-          )}
+
           <button
             type="button"
             className="hub-rail-btn"
             onClick={() => setSettingsOpen(true)}
-            title="Configurações e Integrações"
-            aria-label="Configurações e Integrações"
+            title="Configurações"
+            aria-label="Configurações"
           >
             <Settings size={18} />
           </button>
+
+          <div
+            className="hub-navbar-user"
+            title={session?.user?.email || googleAccounts[0]?.email || userDisplayName}
+          >
+            <AvatarImg src={userAvatarUrl} name={userDisplayName} size={28} />
+            <span className="hub-navbar-username">{userDisplayName}</span>
+          </div>
+
+          <button
+            type="button"
+            className="hub-rail-btn"
+            onClick={() => void handleLogoff()}
+            title="Sair (Logoff)"
+            aria-label="Sair (Logoff)"
+          >
+            <LogOut size={18} />
+          </button>
         </div>
-      </nav>
+      </header>
 
       {/* Active Module Viewport */}
       <div className="hub-viewport">
+        {cloudStatus === 'setup-needed' && !cloudBannerDismissed && (
+          <div
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+              padding: '0.55rem 0.9rem',
+              background: 'rgba(239, 68, 68, 0.14)',
+              borderBottom: '1px solid rgba(239, 68, 68, 0.35)',
+              color: 'var(--text-primary)',
+              fontSize: '0.82rem',
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>
+              <strong>Sync Supabase pendente:</strong> execute <code>supabase/schema.sql</code> no SQL Editor do Supabase para salvar seus dados online.
+              {cloudError ? ` (${cloudError})` : ''}
+            </span>
+            <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  const uid = session?.user?.id;
+                  if (uid) void loadOrSeedCloudWorkspace(uid);
+                }}
+              >
+                Tentar novamente
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setCloudBannerDismissed(true)}
+              >
+                Dispensar
+              </button>
+            </div>
+          </div>
+        )}
         {activeModule === 'hub' && (
           <HubDashboard
-            tasks={tasks}
-            todoistConnected={Boolean(settings.todoistToken)}
+            userName={userDisplayName}
             googleAccounts={googleAccounts}
             onNavigateModule={setActiveModule}
             onOpenQuickAdd={() => setQuickAddOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onGoogleSignIn={() => void handleConnectGoogleAccount()}
-            onScheduleTask={(task) => setScheduleTarget(task)}
+            onOpenEventInCalendar={(ev) => {
+              setCalendarFocusRequest({ event: ev, nonce: Date.now() });
+              setActiveModule('calendar');
+            }}
           />
         )}
 
@@ -712,6 +1328,10 @@ export default function App() {
             onCreateOrUpdateEvent={handleCreateOrUpdateGoogleEvent}
             onDeleteEvent={handleDeleteGoogleEvent}
             onOpenSettings={() => setSettingsOpen(true)}
+            onRefreshAccounts={() => void refreshExpiredGoogleAccounts(true)}
+            focusEventRequest={calendarFocusRequest}
+            prefs={modulePrefs.calendar}
+            onPrefsChange={(next) => updateModuleSectionPrefs('calendar', next)}
           />
         )}
 
@@ -720,21 +1340,17 @@ export default function App() {
             tasks={tasks}
             filters={filters}
             labels={labels}
-            syncingTodoist={syncingTodoist}
-            integrationsConnected={Boolean(settings.todoistToken || googleAuth)}
-            onBackToHub={() => setActiveModule('hub')}
+            categories={categories}
             onOpenQuickAdd={() => setQuickAddOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onImportTodoist={handleImportTodoist}
-            onExportIcs={handleExportAllIcs}
+            onSelectTask={(task) => setEditingTask(task)}
             onToggleComplete={handleToggleComplete}
-            onInlineCountChange={handleInlineCountChange}
-            onInlineToggleOcr={handleInlineToggleOcr}
-            onToggleTaskLabel={handleToggleTaskLabel}
-            onPushTaskToTodoist={handlePushTaskToTodoist}
-            onScheduleTask={(task) => setScheduleTarget(task)}
             onDeleteTask={handleDeleteTask}
             onClearCompleted={() => setTasks((prev) => prev.filter((t) => !t.completed))}
+            onOpenCategoryDialog={(editing) => {
+              setEditingCategory(editing);
+              setCategoryDialogOpen(true);
+            }}
+            onDeleteCategory={handleDeleteCategory}
             onOpenFilterDialog={(editing) => {
               setEditingFilter(editing);
               setFilterDialogOpen(true);
@@ -745,6 +1361,31 @@ export default function App() {
               setLabelDialogOpen(true);
             }}
             onDeleteLabel={handleDeleteLabel}
+            prefs={modulePrefs.priority}
+            onPrefsChange={(next) => updateModuleSectionPrefs('priority', next)}
+          />
+        )}
+
+        {activeModule === 'finance' && (
+          <FinanceModule
+            pluggyClientId={settings.pluggyClientId}
+            pluggyClientSecret={settings.pluggyClientSecret}
+            connections={openFinanceConnections}
+            onAddConnection={(conn) =>
+              setOpenFinanceConnections((prev) => [
+                ...prev.filter((c) => c.itemId !== conn.itemId),
+                conn,
+              ])
+            }
+            onUpdateConnection={(conn) =>
+              setOpenFinanceConnections((prev) =>
+                prev.map((c) => (c.id === conn.id || c.itemId === conn.itemId ? conn : c))
+              )
+            }
+            onRemoveConnection={(id) =>
+              setOpenFinanceConnections((prev) => prev.filter((c) => c.id !== id))
+            }
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
 
@@ -752,23 +1393,34 @@ export default function App() {
           <FocusModule
             tasks={tasks}
             onToggleComplete={handleToggleComplete}
+            prefs={modulePrefs.focus}
+            onPrefsChange={(next) => updateModuleSectionPrefs('focus', next)}
           />
         )}
 
-        {activeModule === 'notes' && <NotesModule />}
+        {activeModule === 'notes' && <NotesModule notes={notes} setNotes={setNotes} />}
       </div>
 
       {/* Global Dialogs */}
       <QuickAddDialog
         open={quickAddOpen}
         labels={labels}
-        todoistAutoPushActive={Boolean(settings.todoistToken && settings.todoistAutoPush)}
+        categories={categories}
         onClose={() => setQuickAddOpen(false)}
         onCreateTask={handleCreateTask}
         onOpenNewLabel={() => {
           setEditingLabel(null);
           setLabelDialogOpen(true);
         }}
+      />
+
+      <EventDialog
+        open={globalEventDialogOpen}
+        accounts={googleAccounts}
+        editingEvent={null}
+        onClose={() => setGlobalEventDialogOpen(false)}
+        onSaveEvent={handleCreateOrUpdateGoogleEvent}
+        onDeleteEvent={handleDeleteGoogleEvent}
       />
 
       <SettingsDialog
@@ -778,25 +1430,37 @@ export default function App() {
         onSaveSettings={setSettings}
         theme={theme}
         onChangeTheme={setTheme}
-        todoistProjects={todoistProjects}
-        onTestTodoist={handleTestTodoist}
-        googleConnected={Boolean(googleAuth)}
-        googleCalendarSummary={
-          googleCalendarSummary || (settings.googleCalendarId ? settings.googleCalendarName : null)
-        }
-        onConnectGoogleCalendar={handleConnectGoogleCalendar}
-      />
-
-      <ScheduleDialog
-        task={scheduleTarget}
-        onClose={() => setScheduleTarget(null)}
-        onConfirmSchedule={handleConfirmSchedule}
+        userEmail={session?.user?.email || googleAccounts[0]?.email || null}
+        cloudStatus={cloudStatus}
+        cloudError={cloudError}
+        onSyncTodoist={(token) => syncWithTodoist(token)}
+        onSyncNow={() => {
+          const uid = session?.user?.id;
+          if (!uid) return;
+          if (cloudLoadedUserRef.current === uid) {
+            setCloudStatus('syncing');
+            void pushWorkspaceToCloud(uid)
+              .then(() => {
+                setCloudStatus('synced');
+                setCloudError(null);
+                showToast('Sincronizado com o Supabase.');
+              })
+              .catch((err) => {
+                setCloudStatus('setup-needed');
+                setCloudError(formatCloudError(err));
+              });
+          } else {
+            void loadOrSeedCloudWorkspace(uid);
+          }
+        }}
+        onLogoff={() => void handleLogoff()}
       />
 
       <FilterDialog
         open={filterDialogOpen}
         editingFilter={editingFilter}
         labels={labels}
+        userCategories={categories}
         onClose={() => {
           setFilterDialogOpen(false);
           setEditingFilter(null);
@@ -814,6 +1478,29 @@ export default function App() {
         onSave={handleSaveLabel}
       />
 
+      <CategoryDialog
+        open={categoryDialogOpen}
+        editingCategory={editingCategory}
+        labels={labels}
+        onClose={() => {
+          setCategoryDialogOpen(false);
+          setEditingCategory(null);
+        }}
+        onSave={handleSaveCategory}
+      />
+
+      <TaskDetailDialog
+        task={editingTask}
+        labels={labels}
+        categories={categories}
+        todoistToken={settings.todoistToken}
+        userName={userDisplayName}
+        userAvatarUrl={userAvatarUrl}
+        onClose={() => setEditingTask(null)}
+        onSave={handleSaveTaskDetails}
+        onDelete={handleDeleteTask}
+      />
+
       {toast && (
         <div
           className={`toast-banner ${toast.isError ? 'is-error' : ''}`}
@@ -825,16 +1512,4 @@ export default function App() {
       )}
     </div>
   );
-}
-
-function downloadFile(content: string, filename: string, mimeType: string) {
-  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
 }

@@ -2,18 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Filter, X } from 'lucide-react';
 import { useModalDialog } from '../hooks/useModalDialog';
 import {
-  CATEGORY_META,
   TAG_COLORS,
   type PriorityFilter,
   type TagColorKey,
-  type TaskCategory,
   type TaskLabel,
+  type UserCategory,
 } from '../lib/priority';
 
 interface FilterDialogProps {
   open: boolean;
   editingFilter: PriorityFilter | null;
   labels: TaskLabel[];
+  userCategories: UserCategory[];
   onClose: () => void;
   onSave: (filter: PriorityFilter) => void;
 }
@@ -24,6 +24,7 @@ export function FilterDialog({
   open,
   editingFilter,
   labels,
+  userCategories,
   onClose,
   onSave,
 }: FilterDialogProps) {
@@ -32,7 +33,7 @@ export function FilterDialog({
   const [color, setColor] = useState<TagColorKey>('red');
   const [scores, setScores] = useState<number[]>([10, 9]);
   const [includeFixed, setIncludeFixed] = useState(false);
-  const [categories, setCategories] = useState<TaskCategory[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
   const [labelNames, setLabelNames] = useState<string[]>([]);
 
   useEffect(() => {
@@ -62,9 +63,11 @@ export function FilterDialog({
     );
   };
 
-  const toggleCategory = (cat: TaskCategory) => {
+  const toggleCategory = (catOrScaleId: string) => {
     setCategories((prev) =>
-      prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+      prev.includes(catOrScaleId)
+        ? prev.filter((c) => c !== catOrScaleId)
+        : [...prev, catOrScaleId]
     );
   };
 
@@ -160,7 +163,7 @@ export function FilterDialog({
               className={`btn btn-sm ${includeFixed ? 'btn-primary' : ''}`}
               onClick={() => setIncludeFixed((v) => !v)}
             >
-              Horário Fixo (RDM)
+              Horário Fixo
             </button>
           </div>
           <span className="hint-text">
@@ -169,18 +172,29 @@ export function FilterDialog({
         </div>
 
         <div className="dialog-section">
-          <h2>Contexto / Tipo (opcional)</h2>
+          <h2>Bases / Categorias (opcional)</h2>
           <div className="pill-group">
-            {(Object.keys(CATEGORY_META) as TaskCategory[]).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                className={`btn btn-sm ${categories.includes(cat) ? 'btn-primary' : ''}`}
-                onClick={() => toggleCategory(cat)}
-              >
-                {CATEGORY_META[cat].shortLabel}
-              </button>
-            ))}
+            {userCategories.flatMap((cat) =>
+              cat.scales.map((sc) => {
+                const selected =
+                  categories.includes(sc.id) ||
+                  (sc.legacyCategory ? categories.includes(sc.legacyCategory) : false);
+                const label =
+                  cat.scales.length === 1 && sc.name.toLowerCase() === cat.name.toLowerCase()
+                    ? `${cat.name} (Base ${sc.baseScore ?? 'Fixo'})`
+                    : `${cat.name} — ${sc.name} (Base ${sc.baseScore ?? 'Fixo'})`;
+                return (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    className={`btn btn-sm ${selected ? 'btn-primary' : ''}`}
+                    onClick={() => toggleCategory(sc.id)}
+                  >
+                    {label}
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -196,7 +210,7 @@ export function FilterDialog({
                   onClick={() => toggleLabel(lbl.name)}
                 >
                   <span className="color-dot" style={{ backgroundColor: TAG_COLORS[lbl.color].dot }} />
-                  @{lbl.name}
+                  {lbl.name}
                 </button>
               ))}
             </div>

@@ -6,6 +6,7 @@ import type {
   GoogleAccountConnection,
   GoogleCalendarEventItem,
 } from '../lib/googleCalendar';
+import { sortCalendarsAlphabetically } from '../lib/calendarBlocking';
 
 interface EventDialogProps {
   open: boolean;
@@ -48,7 +49,7 @@ export function EventDialog({
       color?: string;
     }> = [];
     for (const acc of accounts) {
-      for (const cal of acc.calendars) {
+      for (const cal of sortCalendarsAlphabetically(acc.calendars)) {
         if (cal.accessRole === 'owner' || cal.accessRole === 'writer' || cal.primary) {
           targets.push({
             accountId: acc.id,

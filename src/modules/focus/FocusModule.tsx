@@ -10,6 +10,8 @@ interface FocusModuleProps {
   tasks: PriorityTask[];
   initialTaskId?: string | null;
   onToggleComplete: (task: PriorityTask) => void;
+  prefs?: { selectedTaskId?: string; presetMinutes?: number };
+  onPrefsChange?: (next: { selectedTaskId: string; presetMinutes: number }) => void;
 }
 
 const PRESETS = [
@@ -22,18 +24,67 @@ export function FocusModule({
   tasks,
   initialTaskId,
   onToggleComplete,
+  prefs,
+  onPrefsChange,
 }: FocusModuleProps) {
   const pending = useMemo(
     () => sortTasksByPriority(tasks).filter((t) => !t.completed),
     [tasks]
   );
 
-  const [selectedTaskId, setSelectedTaskId] = useState<string>(
-    () => initialTaskId || pending[0]?.id || ''
-  );
-  const [presetMinutes, setPresetMinutes] = useState(25);
-  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
+  const [selectedTaskId, setSelectedTaskId] = useState<string>(() => {
+    if (initialTaskId) return initialTaskId;
+    if (prefs?.selectedTaskId && pending.some((t) => t.id === prefs.selectedTaskId)) {
+      return prefs.selectedTaskId;
+    }
+    try {
+      const raw = localStorage.getItem('impluvium-focus-prefs-v1');
+      const parsed = raw ? (JSON.parse(raw) as { selectedTaskId?: string }) : null;
+      if (parsed?.selectedTaskId && pending.some((t) => t.id === parsed.selectedTaskId)) {
+        return parsed.selectedTaskId;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return pending[0]?.id || '';
+  });
+  const [presetMinutes, setPresetMinutes] = useState<number>(() => {
+    if (prefs?.presetMinutes && [5, 25, 50].includes(prefs.presetMinutes)) {
+      return prefs.presetMinutes;
+    }
+    try {
+      const raw = localStorage.getItem('impluvium-focus-prefs-v1');
+      const parsed = raw ? (JSON.parse(raw) as { presetMinutes?: number }) : null;
+      return parsed?.presetMinutes && [5, 25, 50].includes(parsed.presetMinutes)
+        ? parsed.presetMinutes
+        : 25;
+    } catch {
+      return 25;
+    }
+  });
+  const [secondsLeft, setSecondsLeft] = useState(() => presetMinutes * 60);
   const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    if (prefs?.selectedTaskId && pending.some((t) => t.id === prefs.selectedTaskId)) {
+      setSelectedTaskId(prefs.selectedTaskId);
+    }
+    if (prefs?.presetMinutes && [5, 25, 50].includes(prefs.presetMinutes)) {
+      setPresetMinutes(prefs.presetMinutes);
+    }
+  }, [prefs?.selectedTaskId, prefs?.presetMinutes]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'impluvium-focus-prefs-v1',
+        JSON.stringify({ selectedTaskId, presetMinutes })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+    onPrefsChange?.({ selectedTaskId, presetMinutes });
+  }, [selectedTaskId, presetMinutes]);
 
   useEffect(() => {
     if (initialTaskId) {
@@ -57,7 +108,7 @@ export function FocusModule({
 
   const activeTask = pending.find((t) => t.id === selectedTaskId) ?? pending[0] ?? null;
   const activeCalc = activeTask
-    ? calculatePriority(activeTask.category, activeTask.taskCount)
+    ? calculatePriority(activeTask.category, activeTask.taskCount, activeTask.labels)
     : null;
 
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
@@ -77,7 +128,7 @@ export function FocusModule({
             <Timer size={24} /> Modo Foco
           </h1>
           <p className="page-subtitle">
-            Execute sua tarefa de maior prioridade sem distrações e conclua direto no Todoist.
+            Execute sua tarefa de maior prioridade sem distrações e conclua direto na sua fila.
           </p>
         </div>
       </div>
@@ -134,7 +185,7 @@ export function FocusModule({
                 <option value="">Nenhuma tarefa pendente</option>
               ) : (
                 pending.map((t) => {
-                  const c = calculatePriority(t.category, t.taskCount);
+                  const c = calculatePriority(t.category, t.taskCount, t.labels);
                   return (
                     <option key={t.id} value={t.id}>
                       [{c.score !== null ? `P${c.score}` : 'FIXO'}] {t.title}
