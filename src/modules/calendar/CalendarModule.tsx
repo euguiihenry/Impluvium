@@ -6,7 +6,6 @@ import {
   PanelRight,
   Plus,
   RefreshCw,
-  Settings,
   Trash2,
   UserPlus,
   X,
@@ -128,13 +127,11 @@ function snapTo10Min(mins: number): number {
 
 export function CalendarModule({
   accounts,
-  hasGoogleClientId,
   onConnectAccount,
   onRemoveAccount,
   onToggleCalendarVisibility,
   onCreateOrUpdateEvent,
   onDeleteEvent,
-  onOpenSettings,
   onRefreshAccounts,
   focusEventRequest,
   prefs,
@@ -751,17 +748,6 @@ export function CalendarModule({
               <UserPlus size={14} />
             </button>
           </div>
-
-          {!hasGoogleClientId && (
-            <div className="cal-connect-box">
-              <p className="hint-text" style={{ margin: '0 0 0.5rem' }}>
-                Configure <code>VITE_GOOGLE_CLIENT_ID</code> no <code>.env</code>.
-              </p>
-              <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-                <Settings size={13} /> Configurações
-              </button>
-            </div>
-          )}
 
           <div className="cal-accounts-list">
             {accounts.map((acc) => {

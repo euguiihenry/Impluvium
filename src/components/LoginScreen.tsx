@@ -55,18 +55,10 @@ export function LoginScreen({
 
   const visibleError = error || externalError || null;
 
-  const handleStartGoogleClick = async () => {
+  const handleStartGoogleClick = () => {
     setError(null);
     if (!isSupabaseConfigured) {
-      setLoading(true);
-      try {
-        await onGoogleSignIn();
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Não foi possível entrar com o Google.'
-        );
-        setLoading(false);
-      }
+      setError('Supabase não configurado. Defina as variáveis de ambiente para entrar.');
       return;
     }
     setShowFields(true);
@@ -148,8 +140,8 @@ export function LoginScreen({
               <button
                 type="button"
                 className="google-gsi-btn"
-                disabled={loading}
-                onClick={() => void handleStartGoogleClick()}
+                disabled={loading || !isSupabaseConfigured}
+                onClick={handleStartGoogleClick}
               >
                 <GoogleLogoSvg />
                 <span>

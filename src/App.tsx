@@ -872,8 +872,19 @@ export default function App() {
   const handleConnectGoogleAccount = async (loginHint?: string, clientIdOverride?: string) => {
     const activeClientId = (clientIdOverride ?? settings.googleClientId).trim();
     if (!activeClientId) {
-      setSettingsOpen(true);
-      showToast('Informe seu Google OAuth Client ID nas Configurações primeiro.');
+      const isSamePrimaryUser =
+        Boolean(loginHint) &&
+        Boolean(session?.user?.email) &&
+        loginHint!.toLowerCase() === session!.user!.email!.toLowerCase();
+
+      if (isSupabaseConfigured && isSamePrimaryUser) {
+        await signInWithGoogleViaSupabase(loginHint);
+        return;
+      }
+      showToast(
+        'Defina VITE_GOOGLE_CLIENT_ID no .env / Vercel para associar contas secundárias de calendário.',
+        true
+      );
       return;
     }
     try {
@@ -1126,11 +1137,13 @@ export default function App() {
     if (betaStatus !== 'allowed') {
       return null;
     }
-  } else if (googleAccounts.length === 0) {
+  } else {
     return (
       <LoginScreen
-        configHint="Supabase não configurado: defina VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no .env (usando login Google direto por enquanto)."
-        onGoogleSignIn={() => handleConnectGoogleAccount()}
+        configHint="Supabase não configurado: defina VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY nas variáveis de ambiente para habilitar o login."
+        onGoogleSignIn={async () => {
+          throw new Error('Supabase não configurado.');
+        }}
       />
     );
   }
