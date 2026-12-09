@@ -23,6 +23,7 @@ import {
   deleteGoogleEvent,
   listUserCalendars,
   moveGoogleEventSameAccount,
+  refreshGoogleTokenSilentServer,
   silentRefreshGoogleToken,
   updateGoogleEvent,
   type CalendarEventPayload,
@@ -66,7 +67,7 @@ import { ImpluviumLogo } from './components/ImpluviumLogo';
 import { LoginScreen } from './components/LoginScreen';
 import type { Session } from '@supabase/supabase-js';
 import {
-  checkBetaEmailAccess,
+  isCurrentUserBetaAllowed,
   isSupabaseConfigured,
   signInWithGoogleViaSupabase,
   signOutSupabase,
@@ -143,28 +144,38 @@ export default function App() {
   }, []);
 
   // Enforce Beta email allowlist (fail-closed) before loading workspace or cloud data
+  const betaCheckedUserRef = useRef<string | null>(null);
   useEffect(() => {
+    const userId = session?.user?.id;
     const email = session?.user?.email;
-    if (!isSupabaseConfigured || !session) {
+    if (!isSupabaseConfigured || !userId) {
+      betaCheckedUserRef.current = null;
       setBetaStatus('idle');
       return;
     }
     if (!email) {
+      betaCheckedUserRef.current = null;
       setBetaStatus('denied');
       setBetaGateError('Conta Google sem e-mail verificado.');
       void signOutSupabase();
       return;
     }
+    const cacheKey = `${userId}:${email.toLowerCase()}`;
+    if (betaCheckedUserRef.current === cacheKey && betaStatus === 'allowed') {
+      return;
+    }
 
     let cancelled = false;
     setBetaStatus('checking');
-    void checkBetaEmailAccess(email)
+    void isCurrentUserBetaAllowed()
       .then((allowed) => {
         if (cancelled) return;
         if (allowed) {
+          betaCheckedUserRef.current = cacheKey;
           setBetaStatus('allowed');
           return;
         }
+        betaCheckedUserRef.current = null;
         setBetaStatus('denied');
         setBetaGateError(
           `A conta ${email} ainda não foi liberada no Beta. Informe o e-mail e o código de acesso.`
@@ -173,6 +184,7 @@ export default function App() {
       })
       .catch(() => {
         if (cancelled) return;
+        betaCheckedUserRef.current = null;
         setBetaStatus('denied');
         setBetaGateError(
           'Não foi possível validar seu acesso Beta no momento. Tente novamente.'
@@ -183,21 +195,31 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [session, session?.user?.id, session?.user?.email]);
+  }, [session?.user?.id, session?.user?.email]);
 
   // Use Google provider_token from Supabase to connect the Calendar account
   useEffect(() => {
     const token = session?.provider_token;
     if (!token) return;
     let cancelled = false;
-    void buildGoogleAccountFromToken(token, Date.now() + 55 * 60_000)
+    const providerRefresh = session?.provider_refresh_token ?? undefined;
+    void buildGoogleAccountFromToken(token, Date.now() + 55 * 60_000, providerRefresh)
       .then((conn) => {
         if (cancelled) return;
         setGoogleAccounts((prev) => {
           const existing = prev.find((a) => a.id === conn.id || a.email === conn.email);
           if (!existing) return [conn, ...prev];
           return prev.map((a) =>
-            a.id === existing.id ? { ...conn, visibleCalendarIds: a.visibleCalendarIds } : a
+            a.id === existing.id
+              ? {
+                  ...conn,
+                  refreshToken: conn.refreshToken ?? existing.refreshToken,
+                  hasRefreshToken: Boolean(
+                    conn.hasRefreshToken || conn.refreshToken || existing.hasRefreshToken || existing.refreshToken
+                  ),
+                  visibleCalendarIds: a.visibleCalendarIds,
+                }
+              : a
           );
         });
       })
@@ -205,7 +227,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [session?.provider_token, setGoogleAccounts]);
+  }, [session?.provider_token, session?.provider_refresh_token, setGoogleAccounts]);
 
   // Global dialogs
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -900,6 +922,10 @@ export default function App() {
           a.id === existing.id
             ? {
                 ...conn,
+                refreshToken: conn.refreshToken ?? existing.refreshToken,
+                hasRefreshToken: Boolean(
+                  conn.hasRefreshToken || conn.refreshToken || existing.hasRefreshToken || existing.refreshToken
+                ),
                 visibleCalendarIds:
                   existing.visibleCalendarIds.length > 0
                     ? existing.visibleCalendarIds
@@ -946,13 +972,15 @@ export default function App() {
 
   const refreshExpiredGoogleAccounts = useCallback(
     async (forceAll = false) => {
-      const clientId = settings.googleClientId.trim();
-      if (!clientId || refreshingAccountsRef.current) return;
+      if (refreshingAccountsRef.current) return;
 
+      const clientId = settings.googleClientId.trim();
       const nowMs = Date.now();
       const targets = googleAccounts.filter((acc) => {
         const needsRefresh = !acc.accessToken || nowMs > acc.expiresAt - 5 * 60_000;
         if (!needsRefresh) return false;
+        // Background runs (!forceAll) only refresh accounts that have a refreshToken (zero popups!)
+        if (!forceAll && !acc.hasRefreshToken && !acc.refreshToken) return false;
         if (!forceAll && silentRefreshFailedRef.current.has(acc.email.toLowerCase())) {
           return false;
         }
@@ -964,7 +992,15 @@ export default function App() {
       try {
         for (const acc of targets) {
           try {
-            const auth = await silentRefreshGoogleToken(clientId, acc.email);
+            let auth: { accessToken: string; expiresAt: number } | null = null;
+            if (acc.hasRefreshToken || acc.refreshToken) {
+              auth = await refreshGoogleTokenSilentServer(acc.id, acc.refreshToken);
+            }
+            if (!auth && forceAll && clientId) {
+              auth = await silentRefreshGoogleToken(clientId, acc.email);
+            }
+            if (!auth) continue;
+
             silentRefreshFailedRef.current.delete(acc.email.toLowerCase());
             const calendars = await listUserCalendars(auth.accessToken).catch(
               () => acc.calendars
@@ -992,23 +1028,41 @@ export default function App() {
     [googleAccounts, settings.googleClientId, setGoogleAccounts]
   );
 
-  // Keep connected Google Calendar sessions alive automatically in background
+  // Silently refresh Google Calendar tokens in background via server refresh_token (zero popups!)
   useEffect(() => {
-    const clientId = settings.googleClientId.trim();
-    if (!clientId || googleAccounts.length === 0) return;
+    if (googleAccounts.length === 0) return;
+    const hasRefreshable = googleAccounts.some((a) =>
+      Boolean(a.hasRefreshToken || a.refreshToken)
+    );
+    if (!hasRefreshable) return;
 
     void refreshExpiredGoogleAccounts(false);
     const id = window.setInterval(() => {
       void refreshExpiredGoogleAccounts(false);
     }, 5 * 60_000);
     return () => window.clearInterval(id);
-  }, [settings.googleClientId, googleAccounts.length, refreshExpiredGoogleAccounts]);
+  }, [googleAccounts, refreshExpiredGoogleAccounts]);
 
   const getFreshAccountToken = async (accountId: string): Promise<string> => {
     const acc = googleAccounts.find((a) => a.id === accountId);
     if (!acc) throw new Error('Conta Google não encontrada.');
     if (acc.accessToken && Date.now() < acc.expiresAt - 60_000) {
       return acc.accessToken;
+    }
+    if (acc.hasRefreshToken || acc.refreshToken) {
+      const serverAuth = await refreshGoogleTokenSilentServer(acc.id, acc.refreshToken).catch(
+        () => null
+      );
+      if (serverAuth?.accessToken) {
+        setGoogleAccounts((prev) =>
+          prev.map((a) =>
+            a.id === acc.id
+              ? { ...a, accessToken: serverAuth.accessToken, expiresAt: serverAuth.expiresAt }
+              : a
+          )
+        );
+        return serverAuth.accessToken;
+      }
     }
     const refreshed = await connectGoogleAccount(settings.googleClientId, {
       prompt: '',
@@ -1019,7 +1073,14 @@ export default function App() {
     setGoogleAccounts((prev) =>
       prev.map((a) =>
         a.id === acc.id
-          ? { ...refreshed, visibleCalendarIds: a.visibleCalendarIds }
+          ? {
+              ...refreshed,
+              refreshToken: refreshed.refreshToken ?? a.refreshToken,
+              hasRefreshToken: Boolean(
+                refreshed.hasRefreshToken || refreshed.refreshToken || a.hasRefreshToken || a.refreshToken
+              ),
+              visibleCalendarIds: a.visibleCalendarIds,
+            }
           : a
       )
     );

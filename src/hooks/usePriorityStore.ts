@@ -171,11 +171,12 @@ export function usePriorityStore() {
 
   useEffect(() => {
     try {
-      // Never persist ephemeral Google OAuth access tokens in localStorage
+      // Never persist ephemeral Google OAuth access or refresh tokens in localStorage
       const sanitized = googleAccounts.map((acc) => ({
         ...acc,
         accessToken: '',
         expiresAt: 0,
+        refreshToken: undefined,
       }));
       localStorage.setItem(GOOGLE_ACCOUNTS_STORAGE_KEY, JSON.stringify(sanitized));
     } catch {

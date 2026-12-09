@@ -1,4 +1,5 @@
 import { CATEGORY_META, calculatePriority, type PriorityTask } from './priority';
+import { supabase } from './supabase';
 
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
 const CALENDAR_SCOPES = [
@@ -23,6 +24,8 @@ export interface GoogleAccountConnection {
   picture?: string;
   accessToken: string;
   expiresAt: number;
+  hasRefreshToken?: boolean;
+  refreshToken?: string;
   calendars: GoogleCalendarItem[];
   visibleCalendarIds: string[];
 }
@@ -93,8 +96,18 @@ interface GoogleTokenResponse {
   error_description?: string;
 }
 
+interface GoogleCodeResponse {
+  code?: string;
+  error?: string;
+  error_description?: string;
+}
+
 interface GoogleTokenClient {
   requestAccessToken: (overrideConfig?: { prompt?: string; login_hint?: string }) => void;
+}
+
+interface GoogleCodeClient {
+  requestCode: () => void;
 }
 
 declare global {
@@ -108,6 +121,18 @@ declare global {
             callback: (resp: GoogleTokenResponse) => void;
             error_callback?: (err: { type?: string; message?: string }) => void;
           }) => GoogleTokenClient;
+          initCodeClient?: (config: {
+            client_id: string;
+            scope: string;
+            ux_mode?: 'popup' | 'redirect';
+            redirect_uri?: string;
+            login_hint?: string;
+            select_account?: boolean;
+            access_type?: string;
+            prompt?: string;
+            callback: (resp: GoogleCodeResponse) => void;
+            error_callback?: (err: { type?: string; message?: string }) => void;
+          }) => GoogleCodeClient;
           revoke?: (token: string, done: () => void) => void;
         };
       };
@@ -228,7 +253,8 @@ export async function listUserCalendars(accessToken: string): Promise<GoogleCale
 /** Builds a full account connection from an existing Google access token (e.g. Supabase provider_token). */
 export async function buildGoogleAccountFromToken(
   accessToken: string,
-  expiresAt: number
+  expiresAt: number,
+  refreshToken?: string
 ): Promise<GoogleAccountConnection> {
   const [profile, calendars] = await Promise.all([
     fetchGoogleUserProfile(accessToken),
@@ -244,9 +270,87 @@ export async function buildGoogleAccountFromToken(
     picture: profile.picture,
     accessToken,
     expiresAt,
+    ...(refreshToken ? { refreshToken, hasRefreshToken: true } : {}),
     calendars,
     visibleCalendarIds: defaultVisible.length > 0 ? defaultVisible : calendars.slice(0, 3).map((c) => c.id),
   };
+}
+
+async function callGoogleAuthApi<T>(payload: Record<string, unknown>): Promise<T | null> {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  const jwt = data.session?.access_token;
+  if (!jwt) return null;
+
+  const res = await fetch('/api/google-auth', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${jwt}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (res.status === 404 || res.status === 501) {
+    return null;
+  }
+
+  const text = await res.text();
+  const parsed = text
+    ? (JSON.parse(text) as T & { error?: string })
+    : ({} as T & { error?: string });
+  if (!res.ok) {
+    throw new Error(parsed.error || `Erro Google Auth (${res.status})`);
+  }
+  return parsed;
+}
+
+export async function refreshGoogleTokenSilentServer(
+  accountId: string,
+  refreshToken?: string
+): Promise<{ accessToken: string; expiresAt: number } | null> {
+  return callGoogleAuthApi<{ accessToken: string; expiresAt: number }>({
+    action: 'refresh',
+    accountId,
+    ...(refreshToken ? { refreshToken } : {}),
+  });
+}
+
+async function requestGoogleAuthCode(
+  clientId: string,
+  loginHint?: string
+): Promise<string> {
+  if (!clientId.trim()) {
+    throw new Error('Configure o VITE_GOOGLE_CLIENT_ID no .env para conectar contas.');
+  }
+  const initCodeClient = window.google?.accounts?.oauth2?.initCodeClient;
+  if (!initCodeClient) {
+    throw new Error('Google Identity Code Client indisponível.');
+  }
+
+  return new Promise((resolve, reject) => {
+    const codeClient = initCodeClient({
+      client_id: clientId.trim(),
+      scope: CALENDAR_SCOPES,
+      ux_mode: 'popup',
+      redirect_uri: 'postmessage',
+      access_type: 'offline',
+      prompt: 'consent',
+      select_account: !loginHint,
+      ...(loginHint ? { login_hint: loginHint } : {}),
+      callback: (resp: GoogleCodeResponse) => {
+        if (resp.error || !resp.code) {
+          reject(new Error(resp.error_description || resp.error || 'Falha ao autorizar conta Google.'));
+          return;
+        }
+        resolve(resp.code);
+      },
+      error_callback: (err) => {
+        reject(new Error(err?.message || 'Popup de autorização Google fechado ou bloqueado.'));
+      },
+    });
+    codeClient.requestCode();
+  });
 }
 
 export async function silentRefreshGoogleToken(
@@ -268,20 +372,49 @@ export async function connectGoogleAccount(
     fallbackToInteractive?: boolean;
   } = {}
 ): Promise<GoogleAccountConnection> {
-  let auth: { accessToken: string; expiresAt: number };
-  try {
-    auth = await requestGoogleAccessToken(
-      clientId,
-      options.prompt ?? 'select_account',
-      options.loginHint
-    );
-  } catch (err) {
-    if (options.prompt === '' && options.fallbackToInteractive) {
-      auth = await requestGoogleAccessToken(clientId, 'select_account', options.loginHint);
-    } else {
-      throw err;
+  let auth: { accessToken: string; expiresAt: number; refreshToken?: string };
+
+  // Prefer Authorization Code flow via /api/google-auth to obtain a refresh_token (zero future popups)
+  if (window.google?.accounts?.oauth2?.initCodeClient && supabase) {
+    try {
+      const code = await requestGoogleAuthCode(clientId, options.loginHint);
+      const exchanged = await callGoogleAuthApi<{
+        accessToken: string;
+        expiresAt: number;
+        refreshToken?: string;
+      }>({ action: 'exchange', code });
+      if (exchanged?.accessToken) {
+        auth = exchanged;
+      } else {
+        auth = await requestGoogleAccessToken(
+          clientId,
+          options.prompt ?? 'select_account',
+          options.loginHint
+        );
+      }
+    } catch {
+      auth = await requestGoogleAccessToken(
+        clientId,
+        options.prompt ?? 'select_account',
+        options.loginHint
+      );
+    }
+  } else {
+    try {
+      auth = await requestGoogleAccessToken(
+        clientId,
+        options.prompt ?? 'select_account',
+        options.loginHint
+      );
+    } catch (err) {
+      if (options.prompt === '' && options.fallbackToInteractive) {
+        auth = await requestGoogleAccessToken(clientId, 'select_account', options.loginHint);
+      } else {
+        throw err;
+      }
     }
   }
+
   const [profile, calendars] = await Promise.all([
     fetchGoogleUserProfile(auth.accessToken),
     listUserCalendars(auth.accessToken),
@@ -298,6 +431,7 @@ export async function connectGoogleAccount(
     picture: profile.picture,
     accessToken: auth.accessToken,
     expiresAt: auth.expiresAt,
+    ...(auth.refreshToken ? { refreshToken: auth.refreshToken, hasRefreshToken: true } : {}),
     calendars,
     visibleCalendarIds:
       defaultVisible.length > 0 ? defaultVisible : calendars.slice(0, 3).map((c) => c.id),

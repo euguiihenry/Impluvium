@@ -72,6 +72,7 @@ export async function loadWorkspaceFromCloud(
     picture: r.picture ?? undefined,
     accessToken: '',
     expiresAt: 0,
+    hasRefreshToken: Boolean(r.refresh_token),
     calendars: Array.isArray(r.calendars) ? (r.calendars as GoogleCalendarItem[]) : [],
     visibleCalendarIds: Array.isArray(r.visible_calendar_ids) ? r.visible_calendar_ids : [],
   }));
@@ -192,6 +193,18 @@ export async function syncGoogleAccountsToCloud(
     visible_calendar_ids: a.visibleCalendarIds,
     updated_at: new Date().toISOString(),
   }));
+
+  if (!supabase) return;
+  for (const acc of accounts) {
+    if (acc.refreshToken) {
+      const { error } = await supabase
+        .from('google_calendar_accounts')
+        .update({ refresh_token: acc.refreshToken })
+        .eq('user_id', userId)
+        .eq('id', acc.id);
+      if (error) throw error;
+    }
+  }
 }
 
 export async function syncOpenFinanceConnectionsToCloud(

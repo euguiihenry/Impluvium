@@ -57,11 +57,15 @@ create table if not exists public.google_calendar_accounts (
   email text not null,
   name text not null,
   picture text,
+  refresh_token text,
   calendars jsonb not null default '[]'::jsonb,
   visible_calendar_ids jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now(),
   primary key (user_id, id)
 );
+
+alter table public.google_calendar_accounts
+  add column if not exists refresh_token text;
 
 create table if not exists public.open_finance_connections (
   user_id uuid not null references auth.users(id) on delete cascade,
@@ -235,30 +239,18 @@ $$;
 
 revoke all on function public.generate_beta_invite() from public, anon, authenticated;
 
--- Verifica se um e-mail já foi liberado no Beta (sem expor a lista de e-mails, com rate-limit)
+-- Verifica se um e-mail já foi liberado no Beta (sem expor a lista de e-mails)
 create or replace function public.check_beta_email_access(p_email text)
 returns boolean
-language plpgsql
+language sql
 security definer
 set search_path = public
 as $$
-declare
-  v_email text := lower(trim(coalesce(p_email, '')));
-begin
-  if v_email = '' or position('@' in v_email) = 0 then
-    return false;
-  end if;
-
-  if not public.consume_beta_rate_limit('check:' || v_email, 15, 15) then
-    return false;
-  end if;
-
-  return exists (
+  select exists (
     select 1
     from public.beta_allowed_emails
-    where email = v_email
+    where email = lower(trim(coalesce(p_email, '')))
   );
-end;
 $$;
 
 revoke all on function public.check_beta_email_access(text) from public;

@@ -24,6 +24,13 @@ export async function checkBetaEmailAccess(email: string): Promise<boolean> {
   return Boolean(data);
 }
 
+export async function isCurrentUserBetaAllowed(): Promise<boolean> {
+  if (!supabase) return true;
+  const { data, error } = await supabase.rpc('is_current_user_beta_allowed');
+  if (error) throw error;
+  return Boolean(data);
+}
+
 export async function redeemBetaInvite(
   email: string,
   code: string
