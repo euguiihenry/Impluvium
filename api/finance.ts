@@ -159,13 +159,6 @@ async function loadUserPluggyPrefs(
   return { clientId, clientSecret };
 }
 
-function getEnvPluggyCreds(): { clientId: string; clientSecret: string } | null {
-  const clientId = (process.env.PLUGGY_CLIENT_ID || '').trim();
-  const clientSecret = (process.env.PLUGGY_CLIENT_SECRET || '').trim();
-  if (!clientId || !clientSecret) return null;
-  return { clientId, clientSecret };
-}
-
 async function getPluggyApiKey(
   clientId: string,
   clientSecret: string,
@@ -293,12 +286,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const action = String(body.action || '');
 
     const userPrefs = await loadUserPluggyPrefs(user.id, jwt);
-    const envCreds = getEnvPluggyCreds();
 
     if (action === 'has-config') {
-      const source = userPrefs ? 'user' : envCreds ? 'env' : 'none';
+      const source = userPrefs ? 'user' : 'none';
       return res.status(200).json({
-        configured: source !== 'none',
+        configured: Boolean(userPrefs),
         source,
       });
     }
@@ -309,27 +301,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const creds =
         customId && customSecret
           ? { clientId: customId, clientSecret: customSecret }
-          : userPrefs ?? envCreds;
+          : userPrefs;
 
       if (!creds) {
         return res.status(400).json({
           error:
-            'Configure PLUGGY_CLIENT_ID / PLUGGY_CLIENT_SECRET no Vercel ou nas Configurações.',
+            'Informe seu Pluggy Client ID e Client Secret em Configurações.',
         });
       }
 
       await getPluggyApiKey(creds.clientId, creds.clientSecret, true);
       return res.status(200).json({
         ok: true,
-        source: customId && customSecret ? 'custom' : userPrefs ? 'user' : 'env',
+        source: customId && customSecret ? 'custom' : 'user',
       });
     }
 
-    const creds = userPrefs ?? envCreds;
+    const creds = userPrefs;
     if (!creds) {
       return res.status(400).json({
         error:
-          'Credenciais Pluggy não configuradas (nem nas Configurações do usuário nem nas Environment Variables do Vercel).',
+          'Configure seu Pluggy Client ID e Client Secret em Configurações.',
       });
     }
 
