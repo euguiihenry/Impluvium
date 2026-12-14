@@ -56,6 +56,8 @@ interface CalendarModuleProps {
   onOpenSettings: () => void;
   onRefreshAccounts?: () => void;
   focusEventRequest?: { event: DisplayCalendarEvent; nonce: number } | null;
+  getEventAlarmOffset?: (eventId: string) => number | null;
+  onChangeEventAlarm?: (event: DisplayCalendarEvent, offsetMinutes: number | null) => void;
   prefs?: { viewMode?: CalendarViewMode; panelOpen?: boolean };
   onPrefsChange?: (next: { viewMode: CalendarViewMode; panelOpen: boolean }) => void;
 }
@@ -139,6 +141,8 @@ export function CalendarModule({
   onDeleteEvent,
   onRefreshAccounts,
   focusEventRequest,
+  getEventAlarmOffset,
+  onChangeEventAlarm,
   prefs,
   onPrefsChange,
 }: CalendarModuleProps) {
@@ -1435,6 +1439,12 @@ export function CalendarModule({
               setInspectorMode('idle');
             }}
             onCollapsePanel={() => setPanelOpen(false)}
+            eventAlarmOffset={
+              editingEvent && getEventAlarmOffset
+                ? getEventAlarmOffset(editingEvent.id)
+                : null
+            }
+            onChangeEventAlarm={onChangeEventAlarm}
             onSaveEvent={handleSaveAndRefresh}
             onDeleteEvent={handleDeleteAndRefresh}
           />

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlarmClock,
   Calendar,
   Flame,
   Home,
@@ -59,6 +60,19 @@ import { CalendarModule } from './modules/calendar/CalendarModule';
 import { FinanceModule } from './modules/finance/FinanceModule';
 import { FocusModule } from './modules/focus/FocusModule';
 import { NotesModule } from './modules/notes/NotesModule';
+import { ClockModule } from './modules/clock/ClockModule';
+import {
+  loadAlarmsFromStorage,
+  playAlarmTone,
+  removeCalendarEventAlarm,
+  saveAlarmsToStorage,
+  stopAlarmTone,
+  syncRatioTaskAlarms,
+  toLocalDateYmd,
+  toLocalTimeHm,
+  upsertCalendarEventAlarm,
+  type AlarmItem,
+} from './lib/alarms';
 import { SettingsDialog } from './components/SettingsDialog';
 import { FilterDialog } from './components/FilterDialog';
 import { CategoryDialog } from './components/CategoryDialog';
@@ -114,13 +128,97 @@ export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>(() => {
     try {
       const saved = localStorage.getItem('impluvium-active-module-v1') as ModuleId | null;
-      return saved && ['hub', 'priority', 'calendar', 'finance', 'focus', 'notes'].includes(saved)
+      return saved && ['hub', 'priority', 'calendar', 'finance', 'focus', 'notes', 'clock'].includes(saved)
         ? saved
         : 'hub';
     } catch {
       return 'hub';
     }
   });
+
+  const [alarms, setAlarms] = useState<AlarmItem[]>(() => loadAlarmsFromStorage());
+  const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
+  const alarmsRef = useRef(alarms);
+  alarmsRef.current = alarms;
+  const ringingAlarmRef = useRef(ringingAlarm);
+  ringingAlarmRef.current = ringingAlarm;
+
+  useEffect(() => {
+    saveAlarmsToStorage(alarms);
+  }, [alarms]);
+
+  // Automatically sync Ratio scheduled tasks into Alarms
+  useEffect(() => {
+    setAlarms((prev) => syncRatioTaskAlarms(prev, tasks));
+  }, [tasks]);
+
+  // Global background alarm checker (runs across all modules; side-effects outside state updater!)
+  useEffect(() => {
+    const checkAlarms = () => {
+      const now = new Date();
+      const nowMs = now.getTime();
+      const todayYmd = toLocalDateYmd(now);
+      const currentHm = toLocalTimeHm(now);
+      const triggerKey = `${todayYmd} ${currentHm}`;
+      const weekday = now.getDay();
+
+      const currentAlarms = alarmsRef.current;
+      let triggered: AlarmItem | null = null;
+      let changed = false;
+
+      const next = currentAlarms
+        .filter((alarm) => {
+          if (alarm.source !== 'ratio' || !alarm.date) return true;
+          if (alarm.snoozeUntil && alarm.snoozeUntil > nowMs) return true;
+          const [y, m, d] = alarm.date.split('-').map(Number);
+          const [hh, mm] = alarm.time.split(':').map(Number);
+          const targetMs = new Date(y, m - 1, d, hh, mm, 0, 0).getTime();
+          const keep = targetMs >= nowMs - 60_000;
+          if (!keep) changed = true;
+          return keep;
+        })
+        .map((alarm) => {
+          if (!alarm.enabled || triggered || ringingAlarmRef.current) return alarm;
+
+          if (alarm.snoozeUntil && nowMs >= alarm.snoozeUntil) {
+            triggered = alarm;
+            changed = true;
+            return { ...alarm, snoozeUntil: undefined, lastTriggeredKey: triggerKey };
+          }
+
+          if (alarm.lastTriggeredKey === triggerKey) return alarm;
+          if (alarm.time !== currentHm) return alarm;
+
+          const matchesDay =
+            alarm.repeatDays.length > 0
+              ? alarm.repeatDays.includes(weekday)
+              : alarm.date
+                ? alarm.date === todayYmd
+                : true;
+
+          if (!matchesDay) return alarm;
+
+          triggered = alarm;
+          changed = true;
+          return {
+            ...alarm,
+            lastTriggeredKey: triggerKey,
+          };
+        });
+
+      if (changed) {
+        setAlarms(next);
+      }
+      if (triggered && !ringingAlarmRef.current) {
+        const fired = triggered as AlarmItem;
+        setRingingAlarm(fired);
+        playAlarmTone(fired.sound || 'radar', true);
+      }
+    };
+
+    const id = window.setInterval(checkAlarms, 4000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -1238,6 +1336,7 @@ export default function App() {
     finance: Landmark,
     focus: Flame,
     notes: StickyNote,
+    clock: AlarmClock,
   };
 
   return (
@@ -1273,7 +1372,7 @@ export default function App() {
             aria-label="Ir para o Hub Impluvium"
           >
             <span className="hub-rail-logo">
-              <ImpluviumLogo size={20} />
+              <ImpluviumLogo size={30} />
             </span>
             <span className="hub-navbar-title">Impluvium</span>
           </button>
@@ -1341,7 +1440,7 @@ export default function App() {
           <div className="hub-sidebar-head">
             <div className="hub-sidebar-brand">
               <span className="hub-rail-logo">
-                <ImpluviumLogo size={18} />
+                <ImpluviumLogo size={28} />
               </span>
               <span>Impluvium</span>
             </div>
@@ -1477,6 +1576,24 @@ export default function App() {
             onOpenSettings={() => setSettingsOpen(true)}
             onRefreshAccounts={() => void refreshExpiredGoogleAccounts(true)}
             focusEventRequest={calendarFocusRequest}
+            getEventAlarmOffset={(eventId) => {
+              const found = alarms.find(
+                (a) => a.source === 'calendar' && a.linkedEventId === eventId
+              );
+              return found ? (found.offsetMinutes ?? 0) : null;
+            }}
+            onChangeEventAlarm={(ev, offset) => {
+              setAlarms((prev) =>
+                offset === null
+                  ? removeCalendarEventAlarm(prev, ev.id)
+                  : upsertCalendarEventAlarm(prev, ev, offset)
+              );
+              showToast(
+                offset === null
+                  ? 'Alarme do evento removido.'
+                  : `Alarme configurado (${offset === 0 ? 'na hora' : `${offset} min antes`}).`
+              );
+            }}
             prefs={modulePrefs.calendar}
             onPrefsChange={(next) => updateModuleSectionPrefs('calendar', next)}
           />
@@ -1546,8 +1663,65 @@ export default function App() {
         )}
 
         {activeModule === 'notes' && <NotesModule notes={notes} setNotes={setNotes} />}
+
+        {activeModule === 'clock' && (
+          <ClockModule
+            alarms={alarms}
+            setAlarms={setAlarms}
+            googleAccounts={googleAccounts}
+            tasks={tasks}
+          />
+        )}
         </div>
       </div>
+
+      {/* Global Apple Clock Ringing Banner */}
+      {ringingAlarm && (
+        <div className="apple-ringing-overlay" role="alertdialog" aria-modal="true" aria-label="Alarme tocando">
+          <div className="apple-ringing-card">
+            <div className="apple-ringing-pulse">
+              <AlarmClock size={28} />
+            </div>
+            <div className="apple-ringing-time">{ringingAlarm.time}</div>
+            <div className="apple-ringing-label">{ringingAlarm.label}</div>
+            <div className="apple-ringing-actions">
+              <button
+                type="button"
+                className="btn apple-snooze-btn"
+                onClick={() => {
+                  stopAlarmTone();
+                  const snoozeTarget = Date.now() + 6 * 60_000;
+                  const id = ringingAlarm.id;
+                  setAlarms((prev) =>
+                    prev.map((a) => (a.id === id ? { ...a, snoozeUntil: snoozeTarget } : a))
+                  );
+                  setRingingAlarm(null);
+                }}
+              >
+                Adiar (6 min)
+              </button>
+              <button
+                type="button"
+                className="btn apple-stop-btn"
+                onClick={() => {
+                  stopAlarmTone();
+                  const id = ringingAlarm.id;
+                  setAlarms((prev) =>
+                    prev.map((a) =>
+                      a.id === id && a.repeatDays.length === 0
+                        ? { ...a, enabled: false, snoozeUntil: undefined }
+                        : a
+                    )
+                  );
+                  setRingingAlarm(null);
+                }}
+              >
+                Parar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global Dialogs */}
       {createMenuOpen && (

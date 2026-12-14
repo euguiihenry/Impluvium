@@ -2093,10 +2093,7 @@ dialog::backdrop {
   place-items: center;
   border-radius: 9px;
   border: 0;
-  background: linear-gradient(135deg, var(--brand), #7c3aed);
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 0.9rem;
+  background: transparent;
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -4346,6 +4343,16 @@ dialog::backdrop {
   width: 32px;
 }
 
+.cal-workspace .topbar .icon-btn.cal-sync-btn {
+  width: auto;
+  min-width: 32px;
+  padding: 0 0.55rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
 .cal-workspace .cal-view-switch {
   height: 32px;
   padding: 2px;
@@ -4385,6 +4392,34 @@ dialog::backdrop {
   display: flex;
   flex-direction: column;
   z-index: 25;
+}
+
+.cal-inspector.is-popover {
+  height: auto;
+  max-height: inherit;
+  border-inline-start: 0;
+  background: var(--bg-surface);
+}
+
+.schedule-detail-drawer.is-notion-popover {
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  max-height: min(640px, calc(100dvh - 32px));
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.schedule-detail-drawer.is-notion-popover .cal-inspector.is-popover {
+  flex: 1;
+  min-height: 0;
+}
+
+.schedule-detail-drawer.is-notion-popover .cal-inspector-form {
+  max-height: inherit;
+  min-height: 0;
 }
 
 .cal-inspector-form {
@@ -6378,4 +6413,499 @@ dialog::backdrop {
   .hub-navbar-sep {
     display: none;
   }
+}
+
+/* --------------------------------------------------------------------------
+   Apple Clock Module & Global Alarm Ringing Overlay
+   -------------------------------------------------------------------------- */
+.apple-clock-shell {
+  width: 100%;
+  max-width: 980px;
+  margin-inline: auto;
+  padding: 1.35rem 1.5rem 3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.35rem;
+}
+
+.apple-clock-header {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.apple-clock-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.apple-clock-title-row h1 {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.apple-clock-accent-icon {
+  color: #ff9f0a;
+}
+
+.apple-segmented {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-subtle);
+}
+
+.apple-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.32rem 0.9rem;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.apple-seg-btn.is-active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+}
+
+.apple-clock-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.apple-volume-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.55rem;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.apple-volume-control input[type='range'] {
+  width: 72px;
+  accent-color: #ff9f0a;
+  cursor: pointer;
+}
+
+.apple-clock-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.35rem 1rem;
+  border-radius: 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  text-align: center;
+  gap: 0.3rem;
+}
+
+.apple-clock-digits {
+  font-size: clamp(2.5rem, 6vw, 3.85rem);
+  font-weight: 300;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  color: var(--text-primary);
+}
+
+.apple-clock-date {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.apple-next-alarm-pill {
+  margin-top: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.78rem;
+  border-radius: 999px;
+  background: rgba(255, 159, 10, 0.14);
+  color: #ff9f0a;
+  font-size: 0.78rem;
+}
+
+.apple-clock-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.apple-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.apple-filter-pill {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.apple-filter-pill.is-active {
+  background: rgba(255, 159, 10, 0.16);
+  color: #ff9f0a;
+  border-color: rgba(255, 159, 10, 0.45);
+}
+
+.apple-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2.2rem 1.25rem;
+  border-radius: 18px;
+  border: 1px dashed var(--border-subtle);
+  background: var(--bg-surface);
+  text-align: center;
+}
+
+.apple-alarm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 0.85rem;
+}
+
+.apple-alarm-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 1rem 1.1rem;
+  border-radius: 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  transition: opacity 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.apple-alarm-card:hover {
+  border-color: color-mix(in srgb, #ff9f0a 40%, var(--border-subtle));
+}
+
+.apple-alarm-card.is-disabled {
+  opacity: 0.58;
+}
+
+.apple-alarm-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  cursor: pointer;
+}
+
+.apple-alarm-time-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.apple-alarm-time {
+  font-size: 2.1rem;
+  font-weight: 300;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  color: var(--text-primary);
+}
+
+.apple-source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.apple-source-badge.is-ratio {
+  background: rgba(255, 159, 10, 0.16);
+  color: #ff9f0a;
+}
+
+.apple-source-badge.is-calendar {
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+}
+
+.apple-source-badge.is-manual {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.apple-alarm-label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.apple-alarm-sub {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.apple-alarm-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+/* Authentic Apple iOS Green Switch */
+.apple-ios-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 48px;
+  height: 28px;
+  cursor: pointer;
+}
+
+.apple-ios-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.apple-ios-track {
+  width: 48px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  position: relative;
+  transition: background-color 0.2s ease;
+}
+
+.apple-ios-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.apple-ios-switch input:checked + .apple-ios-track {
+  background: #34c759;
+}
+
+.apple-ios-switch input:checked + .apple-ios-track::after {
+  transform: translateX(20px);
+}
+
+/* World Clock Grid */
+.apple-world-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.8rem;
+}
+
+.apple-world-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1.15rem;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.apple-world-city {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.apple-world-time {
+  font-size: 1.85rem;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Apple Alarm Modal */
+.apple-alarm-modal {
+  width: 100%;
+  max-width: 390px;
+  max-height: 90dvh;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+  padding: 1.15rem;
+  box-shadow: 0 24px 55px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.apple-time-picker-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 0.35rem 0;
+}
+
+.apple-time-picker-input {
+  font-size: 2.6rem;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  padding: 0.35rem 0.9rem;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  color: var(--text-primary);
+}
+
+.apple-weekdays-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.apple-weekday-pill {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.apple-weekday-pill.is-active {
+  background: #ff9f0a;
+  color: #111;
+  border-color: #ff9f0a;
+}
+
+.apple-cal-event-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.apple-cal-event-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+}
+
+/* Global Ringing Overlay */
+.apple-ringing-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(8px);
+}
+
+.apple-ringing-card {
+  width: 100%;
+  max-width: 340px;
+  padding: 1.75rem 1.4rem;
+  border-radius: 24px;
+  background: var(--bg-surface);
+  border: 1px solid rgba(255, 159, 10, 0.45);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.65rem;
+}
+
+.apple-ringing-pulse {
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 159, 10, 0.18);
+  color: #ff9f0a;
+}
+
+.apple-ringing-time {
+  font-size: 3rem;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+.apple-ringing-label {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.apple-ringing-actions {
+  display: flex;
+  gap: 0.65rem;
+  width: 100%;
+  margin-top: 0.55rem;
+}
+
+.apple-snooze-btn {
+  flex: 1;
+  background: rgba(255, 159, 10, 0.18);
+  color: #ff9f0a;
+  border-color: rgba(255, 159, 10, 0.4);
+  font-weight: 600;
+}
+
+.apple-stop-btn {
+  flex: 1;
+  background: #ef4444;
+  color: #ffffff;
+  border-color: #ef4444;
+  font-weight: 600;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { safeExternalUrl } from '../lib/safeUrl';
 import {
+  AlarmClock,
   ArrowRight,
   Bell,
   Check,
@@ -12,6 +13,7 @@ import {
   Globe,
   MapPin,
   MoreHorizontal,
+  PanelRight,
   Plus,
   Repeat,
   ShieldAlert,
@@ -38,6 +40,7 @@ export type InspectorMode = 'idle' | 'create' | 'edit';
 
 interface EventInspectorPanelProps {
   mode: InspectorMode;
+  variant?: 'sidebar' | 'popover';
   accounts: GoogleAccountConnection[];
   todayEvents: DisplayCalendarEvent[];
   editingEvent: DisplayCalendarEvent | null;
@@ -47,6 +50,10 @@ interface EventInspectorPanelProps {
   onSelectEvent: (ev: DisplayCalendarEvent) => void;
   onClearSelection: () => void;
   onCollapsePanel: () => void;
+  onOpenInCalendar?: (ev: DisplayCalendarEvent) => void;
+  onHeaderPointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  eventAlarmOffset?: number | null;
+  onChangeEventAlarm?: (event: DisplayCalendarEvent, offsetMinutes: number | null) => void;
   onSaveEvent: (params: {
     accountId: string;
     calendarId: string;
@@ -55,7 +62,7 @@ interface EventInspectorPanelProps {
     sourceCalendarId?: string;
     targetEventIdForRecurrence?: string;
     payload: CalendarEventPayload;
-  }) => Promise<void>;
+  }) => Promise<void | { hangoutLink?: string }>;
   onDeleteEvent: (event: GoogleCalendarEventItem) => Promise<void>;
 }
 
@@ -106,6 +113,7 @@ function formatDurationLabel(
 
 export function EventInspectorPanel({
   mode,
+  variant = 'sidebar',
   accounts,
   todayEvents,
   editingEvent,
@@ -115,6 +123,10 @@ export function EventInspectorPanel({
   onSelectEvent,
   onClearSelection,
   onCollapsePanel,
+  onOpenInCalendar,
+  onHeaderPointerDown,
+  eventAlarmOffset = null,
+  onChangeEventAlarm,
   onSaveEvent,
   onDeleteEvent,
 }: EventInspectorPanelProps) {
@@ -738,9 +750,17 @@ export function EventInspectorPanel({
   );
 
   return (
-    <aside ref={inspectorAsideRef} className="cal-inspector" aria-label="Editor lateral de evento">
+    <aside
+      ref={inspectorAsideRef}
+      className={`cal-inspector${variant === 'popover' ? ' is-popover' : ''}`}
+      aria-label="Editor lateral de evento"
+    >
       <form className="cal-inspector-form" onSubmit={handleSubmit}>
-        <div className="cal-inspector-topbar">
+        <div
+          className="cal-inspector-topbar"
+          onPointerDown={onHeaderPointerDown}
+          style={variant === 'popover' ? { cursor: 'grab' } : undefined}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <span className="cal-inspector-kind">
               {mode === 'edit' ? 'Evento' : 'Novo evento'}
@@ -823,6 +843,20 @@ export function EventInspectorPanel({
                   </div>
                 )}
               </div>
+            )}
+            {variant === 'popover' && onOpenInCalendar && editingEvent && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  onClearSelection();
+                  onOpenInCalendar(editingEvent);
+                }}
+                title="Abrir no Calendário"
+                aria-label="Abrir no Calendário"
+              >
+                <PanelRight size={15} />
+              </button>
             )}
             <button
               type="button"
@@ -1200,6 +1234,28 @@ export function EventInspectorPanel({
                 ))}
               </select>
             </div>
+
+            {mode === 'edit' && editingEvent && onChangeEventAlarm && (
+              <div className="cal-inspector-row">
+                <AlarmClock size={15} className="cal-inspector-icon" />
+                <select
+                  aria-label="Alarme associado"
+                  className="cal-inline-select"
+                  value={eventAlarmOffset === null ? 'none' : String(eventAlarmOffset)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    onChangeEventAlarm(editingEvent, val === 'none' ? null : Number(val));
+                  }}
+                >
+                  <option value="none">Sem alarme</option>
+                  <option value="0">Alarme na hora</option>
+                  <option value="5">Alarme 5 min antes</option>
+                  <option value="10">Alarme 10 min antes</option>
+                  <option value="15">Alarme 15 min antes</option>
+                  <option value="30">Alarme 30 min antes</option>
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Notion Calendar Block on Another Calendar ("Busy") */}

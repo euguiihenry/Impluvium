@@ -1,22 +1,28 @@
-<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="impluvium-grad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#f2c44d" />
-      <stop offset="100%" stop-color="#7c3aed" />
+    <linearGradient id="impBg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f3d88c"/>
+      <stop offset="100%" stop-color="#e4ad1c"/>
+    </linearGradient>
+    <linearGradient id="impHeartLeft" x1="22" y1="18" x2="32" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f46b5e"/>
+      <stop offset="100%" stop-color="#d94436"/>
+    </linearGradient>
+    <linearGradient id="impHeartRight" x1="32" y1="18" x2="42" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e45245"/>
+      <stop offset="100%" stop-color="#b83227"/>
     </linearGradient>
   </defs>
-  <rect x="16" y="16" width="480" height="480" rx="120" fill="url(#impluvium-grad)" />
-  <g transform="translate(101, 101) scale(12.9167)">
-    <path
-      d="M3 10.5L12 3L21 10.5V19.5C21 20.3284 20.3284 21 19.5 21H4.5C3.67157 21 3 20.3284 3 19.5V10.5Z"
-      stroke="#ffffff"
-      stroke-width="1.9"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    />
-    <path
-      d="M12 17.6C12 17.6 8.2 15.2 8.2 12.6C8.2 11.4 9.1 10.5 10.2 10.5C11 10.5 11.6 10.9 12 11.5C12.4 10.9 13 10.5 13.8 10.5C14.9 10.5 15.8 11.4 15.8 12.6C15.8 15.2 12 17.6 12 17.6Z"
-      fill="#ffffff"
-    />
-  </g>
+  <!-- Squircle background -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#impBg)"/>
+  <!-- Interlocking Monument Valley courtyard basin -->
+  <path d="M13 26L25 49H51L43 38H29L21 26H13Z" fill="#23262c"/>
+  <path d="M13 26L21 26L29 38L25 49L13 26Z" fill="#181a1f"/>
+  <path d="M21 15H43L51 27L43 38H29L21 26V15Z" fill="#faf4e4" fill-opacity="0.92"/>
+  <path d="M29 38H43L51 49H25L29 38Z" fill="#30343c"/>
+  <!-- Faceted Monument Valley Geometric Heart -->
+  <path d="M32 37L23 28C20.5 25.5 20.5 21.5 23 19.2C25.4 17 29.2 17.4 31.3 20L32 20.9V37Z" fill="url(#impHeartLeft)"/>
+  <path d="M32 37L41 28C43.5 25.5 43.5 21.5 41 19.2C38.6 17 34.8 17.4 32.7 20L32 20.9V37Z" fill="url(#impHeartRight)"/>
+  <!-- Crisp geometric highlight facet -->
+  <path d="M32 20.9L27.5 26.5L32 37V20.9Z" fill="#ff9d92" fill-opacity="0.28"/>
 </svg>

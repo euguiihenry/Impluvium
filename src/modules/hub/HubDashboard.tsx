@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
+  AlarmClock,
   Calendar,
   Flame,
   Home,
@@ -86,6 +87,7 @@ export function HubDashboard({
     finance: Landmark,
     focus: Flame,
     notes: StickyNote,
+    clock: AlarmClock,
   };
 
   const dayLabel = useMemo(

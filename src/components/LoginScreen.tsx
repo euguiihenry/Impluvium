@@ -111,8 +111,8 @@ export function LoginScreen({
     <div className="login-page">
       <div className="login-card">
         <div className="login-brand">
-          <div className="login-logo-badge">
-            <ImpluviumLogo size={28} />
+          <div className="login-logo-badge" style={{ background: 'transparent', padding: 0, boxShadow: 'none' }}>
+            <ImpluviumLogo size={52} />
           </div>
           <h1 className="login-title">Impluvium</h1>
           <p className="login-subtitle">
