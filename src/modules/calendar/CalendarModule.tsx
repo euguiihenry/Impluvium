@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   PanelLeft,
   PanelRight,
   Plus,
@@ -11,8 +13,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  getCachedCalendarEventsForRange,
+  invalidateCalendarEventsCache,
   listCalendarEventsForRange,
   resolveEventColor,
+  setCachedCalendarEventsForRange,
   type CalendarEventPayload,
   type GoogleAccountConnection,
   type GoogleCalendarEventItem,
@@ -46,7 +51,7 @@ interface CalendarModuleProps {
     sourceCalendarId?: string;
     targetEventIdForRecurrence?: string;
     payload: CalendarEventPayload;
-  }) => Promise<void>;
+  }) => Promise<void | { hangoutLink?: string }>;
   onDeleteEvent: (event: GoogleCalendarEventItem) => Promise<void>;
   onOpenSettings: () => void;
   onRefreshAccounts?: () => void;
@@ -158,6 +163,7 @@ export function CalendarModule({
   const [events, setEvents] = useState<GoogleCalendarEventItem[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [allDayExpanded, setAllDayExpanded] = useState(false);
 
   const [panelOpen, setPanelOpen] = useState<boolean>(() => {
     if (typeof prefs?.panelOpen === 'boolean') return prefs.panelOpen;
@@ -242,15 +248,25 @@ export function CalendarModule({
   useEffect(() => {
     if (accounts.length === 0) {
       setEvents([]);
+      setLoadingEvents(false);
       return;
     }
+
+    const cached = getCachedCalendarEventsForRange(accounts, rangeStart, rangeEnd);
+    if (cached) {
+      setEvents(cached);
+    }
+
     let cancelled = false;
     setLoadingEvents(true);
     void Promise.all(
       accounts.map((acc) => listCalendarEventsForRange(acc, rangeStart, rangeEnd))
     )
       .then((chunks) => {
-        if (!cancelled) setEvents(chunks.flat());
+        if (cancelled) return;
+        const flat = chunks.flat();
+        setCachedCalendarEventsForRange(accounts, rangeStart, rangeEnd, flat);
+        setEvents(flat);
       })
       .finally(() => {
         if (!cancelled) setLoadingEvents(false);
@@ -337,11 +353,13 @@ export function CalendarModule({
     payload: CalendarEventPayload;
   }) => {
     await onCreateOrUpdateEvent(params);
+    invalidateCalendarEventsCache();
     setRefreshNonce((n) => n + 1);
   };
 
   const handleDeleteAndRefresh = async (ev: GoogleCalendarEventItem) => {
     await onDeleteEvent(ev);
+    invalidateCalendarEventsCache();
     setRefreshNonce((n) => n + 1);
   };
 
@@ -871,15 +889,17 @@ export function CalendarModule({
               {accounts.length > 0 && (
                 <button
                   type="button"
-                  className="icon-btn"
+                  className={`icon-btn cal-sync-btn ${loadingEvents ? 'is-syncing' : ''}`}
                   onClick={() => {
+                    invalidateCalendarEventsCache();
                     onRefreshAccounts?.();
                     setRefreshNonce((n) => n + 1);
                   }}
-                  title="Sincronizar eventos"
+                  title={loadingEvents ? 'Sincronizando em segundo plano...' : 'Sincronizar eventos'}
                   aria-label="Sincronizar eventos"
                 >
                   <RefreshCw size={15} className={loadingEvents ? 'spin' : ''} />
+                  {loadingEvents && <span className="cal-sync-text">Sincronizando</span>}
                 </button>
               )}
 
@@ -919,58 +939,96 @@ export function CalendarModule({
                   })}
                 </div>
 
-                <div
-                  className="cal-allday-row"
-                  style={{ gridTemplateColumns: gridColsTemplate }}
-                >
-                  <div className="cal-allday-label">Dia todo</div>
-                  {visibleDays.map((day) => {
+                {(() => {
+                  const allDayByDay = visibleDays.map((day) => {
                     const dayYmd = toYmd(day);
-                    const dayAllDayEvents = displayEvents.filter((ev) => {
+                    return displayEvents.filter((ev) => {
                       if (!ev.start.date || ev.start.dateTime) return false;
                       const s = ev.start.date;
                       const e = ev.end.date || s;
                       return dayYmd >= s && dayYmd < e;
                     });
+                  });
+                  const hasManyAllDay = allDayByDay.some((list) => list.length > 2);
+                  const hasAnyAllDay = allDayByDay.some((list) => list.length > 0);
+                  const isCollapsed = hasManyAllDay && !allDayExpanded;
 
-                    return (
-                      <div key={day.toISOString()} className="cal-allday-cell">
-                        {dayAllDayEvents.map((ev) => {
-                          const itemColor = resolveEventColor(ev);
-                          const blockedColors = getBlockedStripeColors(ev);
-                          const isSelected = selectedEventId === ev.id;
-                          return (
-                            <button
-                              key={ev.id}
-                              type="button"
-                              className={`cal-allday-chip ${isSelected ? 'is-selected' : ''}`}
-                              style={{
-                                borderColor: isSelected
-                                  ? itemColor
-                                  : `color-mix(in srgb, ${itemColor} 38%, transparent)`,
-                                borderLeftColor: itemColor,
-                                backgroundColor: isSelected
-                                  ? itemColor
-                                  : `color-mix(in srgb, ${itemColor} 24%, var(--bg-surface))`,
-                                ...(isSelected ? { color: '#fff' } : {}),
-                              }}
-                              onClick={() => selectEventForInspector(ev)}
-                            >
-                              {blockedColors.length > 0 && (
-                                <span className="cal-blocked-stripes" aria-hidden="true">
-                                  {blockedColors.map((bc) => (
-                                    <span key={bc} style={{ backgroundColor: bc }} />
-                                  ))}
-                                </span>
-                              )}
-                              <span>{ev.summary}</span>
-                            </button>
-                          );
-                        })}
+                  return (
+                    <div
+                      className={`cal-allday-row ${isCollapsed ? 'is-collapsed' : ''}`}
+                      style={{ gridTemplateColumns: gridColsTemplate }}
+                    >
+                      <div className="cal-allday-label">
+                        {hasManyAllDay ? (
+                          <button
+                            type="button"
+                            className="cal-allday-chevron-btn"
+                            onClick={() => setAllDayExpanded((v) => !v)}
+                            title={isCollapsed ? 'Expandir eventos de dia inteiro' : 'Recolher eventos de dia inteiro'}
+                            aria-label={isCollapsed ? 'Expandir eventos de dia inteiro' : 'Recolher eventos de dia inteiro'}
+                          >
+                            {isCollapsed ? <ChevronsUpDown size={14} /> : <ChevronsDownUp size={14} />}
+                          </button>
+                        ) : (
+                          <span>{hasAnyAllDay ? 'Dia todo' : ''}</span>
+                        )}
                       </div>
-                    );
-                  })}
-                </div>
+                      {visibleDays.map((day, idx) => {
+                        const dayAllDayEvents = allDayByDay[idx];
+                        return (
+                          <div key={day.toISOString()} className="cal-allday-cell">
+                            {isCollapsed ? (
+                              dayAllDayEvents.length > 0 ? (
+                                <button
+                                  type="button"
+                                  className="cal-allday-count-btn"
+                                  onClick={() => setAllDayExpanded(true)}
+                                  title="Clique para expandir eventos do dia todo"
+                                >
+                                  {dayAllDayEvents.length}{' '}
+                                  {dayAllDayEvents.length === 1 ? 'evento' : 'eventos'}
+                                </button>
+                              ) : null
+                            ) : (
+                              dayAllDayEvents.map((ev) => {
+                                const itemColor = resolveEventColor(ev);
+                                const blockedColors = getBlockedStripeColors(ev);
+                                const isSelected = selectedEventId === ev.id;
+                                return (
+                                  <button
+                                    key={ev.id}
+                                    type="button"
+                                    className={`cal-allday-chip ${isSelected ? 'is-selected' : ''}`}
+                                    style={{
+                                      borderColor: isSelected
+                                        ? itemColor
+                                        : `color-mix(in srgb, ${itemColor} 38%, transparent)`,
+                                      borderLeftColor: itemColor,
+                                      backgroundColor: isSelected
+                                        ? itemColor
+                                        : `color-mix(in srgb, ${itemColor} 24%, var(--bg-surface))`,
+                                      ...(isSelected ? { color: '#fff' } : {}),
+                                    }}
+                                    onClick={() => selectEventForInspector(ev)}
+                                  >
+                                    {blockedColors.length > 0 && (
+                                      <span className="cal-blocked-stripes" aria-hidden="true">
+                                        {blockedColors.map((bc) => (
+                                          <span key={bc} style={{ backgroundColor: bc }} />
+                                        ))}
+                                      </span>
+                                    )}
+                                    <span>{ev.summary}</span>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* 00h–23h Grid */}

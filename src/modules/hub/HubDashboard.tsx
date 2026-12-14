@@ -1,14 +1,20 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
   Calendar,
-  FileText,
-  Layers,
+  Flame,
+  Home,
+  Landmark,
   ListChecks,
+  StickyNote,
   Sun,
-  Timer,
-  Wallet,
 } from 'lucide-react';
-import { resolveEventColor, type GoogleAccountConnection } from '../../lib/googleCalendar';
+import {
+  invalidateCalendarEventsCache,
+  resolveEventColor,
+  type CalendarEventPayload,
+  type GoogleAccountConnection,
+  type GoogleCalendarEventItem,
+} from '../../lib/googleCalendar';
 import type { DisplayCalendarEvent } from '../../lib/calendarBlocking';
 import { HUB_MODULES, type ModuleId } from '../registry';
 import { DaySchedule } from '../../components/DaySchedule';
@@ -20,6 +26,13 @@ interface HubDashboardProps {
   onNavigateModule: (id: ModuleId) => void;
   onOpenQuickAdd: () => void;
   onOpenEventInCalendar?: (ev: DisplayCalendarEvent) => void;
+  onSaveEvent?: (params: {
+    accountId: string;
+    calendarId: string;
+    eventId?: string;
+    payload: CalendarEventPayload;
+  }) => Promise<void | { hangoutLink?: string }>;
+  onDeleteEvent?: (event: GoogleCalendarEventItem) => Promise<void>;
 }
 
 function getGreetingForHour(hour: number): string {
@@ -35,7 +48,10 @@ export function HubDashboard({
   onNavigateModule,
   onOpenQuickAdd,
   onOpenEventInCalendar,
+  onSaveEvent,
+  onDeleteEvent,
 }: HubDashboardProps) {
+  const [scheduleRefreshNonce, setScheduleRefreshNonce] = useState(0);
   const [dayInfo, setDayInfo] = useState<{
     selectedDay: Date;
     allDayEvents: DisplayCalendarEvent[];
@@ -61,15 +77,15 @@ export function HubDashboard({
   );
 
   const greeting = useMemo(() => getGreetingForHour(new Date().getHours()), []);
-  const firstName = userName.trim().split(/\s+/)[0] || userName || 'Usuário';
+  const displayName = userName.trim() || 'Usuário';
 
   const moduleIcons: Record<ModuleId, typeof ListChecks> = {
-    hub: Layers,
+    hub: Home,
     priority: ListChecks,
     calendar: Calendar,
-    finance: Wallet,
-    focus: Timer,
-    notes: FileText,
+    finance: Landmark,
+    focus: Flame,
+    notes: StickyNote,
   };
 
   const dayLabel = useMemo(
@@ -86,14 +102,15 @@ export function HubDashboard({
 
   return (
     <div className="home-container">
-      {/* Greeting */}
+      {/* Momentum-style Centered Hero Greeting */}
       <header className="home-greeting-bar">
         <h1 className="home-greeting">
-          {greeting}, {firstName}!
+          <span className="home-greeting-prefix">{greeting},</span>
+          <span className="home-greeting-name">{displayName}</span>
         </h1>
       </header>
 
-      {/* Module Cards Row */}
+      {/* Momentum / Operus Module Cards Grid */}
       <section aria-label="Módulos" className="home-modules-section">
         <div className="home-modules-row">
           {HUB_MODULES.filter((m) => m.id !== 'hub').map((mod) => {
@@ -121,9 +138,12 @@ export function HubDashboard({
           <DaySchedule
             tasks={[]}
             accounts={googleAccounts}
+            refreshNonce={scheduleRefreshNonce}
             onScheduleNewTask={onOpenQuickAdd}
             onOpenEventInCalendar={onOpenEventInCalendar}
             onDayEventsChange={handleDayEventsChange}
+            onSaveEvent={onSaveEvent}
+            onDeleteEvent={onDeleteEvent}
           />
         </div>
 
@@ -209,6 +229,25 @@ export function HubDashboard({
                 timeLabel="Dia inteiro"
                 onClose={() => setSelectedAllDayEventId(null)}
                 onOpenInCalendar={onOpenEventInCalendar}
+                onSaveEvent={
+                  onSaveEvent
+                    ? async (params) => {
+                        const res = await onSaveEvent(params);
+                        invalidateCalendarEventsCache();
+                        setScheduleRefreshNonce((n) => n + 1);
+                        return res;
+                      }
+                    : undefined
+                }
+                onDeleteEvent={
+                  onDeleteEvent
+                    ? async (ev) => {
+                        await onDeleteEvent(ev);
+                        invalidateCalendarEventsCache();
+                        setScheduleRefreshNonce((n) => n + 1);
+                      }
+                    : undefined
+                }
                 className="home-allday-detail-drawer"
               />
             )}

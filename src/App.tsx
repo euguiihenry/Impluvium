@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Calendar,
+  Flame,
+  Home,
+  Landmark,
   ListChecks,
   LogOut,
+  Menu,
   Monitor,
   Moon,
   Plus,
   Settings,
+  StickyNote,
   Sun,
+  X,
 } from 'lucide-react';
 import {
   type PriorityFilter,
@@ -24,7 +30,6 @@ import {
   listUserCalendars,
   moveGoogleEventSameAccount,
   refreshGoogleTokenSilentServer,
-  silentRefreshGoogleToken,
   updateGoogleEvent,
   type CalendarEventPayload,
   type GoogleAccountConnection,
@@ -47,7 +52,7 @@ import {
   updateTodoistTask,
 } from './lib/todoist';
 import { usePriorityStore } from './hooks/usePriorityStore';
-import { type ModuleId } from './modules/registry';
+import { HUB_MODULES, type ModuleId } from './modules/registry';
 import { HubDashboard } from './modules/hub/HubDashboard';
 import { PriorityModule } from './modules/priority/PriorityModule';
 import { CalendarModule } from './modules/calendar/CalendarModule';
@@ -109,13 +114,15 @@ export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>(() => {
     try {
       const saved = localStorage.getItem('impluvium-active-module-v1') as ModuleId | null;
-      return saved && ['hub', 'priority', 'calendar', 'focus', 'notes'].includes(saved)
+      return saved && ['hub', 'priority', 'calendar', 'finance', 'focus', 'notes'].includes(saved)
         ? saved
         : 'hub';
     } catch {
       return 'hub';
     }
   });
+
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -472,33 +479,48 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 4200);
   };
 
-  // Global 'q' shortcut for Quick Add anywhere in the Hub
+  // Global 'q' shortcut for creation choice popup + 't'/'e' when open
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (
-        e.key.toLowerCase() === 'q' &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        !e.isComposing
-      ) {
-        const target = e.target as HTMLElement | null;
-        const isTyping =
-          target instanceof HTMLInputElement ||
-          target instanceof HTMLTextAreaElement ||
-          target instanceof HTMLSelectElement ||
-          Boolean(target?.isContentEditable);
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      const key = e.key.toLowerCase();
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
 
-        if (isTyping || document.querySelector('dialog[open]')) {
+      if (isTyping || document.querySelector('dialog[open]')) {
+        return;
+      }
+
+      if (key === 'q') {
+        e.preventDefault();
+        setCreateMenuOpen((v) => !v);
+        return;
+      }
+
+      if (createMenuOpen && key === 't') {
+        e.preventDefault();
+        setCreateMenuOpen(false);
+        setQuickAddOpen(true);
+        return;
+      }
+
+      if (createMenuOpen && key === 'e') {
+        e.preventDefault();
+        setCreateMenuOpen(false);
+        if (googleAccounts.length === 0) {
+          showToast('Conecte uma conta Google no Calendário para criar eventos.', true);
           return;
         }
-        e.preventDefault();
-        setQuickAddOpen(true);
+        setGlobalEventDialogOpen(true);
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, []);
+  }, [createMenuOpen, googleAccounts.length]);
 
   const syncWithTodoist = useCallback(
     async (tokenOverride?: string, silent = false) => {
@@ -968,20 +990,18 @@ export default function App() {
   };
 
   const refreshingAccountsRef = useRef(false);
-  const silentRefreshFailedRef = useRef<Set<string>>(new Set());
+  const silentRefreshCooldownRef = useRef<Map<string, number>>(new Map());
 
   const refreshExpiredGoogleAccounts = useCallback(
     async (forceAll = false) => {
       if (refreshingAccountsRef.current) return;
 
-      const clientId = settings.googleClientId.trim();
       const nowMs = Date.now();
       const targets = googleAccounts.filter((acc) => {
-        const needsRefresh = !acc.accessToken || nowMs > acc.expiresAt - 5 * 60_000;
+        const needsRefresh = !acc.accessToken || nowMs > acc.expiresAt - 10 * 60_000;
         if (!needsRefresh) return false;
-        // Background runs (!forceAll) only refresh accounts that have a refreshToken (zero popups!)
-        if (!forceAll && !acc.hasRefreshToken && !acc.refreshToken) return false;
-        if (!forceAll && silentRefreshFailedRef.current.has(acc.email.toLowerCase())) {
+        const cooldownUntil = silentRefreshCooldownRef.current.get(acc.id) ?? 0;
+        if (!forceAll && nowMs < cooldownUntil) {
           return false;
         }
         return true;
@@ -992,16 +1012,13 @@ export default function App() {
       try {
         for (const acc of targets) {
           try {
-            let auth: { accessToken: string; expiresAt: number } | null = null;
-            if (acc.hasRefreshToken || acc.refreshToken) {
-              auth = await refreshGoogleTokenSilentServer(acc.id, acc.refreshToken);
+            const auth = await refreshGoogleTokenSilentServer(acc.id, acc.refreshToken);
+            if (!auth?.accessToken) {
+              silentRefreshCooldownRef.current.set(acc.id, Date.now() + 2 * 60_000);
+              continue;
             }
-            if (!auth && forceAll && clientId) {
-              auth = await silentRefreshGoogleToken(clientId, acc.email);
-            }
-            if (!auth) continue;
 
-            silentRefreshFailedRef.current.delete(acc.email.toLowerCase());
+            silentRefreshCooldownRef.current.delete(acc.id);
             const calendars = await listUserCalendars(auth.accessToken).catch(
               () => acc.calendars
             );
@@ -1012,35 +1029,46 @@ export default function App() {
                       ...a,
                       accessToken: auth.accessToken,
                       expiresAt: auth.expiresAt,
+                      hasRefreshToken: true,
+                      ...(auth.refreshToken ? { refreshToken: auth.refreshToken } : {}),
                       calendars: calendars.length > 0 ? calendars : a.calendars,
                     }
                   : a
               )
             );
           } catch {
-            silentRefreshFailedRef.current.add(acc.email.toLowerCase());
+            silentRefreshCooldownRef.current.set(acc.id, Date.now() + 2 * 60_000);
           }
         }
       } finally {
         refreshingAccountsRef.current = false;
       }
     },
-    [googleAccounts, settings.googleClientId, setGoogleAccounts]
+    [googleAccounts, setGoogleAccounts]
   );
 
   // Silently refresh Google Calendar tokens in background via server refresh_token (zero popups!)
   useEffect(() => {
     if (googleAccounts.length === 0) return;
-    const hasRefreshable = googleAccounts.some((a) =>
-      Boolean(a.hasRefreshToken || a.refreshToken)
-    );
-    if (!hasRefreshable) return;
 
     void refreshExpiredGoogleAccounts(false);
     const id = window.setInterval(() => {
       void refreshExpiredGoogleAccounts(false);
-    }, 5 * 60_000);
-    return () => window.clearInterval(id);
+    }, 2 * 60_000);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshExpiredGoogleAccounts(false);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [googleAccounts, refreshExpiredGoogleAccounts]);
 
   const getFreshAccountToken = async (accountId: string): Promise<string> => {
@@ -1049,42 +1077,31 @@ export default function App() {
     if (acc.accessToken && Date.now() < acc.expiresAt - 60_000) {
       return acc.accessToken;
     }
-    if (acc.hasRefreshToken || acc.refreshToken) {
-      const serverAuth = await refreshGoogleTokenSilentServer(acc.id, acc.refreshToken).catch(
-        () => null
-      );
-      if (serverAuth?.accessToken) {
-        setGoogleAccounts((prev) =>
-          prev.map((a) =>
-            a.id === acc.id
-              ? { ...a, accessToken: serverAuth.accessToken, expiresAt: serverAuth.expiresAt }
-              : a
-          )
-        );
-        return serverAuth.accessToken;
-      }
-    }
-    const refreshed = await connectGoogleAccount(settings.googleClientId, {
-      prompt: '',
-      loginHint: acc.email,
-      fallbackToInteractive: true,
-    });
-    silentRefreshFailedRef.current.delete(acc.email.toLowerCase());
-    setGoogleAccounts((prev) =>
-      prev.map((a) =>
-        a.id === acc.id
-          ? {
-              ...refreshed,
-              refreshToken: refreshed.refreshToken ?? a.refreshToken,
-              hasRefreshToken: Boolean(
-                refreshed.hasRefreshToken || refreshed.refreshToken || a.hasRefreshToken || a.refreshToken
-              ),
-              visibleCalendarIds: a.visibleCalendarIds,
-            }
-          : a
-      )
+
+    const serverAuth = await refreshGoogleTokenSilentServer(acc.id, acc.refreshToken).catch(
+      () => null
     );
-    return refreshed.accessToken;
+    if (serverAuth?.accessToken) {
+      silentRefreshCooldownRef.current.delete(acc.id);
+      setGoogleAccounts((prev) =>
+        prev.map((a) =>
+          a.id === acc.id
+            ? {
+                ...a,
+                accessToken: serverAuth.accessToken,
+                expiresAt: serverAuth.expiresAt,
+                hasRefreshToken: true,
+                ...(serverAuth.refreshToken ? { refreshToken: serverAuth.refreshToken } : {}),
+              }
+            : a
+        )
+      );
+      return serverAuth.accessToken;
+    }
+
+    throw new Error(
+      `Sessão expirada para ${acc.email}. Clique em "Reconectar" na conta para gerar novo refresh token.`
+    );
   };
 
   const handleCreateOrUpdateGoogleEvent = async (params: {
@@ -1119,20 +1136,27 @@ export default function App() {
             params.calendarId,
             targetId
           );
-          await updateGoogleEvent(
+          const updated = await updateGoogleEvent(
             destToken,
             params.calendarId,
             moved.id || targetId,
             params.payload
           );
           showToast('Evento movido de calendário e atualizado!');
+          return { hangoutLink: updated.hangoutLink };
         } else {
-          await updateGoogleEvent(destToken, params.calendarId, targetId, params.payload);
+          const updated = await updateGoogleEvent(destToken, params.calendarId, targetId, params.payload);
           showToast('Evento atualizado no Google Calendar!');
+          return { hangoutLink: updated.hangoutLink };
         }
       } else {
-        await createGoogleEvent(destToken, params.calendarId, params.payload);
-        showToast('Evento criado no Google Calendar!');
+        const created = await createGoogleEvent(destToken, params.calendarId, params.payload);
+        showToast(
+          created.hangoutLink
+            ? `Evento criado com Google Meet: ${created.hangoutLink}`
+            : 'Evento criado no Google Calendar!'
+        );
+        return { hangoutLink: created.hangoutLink };
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erro ao salvar evento.', true);
@@ -1163,12 +1187,10 @@ export default function App() {
     minute: '2-digit',
   }).format(now);
   const navbarDateLabel = new Intl.DateTimeFormat('pt-BR', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  })
-    .format(now)
-    .replace(/\./g, '');
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(now);
 
   const userDisplayName =
     (session?.user?.user_metadata?.full_name as string | undefined) ||
@@ -1209,75 +1231,61 @@ export default function App() {
     );
   }
 
+  const moduleIcons: Record<ModuleId, typeof Home> = {
+    hub: Home,
+    priority: ListChecks,
+    calendar: Calendar,
+    finance: Landmark,
+    focus: Flame,
+    notes: StickyNote,
+  };
+
   return (
     <div className="hub-shell">
-      {/* Global Top Navbar */}
-      <header className="hub-navbar" aria-label="Barra superior do Impluvium">
-        <button
-          type="button"
-          className="hub-navbar-brand"
-          onClick={() => setActiveModule('hub')}
-          title="Ir para o Hub Impluvium"
-          aria-label="Ir para o Hub Impluvium"
-        >
-          <span className="hub-rail-logo">
-            <ImpluviumLogo size={20} />
-          </span>
-          <span className="hub-navbar-title">Impluvium</span>
-        </button>
+      {/* Mobile Backdrop */}
+      {sidebarOpen && (
+        <div
+          className="hub-sidebar-backdrop"
+          aria-hidden="true"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
 
-        <div className="hub-navbar-clock" aria-label={`${navbarTimeLabel}, ${navbarDateLabel}`}>
-          <span className="hub-navbar-time">{navbarTimeLabel}</span>
-          <span className="hub-navbar-sep" aria-hidden="true">•</span>
-          <span className="hub-navbar-date">{navbarDateLabel}</span>
+      {/* Global Top Navbar (Momentum Style) */}
+      <header className="hub-navbar" aria-label="Barra superior do Impluvium">
+        <div className="hub-navbar-left">
+          <button
+            type="button"
+            className="hub-rail-btn hub-hamburger-btn"
+            onClick={() => setSidebarOpen((v) => !v)}
+            title="Abrir menu de módulos"
+            aria-label="Abrir menu de módulos"
+            aria-expanded={sidebarOpen}
+          >
+            {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
+          </button>
+
+          <button
+            type="button"
+            className="hub-navbar-brand"
+            onClick={() => setActiveModule('hub')}
+            title="Ir para o Hub Impluvium"
+            aria-label="Ir para o Hub Impluvium"
+          >
+            <span className="hub-rail-logo">
+              <ImpluviumLogo size={20} />
+            </span>
+            <span className="hub-navbar-title">Impluvium</span>
+          </button>
         </div>
 
         <div className="hub-navbar-actions">
-          <div ref={createMenuRef} className="navbar-create-wrap">
-            <button
-              type="button"
-              className="hub-rail-btn hub-rail-add"
-              onClick={() => setCreateMenuOpen((v) => !v)}
-              title="Criar tarefa ou evento"
-              aria-label="Criar tarefa ou evento"
-              aria-expanded={createMenuOpen}
-            >
-              <Plus size={18} />
-            </button>
-
-            {createMenuOpen && (
-              <div className="navbar-create-menu" role="menu" aria-label="Escolher tipo de criação">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="navbar-create-item"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    setQuickAddOpen(true);
-                  }}
-                >
-                  <ListChecks size={15} />
-                  <span>Tarefa</span>
-                  <kbd className="kbd-hint" style={{ marginInlineStart: 'auto' }}>Q</kbd>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="navbar-create-item"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    if (googleAccounts.length === 0) {
-                      showToast('Conecte uma conta Google no Calendário para criar eventos.', true);
-                      return;
-                    }
-                    setGlobalEventDialogOpen(true);
-                  }}
-                >
-                  <Calendar size={15} />
-                  <span>Evento</span>
-                </button>
-              </div>
-            )}
+          <div
+            className="hub-navbar-user"
+            title={session?.user?.email || googleAccounts[0]?.email || userDisplayName}
+          >
+            <AvatarImg src={userAvatarUrl} name={userDisplayName} size={26} />
+            <span className="hub-navbar-username">{userDisplayName}</span>
           </div>
 
           <button
@@ -1306,38 +1314,101 @@ export default function App() {
             )}
           </button>
 
-          <button
-            type="button"
-            className="hub-rail-btn"
-            onClick={() => setSettingsOpen(true)}
-            title="Configurações"
-            aria-label="Configurações"
-          >
-            <Settings size={18} />
-          </button>
-
-          <div
-            className="hub-navbar-user"
-            title={session?.user?.email || googleAccounts[0]?.email || userDisplayName}
-          >
-            <AvatarImg src={userAvatarUrl} name={userDisplayName} size={28} />
-            <span className="hub-navbar-username">{userDisplayName}</span>
+          <div className="hub-navbar-clock-pill" aria-label={`${navbarTimeLabel}, ${navbarDateLabel}`}>
+            <span className="hub-navbar-time">{navbarTimeLabel}</span>
+            <span className="hub-navbar-clock-sep" aria-hidden="true">|</span>
+            <span className="hub-navbar-date">{navbarDateLabel}</span>
           </div>
 
           <button
             type="button"
-            className="hub-rail-btn"
+            className="hub-rail-btn hub-logout-btn"
             onClick={() => void handleLogoff()}
             title="Sair (Logoff)"
             aria-label="Sair (Logoff)"
           >
-            <LogOut size={18} />
+            <LogOut size={17} />
           </button>
         </div>
       </header>
 
-      {/* Active Module Viewport */}
-      <div className="hub-viewport">
+      <div className="hub-body">
+        {/* Persistent Left Sidebar Rail (Desktop) / Hamburger Drawer (Mobile) */}
+        <aside
+          className={`hub-sidebar${sidebarOpen ? ' is-open' : ''}`}
+          aria-label="Navegação lateral"
+        >
+          <div className="hub-sidebar-head">
+            <div className="hub-sidebar-brand">
+              <span className="hub-rail-logo">
+                <ImpluviumLogo size={18} />
+              </span>
+              <span>Impluvium</span>
+            </div>
+            <button
+              type="button"
+              className="hub-rail-btn hub-sidebar-close"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Fechar menu"
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          <nav className="hub-sidebar-nav" aria-label="Módulos">
+            {HUB_MODULES.filter((mod) => mod.id !== 'hub').map((mod) => {
+              const Icon = moduleIcons[mod.id];
+              const isActive = activeModule === mod.id;
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  className={`hub-sidebar-item${isActive ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setActiveModule(mod.id);
+                    setSidebarOpen(false);
+                  }}
+                  title={mod.name}
+                  aria-current={isActive ? 'page' : undefined}
+                >
+                  <Icon size={18} />
+                  <span className="hub-sidebar-label">{mod.name}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="hub-sidebar-foot">
+            <button
+              type="button"
+              className="hub-sidebar-item hub-sidebar-add"
+              onClick={() => {
+                setSidebarOpen(false);
+                setCreateMenuOpen(true);
+              }}
+              title="Criar tarefa ou evento (Q)"
+              aria-label="Criar tarefa ou evento"
+            >
+              <Plus size={18} />
+              <span className="hub-sidebar-label">Criar</span>
+            </button>
+            <button
+              type="button"
+              className="hub-sidebar-item"
+              onClick={() => {
+                setSidebarOpen(false);
+                setSettingsOpen(true);
+              }}
+              title="Configurações"
+            >
+              <Settings size={18} />
+              <span className="hub-sidebar-label">Configurações</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* Active Module Viewport */}
+        <div className="hub-viewport">
         {cloudStatus === 'setup-needed' && !cloudBannerDismissed && (
           <div
             role="alert"
@@ -1389,6 +1460,8 @@ export default function App() {
               setCalendarFocusRequest({ event: ev, nonce: Date.now() });
               setActiveModule('calendar');
             }}
+            onSaveEvent={handleCreateOrUpdateGoogleEvent}
+            onDeleteEvent={handleDeleteGoogleEvent}
           />
         )}
 
@@ -1473,9 +1546,70 @@ export default function App() {
         )}
 
         {activeModule === 'notes' && <NotesModule notes={notes} setNotes={setNotes} />}
+        </div>
       </div>
 
       {/* Global Dialogs */}
+      {createMenuOpen && (
+        <div
+          className="create-choice-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Escolher tipo de criação"
+          onClick={() => setCreateMenuOpen(false)}
+        >
+          <div
+            className="create-choice-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="create-choice-head">
+              <strong>O que deseja criar?</strong>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setCreateMenuOpen(false)}
+                aria-label="Fechar"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="create-choice-grid">
+              <button
+                type="button"
+                className="create-choice-card"
+                onClick={() => {
+                  setCreateMenuOpen(false);
+                  setQuickAddOpen(true);
+                }}
+              >
+                <span className="create-choice-icon">
+                  <ListChecks size={22} />
+                </span>
+                <span className="create-choice-title">Nova Tarefa</span>
+                <kbd className="kbd-hint">T</kbd>
+              </button>
+              <button
+                type="button"
+                className="create-choice-card"
+                onClick={() => {
+                  setCreateMenuOpen(false);
+                  if (googleAccounts.length === 0) {
+                    showToast('Conecte uma conta Google no Calendário para criar eventos.', true);
+                    return;
+                  }
+                  setGlobalEventDialogOpen(true);
+                }}
+              >
+                <span className="create-choice-icon">
+                  <Calendar size={22} />
+                </span>
+                <span className="create-choice-title">Novo Evento</span>
+                <kbd className="kbd-hint">E</kbd>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <QuickAddDialog
         open={quickAddOpen}
         labels={labels}

@@ -174,6 +174,9 @@ export function EventInspectorPanel({
 
   const [submitting, setSubmitting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const inspectorAsideRef = useRef<HTMLElement>(null);
+  const loadedSnapshotRef = useRef<string | null>(null);
+  const saveCurrentEventRef = useRef<() => Promise<void>>(async () => {});
 
   const timeZoneLabel = useMemo(() => {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
@@ -358,6 +361,53 @@ export function EventInspectorPanel({
     setNewAttendee('');
   };
 
+  const handleStartTimeChange = (nextTime: string) => {
+    if (!nextTime) {
+      setStartTime(nextTime);
+      return;
+    }
+    const prevS = new Date(`${startDate}T${startTime || '00:00'}`).getTime();
+    const prevE = new Date(`${endDate || startDate}T${endTime || '00:00'}`).getTime();
+    const nextS = new Date(`${startDate}T${nextTime}`).getTime();
+    const durMs = prevE - prevS;
+    setStartTime(nextTime);
+    if (Number.isFinite(durMs) && durMs > 0 && Number.isFinite(nextS)) {
+      const nextEnd = new Date(nextS + durMs);
+      setEndDate(toLocalDateStr(nextEnd));
+      setEndTime(toLocalTimeStr(nextEnd));
+    }
+  };
+
+  const handleStartDateChange = (nextDate: string) => {
+    if (!nextDate) {
+      setStartDate(nextDate);
+      return;
+    }
+    if (allDay) {
+      const prevS = new Date(`${startDate}T00:00:00`).getTime();
+      const prevE = new Date(`${endDate || startDate}T00:00:00`).getTime();
+      const nextS = new Date(`${nextDate}T00:00:00`).getTime();
+      const diffMs = prevE - prevS;
+      setStartDate(nextDate);
+      if (Number.isFinite(diffMs) && diffMs >= 0 && Number.isFinite(nextS)) {
+        setEndDate(toLocalDateStr(new Date(nextS + diffMs)));
+      }
+      return;
+    }
+    const prevS = new Date(`${startDate}T${startTime || '00:00'}`).getTime();
+    const prevE = new Date(`${endDate || startDate}T${endTime || '00:00'}`).getTime();
+    const nextS = new Date(`${nextDate}T${startTime || '00:00'}`).getTime();
+    const durMs = prevE - prevS;
+    setStartDate(nextDate);
+    if (Number.isFinite(durMs) && durMs > 0 && Number.isFinite(nextS)) {
+      const nextEnd = new Date(nextS + durMs);
+      setEndDate(toLocalDateStr(nextEnd));
+      setEndTime(toLocalTimeStr(nextEnd));
+    } else if (!endDate || endDate < nextDate) {
+      setEndDate(nextDate);
+    }
+  };
+
   const buildCurrentPayload = (includeRecurrence: boolean): CalendarEventPayload => ({
     summary: summary.trim(),
     location: location.trim() || undefined,
@@ -378,14 +428,43 @@ export function EventInspectorPanel({
     colorId,
   });
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!summary.trim() || !targetKey) return;
+  const getEditSnapshot = () =>
+    JSON.stringify({
+      targetKey,
+      summary: summary.trim(),
+      location: location.trim(),
+      description: description.trim(),
+      allDay,
+      startDate,
+      startTime,
+      endDate,
+      endTime,
+      recurrenceRule,
+      attendees,
+      addGoogleMeet,
+      transparency,
+      visibility,
+      reminderValue,
+      colorId,
+    });
+
+  useEffect(() => {
+    if (mode === 'edit' && editingEvent) {
+      // Capture initial snapshot after state settles on event selection
+      const id = window.setTimeout(() => {
+        loadedSnapshotRef.current = getEditSnapshot();
+      }, 0);
+      return () => window.clearTimeout(id);
+    }
+    loadedSnapshotRef.current = null;
+  }, [mode, editingEvent?.id]);
+
+  const saveCurrentEvent = async () => {
+    if (!summary.trim() || !targetKey || submitting) return;
     const [accountId, calendarId] = targetKey.split(':::');
     if (!accountId || !calendarId) return;
 
     const recurrenceChanged = recurrenceRule !== loadedMasterRule;
-    // If editing an expanded recurring instance, only send recurrenceRule when user changed it (against master ID)
     const isExpandedInstance = Boolean(
       mode === 'edit' && editingEvent?.recurringEventId && !editingEvent?.recurrence
     );
@@ -408,7 +487,6 @@ export function EventInspectorPanel({
         payload: nextPayload,
       });
 
-      // Keep any linked Busy shadow blocks in sync when the main event's time changes!
       if (mode === 'edit' && editingEvent?.blockedShadows?.length) {
         await Promise.all(
           editingEvent.blockedShadows.map((shadow) =>
@@ -433,10 +511,38 @@ export function EventInspectorPanel({
         );
       }
 
-      if (mode === 'create') onClearSelection();
+      if (mode === 'edit') {
+        loadedSnapshotRef.current = getEditSnapshot();
+      } else if (mode === 'create') {
+        onClearSelection();
+      }
     } finally {
       setSubmitting(false);
     }
+  };
+
+  saveCurrentEventRef.current = saveCurrentEvent;
+
+  // Auto-save edits when clicking outside the inspector sidebar
+  useEffect(() => {
+    if (mode !== 'edit' || !editingEvent) return;
+    const onOutsideMouseDown = (e: MouseEvent) => {
+      const aside = inspectorAsideRef.current;
+      if (!aside || aside.contains(e.target as Node)) return;
+      if (!loadedSnapshotRef.current) return;
+      const currentSnap = getEditSnapshot();
+      if (currentSnap !== loadedSnapshotRef.current && summary.trim()) {
+        loadedSnapshotRef.current = currentSnap;
+        void saveCurrentEventRef.current();
+      }
+    };
+    document.addEventListener('mousedown', onOutsideMouseDown);
+    return () => document.removeEventListener('mousedown', onOutsideMouseDown);
+  });
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveCurrentEvent();
   };
 
   const handleCreateBusyBlock = async () => {
@@ -626,7 +732,7 @@ export function EventInspectorPanel({
   );
 
   return (
-    <aside className="cal-inspector" aria-label="Editor lateral de evento">
+    <aside ref={inspectorAsideRef} className="cal-inspector" aria-label="Editor lateral de evento">
       <form className="cal-inspector-form" onSubmit={handleSubmit}>
         <div className="cal-inspector-topbar">
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -725,7 +831,7 @@ export function EventInspectorPanel({
                     aria-label="Hora de início"
                     className="cal-inline-input"
                     value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
+                    onChange={(e) => handleStartTimeChange(e.target.value)}
                     required
                   />
                   <ArrowRight size={13} className="cal-inspector-icon" />
@@ -751,10 +857,7 @@ export function EventInspectorPanel({
                 aria-label="Data de início"
                 className="cal-inline-input"
                 value={startDate}
-                onChange={(e) => {
-                  setStartDate(e.target.value);
-                  if (!endDate || endDate < e.target.value) setEndDate(e.target.value);
-                }}
+                onChange={(e) => handleStartDateChange(e.target.value)}
                 required
               />
               {allDay && (

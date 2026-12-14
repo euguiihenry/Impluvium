@@ -220,6 +220,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const tokData = (await tokRes.json()) as {
         access_token?: string;
         expires_in?: number;
+        refresh_token?: string;
         error?: string;
         error_description?: string;
       };
@@ -235,6 +236,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return res.status(200).json({
         accessToken: tokData.access_token,
         expiresAt: Date.now() + Number(tokData.expires_in || 3600) * 1000,
+        ...(tokData.refresh_token ? { refreshToken: tokData.refresh_token } : {}),
       });
     }
 

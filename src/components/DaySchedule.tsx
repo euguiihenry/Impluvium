@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { Calendar, ChevronLeft, ChevronRight, Plus, RefreshCw } from 'lucide-react';
 import { EventDetailCard } from './EventDetailCard';
 import {
   calculatePriority,
   type PriorityTask,
 } from '../lib/priority';
 import {
+  getCachedCalendarEventsForRange,
+  invalidateCalendarEventsCache,
   listCalendarEventsForRange,
   resolveEventColor,
+  setCachedCalendarEventsForRange,
+  type CalendarEventPayload,
   type GoogleAccountConnection,
   type GoogleCalendarEventItem,
 } from '../lib/googleCalendar';
@@ -21,10 +25,18 @@ import {
 interface DayScheduleProps {
   tasks: PriorityTask[];
   accounts?: GoogleAccountConnection[];
+  refreshNonce?: number;
   onScheduleNewTask: () => void;
   onSelectTask?: (task: PriorityTask) => void;
   onOpenEventInCalendar?: (ev: DisplayCalendarEvent) => void;
   onDayEventsChange?: (info: { selectedDay: Date; allDayEvents: DisplayCalendarEvent[] }) => void;
+  onSaveEvent?: (params: {
+    accountId: string;
+    calendarId: string;
+    eventId?: string;
+    payload: CalendarEventPayload;
+  }) => Promise<void | { hangoutLink?: string }>;
+  onDeleteEvent?: (event: GoogleCalendarEventItem) => Promise<void>;
 }
 
 interface ScheduleBlock {
@@ -77,15 +89,32 @@ function formatTimeRange(startMinutes: number, durationMinutes: number): string 
 export function DaySchedule({
   tasks,
   accounts = [],
+  refreshNonce = 0,
   onScheduleNewTask,
   onSelectTask,
   onOpenEventInCalendar,
   onDayEventsChange,
+  onSaveEvent,
+  onDeleteEvent,
 }: DayScheduleProps) {
   const [selectedDay, setSelectedDay] = useState<Date>(() => new Date());
   const [now, setNow] = useState<Date>(() => new Date());
-  const [gcalEvents, setGcalEvents] = useState<GoogleCalendarEventItem[]>([]);
+  const [gcalEvents, setGcalEvents] = useState<GoogleCalendarEventItem[]>(() => {
+    if (accounts.length === 0) return [];
+    const s = new Date();
+    s.setHours(0, 0, 0, 0);
+    const e = new Date();
+    e.setHours(23, 59, 59, 999);
+    return getCachedCalendarEventsForRange(accounts, s, e) ?? [];
+  });
+  const [syncing, setSyncing] = useState(false);
+  const [localRefreshNonce, setLocalRefreshNonce] = useState(0);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [resizePreview, setResizePreview] = useState<{
+    blockId: string;
+    durationMinutes: number;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -103,6 +132,7 @@ export function DaySchedule({
   useEffect(() => {
     if (accounts.length === 0) {
       setGcalEvents([]);
+      setSyncing(false);
       return;
     }
     const start = new Date(selectedDay);
@@ -110,18 +140,30 @@ export function DaySchedule({
     const end = new Date(selectedDay);
     end.setHours(23, 59, 59, 999);
 
+    const cached = getCachedCalendarEventsForRange(accounts, start, end);
+    if (cached) {
+      setGcalEvents(cached);
+    }
+
     let cancelled = false;
+    setSyncing(true);
     void Promise.all(accounts.map((acc) => listCalendarEventsForRange(acc, start, end)))
       .then((chunks) => {
-        if (!cancelled) setGcalEvents(chunks.flat());
+        if (cancelled) return;
+        const flat = chunks.flat();
+        setCachedCalendarEventsForRange(accounts, start, end, flat);
+        setGcalEvents(flat);
       })
       .catch(() => {
-        if (!cancelled) setGcalEvents([]);
+        if (!cancelled && !cached) setGcalEvents([]);
+      })
+      .finally(() => {
+        if (!cancelled) setSyncing(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [accounts, selectedDay]);
+  }, [accounts, selectedDay, refreshNonce, localRefreshNonce]);
 
   useEffect(() => {
     if (!onDayEventsChange) return;
@@ -164,15 +206,38 @@ export function DaySchedule({
       });
     }
 
+    const dayStart = new Date(selectedDay);
+    dayStart.setHours(0, 0, 0, 0);
+    const dayStartMs = dayStart.getTime();
+    const dayEndMs = dayStartMs + 24 * 60 * 60 * 1000;
+
     const mergedGcal = mergeBlockedEvents(gcalEvents);
+    const seenOutOfOfficeWindows = new Set<string>();
     for (const ev of mergedGcal) {
       if (seenGcalIds.has(ev.id) || !ev.start?.dateTime) continue;
+      seenGcalIds.add(ev.id);
       const start = new Date(ev.start.dateTime);
       const end = ev.end?.dateTime ? new Date(ev.end.dateTime) : new Date(start.getTime() + 45 * 60_000);
       if (Number.isNaN(start.getTime())) continue;
 
-      const startMinutes = start.getHours() * 60 + start.getMinutes();
-      const duration = Math.max(25, Math.round((end.getTime() - start.getTime()) / 60_000));
+      const startMs = start.getTime();
+      const endMs = end.getTime();
+      if (endMs <= dayStartMs || startMs >= dayEndMs) continue;
+
+      const clampedStartMs = Math.max(startMs, dayStartMs);
+      const clampedEndMs = Math.min(endMs, dayEndMs);
+      const startMinutes = Math.round((clampedStartMs - dayStartMs) / 60_000);
+      const duration = Math.max(25, Math.round((clampedEndMs - clampedStartMs) / 60_000));
+
+      const isOoo =
+        ev.eventType === 'outOfOffice' ||
+        /fora do hor[aá]rio|out of office/i.test(ev.summary || '');
+      if (isOoo) {
+        const oooKey = `${(ev.summary || '').trim().toLowerCase()}::${startMinutes}::${duration}`;
+        if (seenOutOfOfficeWindows.has(oooKey)) continue;
+        seenOutOfOfficeWindows.add(oooKey);
+      }
+
       list.push({
         id: `gcal-${ev.id}`,
         title: ev.summary || '(Sem título)',
@@ -235,6 +300,72 @@ export function DaySchedule({
     (_, i) => START_HOUR + i
   );
 
+  const startBlockResize = (
+    e: React.PointerEvent<HTMLDivElement>,
+    block: ScheduleBlock
+  ) => {
+    if (e.button !== 0 || !block.gcalEvent || !onSaveEvent) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const originY = e.clientY;
+    const origDur = block.durationMinutes;
+    let latestDur = origDur;
+    const maxDur = Math.max(20, 24 * 60 - block.startMinutes);
+
+    setResizePreview({ blockId: block.id, durationMinutes: origDur });
+
+    const onMove = (evMove: PointerEvent) => {
+      const deltaMinutes = ((evMove.clientY - originY) / HOUR_HEIGHT) * 60;
+      const snapped = Math.round((origDur + deltaMinutes) / 10) * 10;
+      latestDur = Math.max(20, Math.min(maxDur, snapped));
+      setResizePreview({ blockId: block.id, durationMinutes: latestDur });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      setResizePreview(null);
+
+      if (latestDur !== origDur && block.gcalEvent?.start?.dateTime) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 120);
+
+        const gEv = block.gcalEvent;
+        const startDt = new Date(gEv.start.dateTime!);
+        const endDt = new Date(startDt.getTime() + latestDur * 60_000);
+        const toLocalStr = (d: Date) => {
+          const offset = d.getTimezoneOffset();
+          return new Date(d.getTime() - offset * 60_000).toISOString().slice(0, 16);
+        };
+
+        void onSaveEvent({
+          accountId: gEv.accountId,
+          calendarId: gEv.calendarId,
+          eventId: gEv.id,
+          payload: {
+            summary: gEv.summary || '(Sem título)',
+            description: gEv.description,
+            location: gEv.location,
+            allDay: false,
+            startLocal: toLocalStr(startDt),
+            endLocal: toLocalStr(endDt),
+          },
+        }).then(() => {
+          invalidateCalendarEventsCache();
+          setLocalRefreshNonce((n) => n + 1);
+        });
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   return (
     <section className="schedule-card" aria-label="Agenda do dia">
       <div className="schedule-header">
@@ -249,6 +380,11 @@ export function DaySchedule({
         </div>
 
         <div className="schedule-controls">
+          {syncing && (
+            <span className="cal-sync-pill" title="Sincronizando agenda em segundo plano">
+              <RefreshCw size={12} className="spin" />
+            </span>
+          )}
           <button
             type="button"
             className="icon-btn"
@@ -316,8 +452,12 @@ export function DaySchedule({
           <div className="schedule-events-layer">
             {blocks.map((block) => {
               const clampedStart = Math.max(minTimelineMinutes, block.startMinutes);
+              const effectiveDuration =
+                resizePreview?.blockId === block.id
+                  ? resizePreview.durationMinutes
+                  : block.durationMinutes;
               const topPx = ((clampedStart - minTimelineMinutes) / 60) * HOUR_HEIGHT;
-              const visibleDur = Math.max(10, Math.min(block.durationMinutes, maxTimelineMinutes - clampedStart));
+              const visibleDur = Math.max(10, Math.min(effectiveDuration, maxTimelineMinutes - clampedStart));
               const heightPx = Math.max(26, (visibleDur / 60) * HOUR_HEIGHT - 2);
               const pos = blockLayout.get(block.id) ?? {
                 leftPercent: 0,
@@ -325,18 +465,20 @@ export function DaySchedule({
                 zIndex: 2,
               };
               const isSelected = selectedBlockId === block.id;
+              const canResize = block.source === 'gcal' && Boolean(onSaveEvent);
 
               return (
-                <button
+                <div
                   key={block.id}
-                  type="button"
-                  className={`schedule-event ${block.tierClass} ${isSelected ? 'is-selected' : ''}`}
+                  role="button"
+                  tabIndex={0}
+                  className={`schedule-event ${block.tierClass} ${isSelected ? 'is-selected' : ''} ${resizePreview?.blockId === block.id ? 'is-resizing' : ''}`}
                   style={{
                     top: `${topPx}px`,
                     height: `${heightPx}px`,
                     left: `${pos.leftPercent}%`,
                     width: `${pos.widthPercent}%`,
-                    zIndex: isSelected ? 40 : pos.zIndex,
+                    zIndex: isSelected || resizePreview?.blockId === block.id ? 40 : pos.zIndex,
                     ...(block.accentColor
                       ? {
                           borderColor: isSelected
@@ -350,19 +492,35 @@ export function DaySchedule({
                       : {}),
                   }}
                   onClick={() => {
+                    if (suppressNextClickRef.current) return;
                     setSelectedBlockId(block.id);
                     if (block.task) onSelectTask?.(block.task);
                   }}
-                  title={`${block.title} (${formatTimeRange(block.startMinutes, block.durationMinutes)})`}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedBlockId(block.id);
+                      if (block.task) onSelectTask?.(block.task);
+                    }
+                  }}
+                  title={`${block.title} (${formatTimeRange(block.startMinutes, effectiveDuration)})`}
                 >
                   {block.badgeText && (
                     <span className="schedule-event-badge">{block.badgeText}</span>
                   )}
                   <span className="schedule-event-title">{block.title}</span>
                   <span className="schedule-event-time">
-                    {formatTimeRange(block.startMinutes, block.durationMinutes)}
+                    {formatTimeRange(block.startMinutes, effectiveDuration)}
                   </span>
-                </button>
+                  {canResize && (
+                    <div
+                      className="schedule-resize-handle"
+                      onPointerDown={(e) => startBlockResize(e, block)}
+                      title="Arraste para redimensionar duração"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
               );
             })}
           </div>
@@ -377,6 +535,25 @@ export function DaySchedule({
           timeLabel={formatTimeRange(selectedBlock.startMinutes, selectedBlock.durationMinutes)}
           onClose={() => setSelectedBlockId(null)}
           onOpenInCalendar={onOpenEventInCalendar}
+          onSaveEvent={
+            onSaveEvent
+              ? async (params) => {
+                  const res = await onSaveEvent(params);
+                  invalidateCalendarEventsCache();
+                  setLocalRefreshNonce((n) => n + 1);
+                  return res;
+                }
+              : undefined
+          }
+          onDeleteEvent={
+            onDeleteEvent
+              ? async (ev) => {
+                  await onDeleteEvent(ev);
+                  invalidateCalendarEventsCache();
+                  setLocalRefreshNonce((n) => n + 1);
+                }
+              : undefined
+          }
         />
       )}
 

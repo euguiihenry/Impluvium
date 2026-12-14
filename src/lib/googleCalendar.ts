@@ -6,6 +6,8 @@ const CALENDAR_SCOPES = [
   'https://www.googleapis.com/auth/calendar',
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
+  'https://www.googleapis.com/auth/contacts.readonly',
+  'https://www.googleapis.com/auth/contacts.other.readonly',
 ].join(' ');
 
 export interface GoogleCalendarItem {
@@ -48,6 +50,7 @@ export interface GoogleCalendarEventItem {
   organizer?: { email?: string; displayName?: string; self?: boolean };
   calendarColor?: string;
   colorId?: string;
+  eventType?: 'default' | 'outOfOffice' | 'focusTime' | 'workingLocation' | string;
   summary: string;
   description?: string;
   location?: string;
@@ -271,6 +274,7 @@ export async function buildGoogleAccountFromToken(
     accessToken,
     expiresAt,
     ...(refreshToken ? { refreshToken, hasRefreshToken: true } : {}),
+    ...(refreshToken ? { refreshToken, hasRefreshToken: true } : {}),
     calendars,
     visibleCalendarIds: defaultVisible.length > 0 ? defaultVisible : calendars.slice(0, 3).map((c) => c.id),
   };
@@ -308,8 +312,12 @@ async function callGoogleAuthApi<T>(payload: Record<string, unknown>): Promise<T
 export async function refreshGoogleTokenSilentServer(
   accountId: string,
   refreshToken?: string
-): Promise<{ accessToken: string; expiresAt: number } | null> {
-  return callGoogleAuthApi<{ accessToken: string; expiresAt: number }>({
+): Promise<{ accessToken: string; expiresAt: number; refreshToken?: string } | null> {
+  return callGoogleAuthApi<{
+    accessToken: string;
+    expiresAt: number;
+    refreshToken?: string;
+  }>({
     action: 'refresh',
     accountId,
     ...(refreshToken ? { refreshToken } : {}),
@@ -374,8 +382,9 @@ export async function connectGoogleAccount(
 ): Promise<GoogleAccountConnection> {
   let auth: { accessToken: string; expiresAt: number; refreshToken?: string };
 
-  // Prefer Authorization Code flow via /api/google-auth to obtain a refresh_token (zero future popups)
-  if (window.google?.accounts?.oauth2?.initCodeClient && supabase) {
+  // Prefer Authorization Code flow via /api/google-auth to obtain a long-lived refresh_token (zero future popups)
+  // Never invoke requestGoogleAuthCode when prompt === '' (silent mode) because initCodeClient uses a popup.
+  if (options.prompt !== '' && window.google?.accounts?.oauth2?.initCodeClient && supabase) {
     try {
       const code = await requestGoogleAuthCode(clientId, options.loginHint);
       const exchanged = await callGoogleAuthApi<{
@@ -400,19 +409,11 @@ export async function connectGoogleAccount(
       );
     }
   } else {
-    try {
-      auth = await requestGoogleAccessToken(
-        clientId,
-        options.prompt ?? 'select_account',
-        options.loginHint
-      );
-    } catch (err) {
-      if (options.prompt === '' && options.fallbackToInteractive) {
-        auth = await requestGoogleAccessToken(clientId, 'select_account', options.loginHint);
-      } else {
-        throw err;
-      }
-    }
+    auth = await requestGoogleAccessToken(
+      clientId,
+      options.prompt ?? 'select_account',
+      options.loginHint
+    );
   }
 
   const [profile, calendars] = await Promise.all([
@@ -436,6 +437,44 @@ export async function connectGoogleAccount(
     visibleCalendarIds:
       defaultVisible.length > 0 ? defaultVisible : calendars.slice(0, 3).map((c) => c.id),
   };
+}
+
+const rangeEventsCache = new Map<string, GoogleCalendarEventItem[]>();
+
+function buildRangeCacheKey(
+  accounts: GoogleAccountConnection[],
+  rangeStart: Date,
+  rangeEnd: Date
+): string {
+  const accPart = accounts
+    .map((a) => `${a.id}:${[...a.visibleCalendarIds].sort().join(',')}`)
+    .sort()
+    .join('|');
+  return `${accPart}::${rangeStart.toISOString()}::${rangeEnd.toISOString()}`;
+}
+
+export function getCachedCalendarEventsForRange(
+  accounts: GoogleAccountConnection[],
+  rangeStart: Date,
+  rangeEnd: Date
+): GoogleCalendarEventItem[] | null {
+  if (accounts.length === 0) return [];
+  const key = buildRangeCacheKey(accounts, rangeStart, rangeEnd);
+  return rangeEventsCache.get(key) ?? null;
+}
+
+export function setCachedCalendarEventsForRange(
+  accounts: GoogleAccountConnection[],
+  rangeStart: Date,
+  rangeEnd: Date,
+  events: GoogleCalendarEventItem[]
+): void {
+  const key = buildRangeCacheKey(accounts, rangeStart, rangeEnd);
+  rangeEventsCache.set(key, events);
+}
+
+export function invalidateCalendarEventsCache(): void {
+  rangeEventsCache.clear();
 }
 
 export async function listCalendarEventsForRange(
@@ -466,13 +505,15 @@ export async function listCalendarEventsForRange(
           `/calendars/${encodeURIComponent(cal.id)}/events?${params.toString()}`,
           account.accessToken
         );
-        return (data.items ?? []).map((item) => ({
-          ...item,
-          calendarId: cal.id,
-          accountId: account.id,
-          accountEmail: account.email,
-          calendarColor: cal.backgroundColor,
-        }));
+        return (data.items ?? [])
+          .filter((item) => item.eventType !== 'workingLocation')
+          .map((item) => ({
+            ...item,
+            calendarId: cal.id,
+            accountId: account.id,
+            accountEmail: account.email,
+            calendarColor: cal.backgroundColor,
+          }));
       } catch {
         return [];
       }
@@ -569,13 +610,150 @@ function buildGoogleEventBody(payload: CalendarEventPayload) {
   return base;
 }
 
+export interface GoogleContactSuggestion {
+  email: string;
+  name?: string;
+  photoUrl?: string;
+}
+
+const contactsCache = new Map<string, { fetchedAt: number; items: GoogleContactSuggestion[] }>();
+const CONTACTS_CACHE_TTL_MS = 10 * 60_000;
+
+export async function fetchAccountContacts(
+  accessToken: string,
+  ownEmail?: string
+): Promise<GoogleContactSuggestion[]> {
+  if (!accessToken) return [];
+  const cacheKey = (ownEmail || accessToken.slice(0, 20)).toLowerCase();
+  const cached = contactsCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < CONTACTS_CACHE_TTL_MS) {
+    return cached.items;
+  }
+
+  const byEmail = new Map<string, GoogleContactSuggestion>();
+  const ownLower = (ownEmail || '').toLowerCase();
+
+  const upsert = (emailRaw?: string, nameRaw?: string, photoUrl?: string) => {
+    const email = (emailRaw || '').trim().toLowerCase();
+    if (
+      !email ||
+      !email.includes('@') ||
+      email === ownLower ||
+      email.endsWith('calendar.google.com') ||
+      email.endsWith('group.v.calendar.google.com')
+    ) {
+      return;
+    }
+    const name = (nameRaw || '').trim() || undefined;
+    const existing = byEmail.get(email);
+    if (!existing) {
+      byEmail.set(email, { email, name, photoUrl });
+    } else {
+      byEmail.set(email, {
+        email,
+        name: existing.name || name,
+        photoUrl: existing.photoUrl || photoUrl,
+      });
+    }
+  };
+
+  type PeopleResponse = {
+    connections?: Array<{
+      names?: Array<{ displayName?: string }>;
+      emailAddresses?: Array<{ value?: string }>;
+      photos?: Array<{ url?: string }>;
+    }>;
+    otherContacts?: Array<{
+      names?: Array<{ displayName?: string }>;
+      emailAddresses?: Array<{ value?: string }>;
+      photos?: Array<{ url?: string }>;
+    }>;
+  };
+
+  type CalendarContactsResponse = {
+    items?: Array<{
+      attendees?: Array<{ email?: string; displayName?: string }>;
+      organizer?: { email?: string; displayName?: string };
+      creator?: { email?: string; displayName?: string };
+    }>;
+  };
+
+  const headers = { Authorization: `Bearer ${accessToken}` };
+
+  const [peopleRes, otherRes, calRes] = await Promise.allSettled([
+    fetch(
+      'https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses,photos&pageSize=200',
+      { headers }
+    ),
+    fetch(
+      'https://people.googleapis.com/v1/otherContacts?readMask=names,emailAddresses,photos&pageSize=200',
+      { headers }
+    ),
+    fetch(
+      `${CALENDAR_API_BASE}/calendars/primary/events?maxResults=250&fields=items(attendees(email,displayName),organizer(email,displayName),creator(email,displayName))`,
+      { headers }
+    ),
+  ]);
+
+  if (peopleRes.status === 'fulfilled' && peopleRes.value.ok) {
+    try {
+      const data = (await peopleRes.value.json()) as PeopleResponse;
+      for (const person of data.connections ?? []) {
+        const name = person.names?.[0]?.displayName;
+        const photoUrl = person.photos?.[0]?.url;
+        for (const em of person.emailAddresses ?? []) {
+          upsert(em.value, name, photoUrl);
+        }
+      }
+    } catch {
+      // ignore parse error
+    }
+  }
+
+  if (otherRes.status === 'fulfilled' && otherRes.value.ok) {
+    try {
+      const data = (await otherRes.value.json()) as PeopleResponse;
+      for (const person of data.otherContacts ?? []) {
+        const name = person.names?.[0]?.displayName;
+        const photoUrl = person.photos?.[0]?.url;
+        for (const em of person.emailAddresses ?? []) {
+          upsert(em.value, name, photoUrl);
+        }
+      }
+    } catch {
+      // ignore parse error
+    }
+  }
+
+  if (calRes.status === 'fulfilled' && calRes.value.ok) {
+    try {
+      const data = (await calRes.value.json()) as CalendarContactsResponse;
+      for (const item of data.items ?? []) {
+        upsert(item.organizer?.email, item.organizer?.displayName);
+        upsert(item.creator?.email, item.creator?.displayName);
+        for (const att of item.attendees ?? []) {
+          upsert(att.email, att.displayName);
+        }
+      }
+    } catch {
+      // ignore parse error
+    }
+  }
+
+  const items = Array.from(byEmail.values()).sort((a, b) =>
+    (a.name || a.email).localeCompare(b.name || b.email, 'pt-BR')
+  );
+  contactsCache.set(cacheKey, { fetchedAt: Date.now(), items });
+  return items;
+}
+
 export async function createGoogleEvent(
   accessToken: string,
   calendarId: string,
   payload: CalendarEventPayload
-): Promise<{ id: string; htmlLink?: string }> {
+): Promise<{ id: string; htmlLink?: string; hangoutLink?: string }> {
   const qs = payload.addGoogleMeet ? '?conferenceDataVersion=1' : '';
-  return gcalFetch<{ id: string; htmlLink?: string }>(
+  return gcalFetch<{ id: string; htmlLink?: string; hangoutLink?: string }>(
     `/calendars/${encodeURIComponent(calendarId)}/events${qs}`,
     accessToken,
     {
@@ -590,9 +768,9 @@ export async function updateGoogleEvent(
   calendarId: string,
   eventId: string,
   payload: CalendarEventPayload
-): Promise<{ id: string; htmlLink?: string }> {
+): Promise<{ id: string; htmlLink?: string; hangoutLink?: string }> {
   const qs = payload.addGoogleMeet ? '?conferenceDataVersion=1' : '';
-  return gcalFetch<{ id: string; htmlLink?: string }>(
+  return gcalFetch<{ id: string; htmlLink?: string; hangoutLink?: string }>(
     `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}${qs}`,
     accessToken,
     {

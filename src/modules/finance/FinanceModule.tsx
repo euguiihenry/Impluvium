@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   CreditCard,
   Landmark,
+  PieChart,
   Plus,
   Search,
   Settings,
@@ -36,32 +37,368 @@ interface FinanceModuleProps {
 }
 
 type FinanceTab = 'accounts' | 'bills' | 'investments';
+type AccountsSubmenu = 'all' | 'transfers' | 'yields' | 'fixed';
+type BillsSubmenu = 'all' | 'open' | 'closed' | 'future';
+function formatCompactBRL(value: number): string {
+  if (!Number.isFinite(value) || value === 0) return 'R$0';
+  const abs = Math.abs(value);
+  if (abs >= 1000) {
+    const k = abs / 1000;
+    const formatted = k >= 10 || Number.isInteger(k) ? k.toFixed(0) : k.toFixed(1).replace(/\.0$/, '');
+    return `R$${formatted}K`;
+  }
+  return `R$${Math.round(abs)}`;
+}
+
+const NOTION_CHART_COLORS = [
+  '#e8c468', // Warm yellow
+  '#529cca', // Notion blue
+  '#6bc48d', // Notion green
+  '#a78bfa', // Notion purple
+  '#e89b5a', // Notion orange
+  '#b48b79', // Notion brown
+];
+
+interface StackedSeriesData {
+  months: Array<{
+    month: string;
+    total: number;
+    segments: Array<{ category: string; value: number; color: string }>;
+  }>;
+  categories: Array<{ category: string; color: string }>;
+  yMax: number;
+  yTicks: number[];
+  average: number;
+}
+
+function getFixedAccountLabel(tx: PluggyTransaction): string | null {
+  const raw = [
+    tx.description,
+    tx.descriptionRaw,
+    tx.paymentData?.receiver?.name,
+    tx.paymentData?.payer?.name,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const normalized = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  if (/\bcopasa\b/.test(normalized)) return 'Copasa';
+  if (/\bcemig\b/.test(normalized)) return 'Cemig';
+  if (/\b(gps|inss)\b/.test(normalized)) return 'GPS / INSS';
+  if (normalized.includes('otavio andrade lopes')) return 'Spotify';
+  if (normalized.includes('joao gabriel nunes sarachu')) return 'Psicólogo';
+  if (normalized.includes('samuel rocha monteiro')) return 'Personal Trainer';
+  return null;
+}
+
+function normalizeFinanceCategory(tx: PluggyTransaction): string {
+  if (getFixedAccountLabel(tx)) return 'Contas Fixas';
+  if (isYieldTransaction(tx)) return 'Rendimentos';
+  const raw = (tx.category || '').trim();
+  const lower = raw.toLowerCase();
+  if (
+    /^(transfer|transfers|transfer[êe]ncia|transfer[êe]ncias|pix|transfer[êe]ncia\s+pix|same\s+person\s+transfer|internal\s+transfer)\b/i.test(
+      lower
+    ) ||
+    (lower.includes('transfer') && !lower.includes('credit card'))
+  ) {
+    return 'Transferências';
+  }
+  return raw || 'Outros';
+}
+
+function buildStackedSeries(
+  transactions: PluggyTransaction[],
+  txType: 'CREDIT' | 'DEBIT',
+  selectedBankAccountId: string,
+  ignoreInternalTransfers: boolean,
+  internalTransferIds: Set<string>
+): StackedSeriesData {
+  const catTotals = new Map<string, number>();
+  const monthCatMap = new Map<string, Map<string, number>>();
+
+  for (const t of transactions) {
+    if (t.type !== txType) continue;
+    if (selectedBankAccountId !== 'all' && t.accountId !== selectedBankAccountId) continue;
+    if (ignoreInternalTransfers && internalTransferIds.has(t.id)) continue;
+
+    const month = getTxMonthKey(t.date);
+    if (!month) continue;
+
+    const val = Math.abs(t.amountInAccountCurrency ?? t.amount ?? 0);
+    if (val <= 0) continue;
+
+    const rawCat = normalizeFinanceCategory(t);
+
+    catTotals.set(rawCat, (catTotals.get(rawCat) ?? 0) + val);
+    const mMap = monthCatMap.get(month) ?? new Map<string, number>();
+    mMap.set(rawCat, (mMap.get(rawCat) ?? 0) + val);
+    monthCatMap.set(month, mMap);
+  }
+
+  // Keep top 5 categories; group the rest into "Outros"
+  const sortedCats = Array.from(catTotals.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([c]) => c);
+  const topCats = sortedCats.slice(0, 5);
+  const hasRest = sortedCats.length > 5;
+  const finalCats = hasRest && !topCats.includes('Outros') ? [...topCats, 'Outros'] : topCats;
+
+  const categories = finalCats.map((category, idx) => ({
+    category,
+    color: NOTION_CHART_COLORS[idx % NOTION_CHART_COLORS.length],
+  }));
+  const colorByCat = new Map(categories.map((c) => [c.category, c.color]));
+
+  const monthKeys = Array.from(monthCatMap.keys()).sort((a, b) => a.localeCompare(b)).slice(-8);
+  const months = monthKeys.map((month) => {
+    const rawMap = monthCatMap.get(month)!;
+    const grouped = new Map<string, number>();
+    for (const [cat, val] of rawMap.entries()) {
+      const target = topCats.includes(cat) ? cat : 'Outros';
+      grouped.set(target, (grouped.get(target) ?? 0) + val);
+    }
+    let total = 0;
+    const segments: Array<{ category: string; value: number; color: string }> = [];
+    for (const c of categories) {
+      const v = grouped.get(c.category) ?? 0;
+      if (v > 0) {
+        total += v;
+        segments.push({ category: c.category, value: v, color: colorByCat.get(c.category)! });
+      }
+    }
+    return { month, total, segments };
+  });
+
+  const rawMax = months.reduce((m, item) => Math.max(m, item.total), 0);
+  const stepBase = rawMax <= 1000 ? 250 : rawMax <= 5000 ? 1000 : rawMax <= 10000 ? 2500 : 5000;
+  const yMax = Math.max(stepBase * 4, Math.ceil((rawMax * 1.15) / stepBase) * stepBase);
+  const yTicks = [yMax, yMax * 0.75, yMax * 0.5, yMax * 0.25, 0];
+  const average =
+    months.length > 0 ? months.reduce((s, m) => s + m.total, 0) / months.length : 0;
+
+  return { months, categories, yMax, yTicks, average };
+}
+
+function NotionStackedChart({
+  title,
+  data,
+  selectedMonth,
+  onSelectMonth,
+}: {
+  title: string;
+  data: StackedSeriesData;
+  selectedMonth: string;
+  onSelectMonth: (month: string) => void;
+}) {
+  const avgPct = data.yMax > 0 ? Math.min(100, Math.round((data.average / data.yMax) * 100)) : 0;
+
+  return (
+    <section className="finance-panel finance-notion-chart-card" aria-label={title}>
+      <div className="finance-notion-chart-head">
+        <span className="finance-notion-title-pill">
+          <PieChart size={14} />
+          <span>{title}</span>
+        </span>
+      </div>
+
+      <div className="finance-notion-canvas">
+        <div className="finance-notion-yaxis" aria-hidden="true">
+          {data.yTicks.map((tick) => (
+            <span key={tick}>{formatCompactBRL(tick)}</span>
+          ))}
+        </div>
+
+        <div className="finance-notion-plot">
+          <div className="finance-notion-gridlines" aria-hidden="true">
+            {data.yTicks.map((tick) => (
+              <span key={tick} />
+            ))}
+          </div>
+
+          {data.average > 0 && (
+            <div
+              className="finance-notion-avg-line"
+              style={{ bottom: `${avgPct}%` }}
+              title={`Média mensal: ${formatBRL(data.average)}`}
+            />
+          )}
+
+          <div className="finance-notion-bars">
+            {data.months.map((item) => {
+              const isSelected = selectedMonth === item.month;
+              const barPct = data.yMax > 0 ? Math.max(3, (item.total / data.yMax) * 100) : 0;
+              return (
+                <button
+                  key={item.month}
+                  type="button"
+                  className={`finance-notion-col ${isSelected ? 'is-selected' : ''}`}
+                  onClick={() => onSelectMonth(item.month)}
+                  title={`${formatMonthKeyLabel(item.month)}: ${formatBRL(item.total)}`}
+                >
+                  <div className="finance-notion-bar-area">
+                    <div className="finance-notion-stack-wrap" style={{ height: `${barPct}%` }}>
+                      <span className="finance-notion-top-val">
+                        {formatCompactBRL(item.total)}
+                      </span>
+                      <div className="finance-notion-stack">
+                        {item.segments.map((seg) => {
+                          const segPct = item.total > 0 ? (seg.value / item.total) * 100 : 0;
+                          return (
+                            <span
+                              key={seg.category}
+                              className="finance-notion-seg"
+                              style={{
+                                height: `${segPct}%`,
+                                backgroundColor: seg.color,
+                              }}
+                              title={`${seg.category}: ${formatBRL(seg.value)}`}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="finance-notion-label">
+                    {formatMonthKeyLabel(item.month, true)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {data.categories.length > 0 && (
+        <div className="finance-notion-legend">
+          {data.categories.map((cat) => (
+            <span key={cat.category} className="finance-legend-item">
+              <span
+                className="finance-legend-square"
+                style={{ backgroundColor: cat.color }}
+              />
+              <span>{cat.category}</span>
+            </span>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 type TxTypeFilter = 'all' | 'CREDIT' | 'DEBIT' | 'INTERNAL';
-type InvestmentGroupKey = 'FIXED_INCOME' | 'VARIABLE_INCOME' | 'COFRINHO';
+
+function getCurrentMonthKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+function getTxMonthKey(rawDate?: string): string {
+  if (!rawDate) return '';
+  return rawDate.slice(0, 7);
+}
+
+function formatMonthKeyLabel(monthKey: string, short = false): string {
+  const [y, m] = monthKey.split('-').map(Number);
+  if (!y || !m) return monthKey;
+  const d = new Date(y, m - 1, 1);
+  return new Intl.DateTimeFormat('pt-BR', {
+    month: short ? 'short' : 'long',
+    year: short ? '2-digit' : 'numeric',
+  }).format(d);
+}
+
+function isPixTransaction(tx: PluggyTransaction): boolean {
+  const text = `${tx.description ?? ''} ${tx.descriptionRaw ?? ''} ${tx.category ?? ''}`.toLowerCase();
+  return /\bpix\b/.test(text);
+}
+
+function isYieldTransaction(tx: PluggyTransaction): boolean {
+  if (tx.type !== 'CREDIT') return false;
+  const cat = (tx.category || '').toLowerCase();
+  const desc = `${tx.description ?? ''} ${tx.descriptionRaw ?? ''}`.toLowerCase();
+  return (
+    /\b(rendimento|rendimentos|juros|dividendo|dividendos|jcp|provento|proventos|remuneracao|remuneração|cashback)\b/.test(
+      `${cat} ${desc}`
+    ) ||
+    /\b(interest|dividend|yield|investment income|savings)\b/.test(cat) ||
+    (/\b(cdi|poupanca|poupança|lci|lca|cdb|tesouro)\b/.test(desc) &&
+      !/\b(resgate|transfer|pix|aplicacao|aplicação)\b/.test(desc))
+  );
+}
+
+function isTransferTransaction(tx: PluggyTransaction, isInternal: boolean): boolean {
+  if (isInternal) return true;
+  const text = `${tx.description ?? ''} ${tx.descriptionRaw ?? ''} ${tx.category ?? ''}`.toLowerCase();
+  return /\b(pix|ted|doc|transferencia|transferência|transfer|envio|recebimento)\b/.test(text);
+}
+
+type InvestmentGroupKey =
+  | 'FIXED_INCOME'
+  | 'COFRINHO'
+  | 'FUNDS_TREASURY'
+  | 'VARIABLE_INCOME'
+  | 'CRYPTO';
 
 const INVESTMENT_GROUPS: Array<{ key: InvestmentGroupKey; label: string }> = [
   { key: 'FIXED_INCOME', label: 'Renda Fixa' },
-  { key: 'VARIABLE_INCOME', label: 'Renda Variável' },
   { key: 'COFRINHO', label: 'Cofrinhos' },
+  { key: 'FUNDS_TREASURY', label: 'Fundos e Tesouro Direto' },
+  { key: 'VARIABLE_INCOME', label: 'Renda Variável' },
+  { key: 'CRYPTO', label: 'Cripto' },
 ];
 
-function getInvestmentGroup(type: string): InvestmentGroupKey {
-  const upper = (type || '').toUpperCase();
-  if (upper === 'COFRINHO') return 'COFRINHO';
-  if (upper === 'FIXED_INCOME' || upper === 'SECURITY') return 'FIXED_INCOME';
+function getInvestmentGroup(inv: Pick<PluggyInvestment, 'type' | 'subtype' | 'name' | 'code'>): InvestmentGroupKey {
+  const upperType = (inv.type || '').toUpperCase();
+  const hay = `${inv.type || ''} ${inv.subtype || ''} ${inv.name || ''} ${inv.code || ''}`.toLowerCase();
+
+  if (upperType === 'COFRINHO') return 'COFRINHO';
+  if (
+    upperType === 'CRYPTO' ||
+    /\b(cripto|crypto|bitcoin|btc|ethereum|eth|solana|sol|usdt|usdc|cardano|xrp)\b/.test(hay)
+  ) {
+    return 'CRYPTO';
+  }
+  if (
+    upperType === 'MUTUAL_FUND' ||
+    upperType === 'SECURITY' ||
+    /\b(tesouro|selic|ipca\+|prefixado|ltn|ntn|fundo|fic|fia|fim|multimercado)\b/.test(hay)
+  ) {
+    return 'FUNDS_TREASURY';
+  }
+  if (upperType === 'FIXED_INCOME') return 'FIXED_INCOME';
   return 'VARIABLE_INCOME';
 }
 
 function detectInternalTransferIds(transactions: PluggyTransaction[]): Set<string> {
   const internalIds = new Set<string>();
 
-  // 1. Explicit Pluggy category or matching payer/receiver document
+  const normalizePersonName = (raw?: string | null) =>
+    (raw || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  // 1. Explicit Pluggy category or matching payer/receiver document or identical normalized name
   for (const tx of transactions) {
+    if (isYieldTransaction(tx)) continue;
     const cat = (tx.category || '').toLowerCase();
+    const desc = `${tx.description ?? ''} ${tx.descriptionRaw ?? ''}`.toLowerCase();
     if (
       cat.includes('same person') ||
       cat.includes('mesma titularidade') ||
-      cat.includes('internal transfer')
+      cat.includes('internal transfer') ||
+      cat.includes('transferência entre contas') ||
+      desc.includes('mesma titularidade') ||
+      desc.includes('entre minhas contas')
     ) {
       internalIds.add(tx.id);
       continue;
@@ -71,13 +408,20 @@ function detectInternalTransferIds(transactions: PluggyTransaction[]): Set<strin
     const receiverDoc = (tx.paymentData?.receiver?.documentNumber?.value || '').replace(/\D/g, '');
     if (payerDoc && receiverDoc && payerDoc === receiverDoc) {
       internalIds.add(tx.id);
+      continue;
+    }
+
+    const payerName = normalizePersonName(tx.paymentData?.payer?.name);
+    const receiverName = normalizePersonName(tx.paymentData?.receiver?.name);
+    if (payerName && receiverName && payerName.length >= 5 && payerName === receiverName) {
+      internalIds.add(tx.id);
     }
   }
 
-  // 2. Pair DEBIT and CREDIT of identical amount across different own accounts within 36h
+  // 2. Pair DEBIT and CREDIT of identical amount across different own accounts within 72h
   const creditsByCents = new Map<number, PluggyTransaction[]>();
   for (const tx of transactions) {
-    if (tx.type !== 'CREDIT' || internalIds.has(tx.id)) continue;
+    if (tx.type !== 'CREDIT' || internalIds.has(tx.id) || isYieldTransaction(tx)) continue;
     const cents = Math.round(
       Math.abs(tx.amountInAccountCurrency ?? tx.amount ?? 0) * 100
     );
@@ -87,7 +431,7 @@ function detectInternalTransferIds(transactions: PluggyTransaction[]): Set<strin
     creditsByCents.set(cents, list);
   }
 
-  const MAX_DIFF_MS = 36 * 60 * 60 * 1000;
+  const MAX_DIFF_MS = 72 * 60 * 60 * 1000;
   for (const debit of transactions) {
     if (debit.type !== 'DEBIT' || internalIds.has(debit.id)) continue;
     const cents = Math.round(
@@ -137,7 +481,9 @@ function getInvestmentTypeLabel(type: string): string {
     case 'MUTUAL_FUND':
       return 'Fundos';
     case 'SECURITY':
-      return 'Títulos';
+      return 'Tesouro / Títulos';
+    case 'CRYPTO':
+      return 'Cripto';
     case 'ETF':
       return 'ETF';
     case 'COE':
@@ -248,6 +594,9 @@ export function FinanceModule({
   }, [pluggyClientId, pluggyClientSecret]);
 
   const [activeTab, setActiveTab] = useState<FinanceTab>('accounts');
+  const [accountsSubmenu, setAccountsSubmenu] = useState<AccountsSubmenu>('all');
+  const [billsSubmenu, setBillsSubmenu] = useState<BillsSubmenu>('all');
+  const [selectedBillCategory, setSelectedBillCategory] = useState<string>('all');
   const [loading, setLoading] = useState(false);
   const [connectingWidget, setConnectingWidget] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -266,7 +615,8 @@ export function FinanceModule({
   const [loadingBillTx, setLoadingBillTx] = useState(false);
 
   // Filters
-  const [daysWindow, setDaysWindow] = useState<30 | 60 | 90>(30);
+  const [daysWindow, setDaysWindow] = useState<30 | 60 | 90>(90);
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
   const [selectedBankAccountId, setSelectedBankAccountId] = useState<string>('all');
   const [txTypeFilter, setTxTypeFilter] = useState<TxTypeFilter>('all');
   const [ignoreInternalTransfers, setIgnoreInternalTransfers] = useState(true);
@@ -577,21 +927,50 @@ export function FinanceModule({
     [bankTransactions]
   );
 
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>([getCurrentMonthKey()]);
+    for (const t of bankTransactions) {
+      const m = getTxMonthKey(t.date);
+      if (m) set.add(m);
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [bankTransactions]);
+
   const filteredBankTransactions = useMemo(() => {
     const q = txSearch.trim().toLowerCase();
     return bankTransactions.filter((t) => {
-      const isInternal = internalTransferIds.has(t.id);
-      if (txTypeFilter === 'INTERNAL') {
-        if (!isInternal) return false;
-      } else {
-        if (ignoreInternalTransfers && isInternal) return false;
-        if (txTypeFilter !== 'all' && t.type !== txTypeFilter) return false;
+      if (selectedMonth !== 'all' && getTxMonthKey(t.date) !== selectedMonth) {
+        return false;
       }
+      const isInternal = internalTransferIds.has(t.id);
+      const isYield = isYieldTransaction(t);
+      const fixedLabel = getFixedAccountLabel(t);
+
+      if (accountsSubmenu === 'fixed') {
+        if (!fixedLabel) return false;
+      } else {
+        if (fixedLabel) return false;
+        if (accountsSubmenu === 'transfers') {
+          if (!isTransferTransaction(t, isInternal)) return false;
+        } else if (accountsSubmenu === 'yields') {
+          if (!isYield) return false;
+        } else {
+          if (isYield) return false;
+          if (txTypeFilter === 'INTERNAL') {
+            if (!isInternal) return false;
+          } else {
+            if (ignoreInternalTransfers && isInternal) return false;
+            if (txTypeFilter !== 'all' && t.type !== txTypeFilter) return false;
+          }
+        }
+      }
+
       if (selectedBankAccountId !== 'all' && t.accountId !== selectedBankAccountId) {
         return false;
       }
       if (q) {
-        const hay = `${t.description} ${t.category || ''}`.toLowerCase();
+        const displayCat = fixedLabel ? `Contas Fixas ${fixedLabel}` : normalizeFinanceCategory(t);
+        const hay = `${t.description} ${displayCat}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -599,6 +978,8 @@ export function FinanceModule({
   }, [
     bankTransactions,
     internalTransferIds,
+    selectedMonth,
+    accountsSubmenu,
     selectedBankAccountId,
     txTypeFilter,
     ignoreInternalTransfers,
@@ -610,6 +991,9 @@ export function FinanceModule({
     let outflow = 0;
     let ignoredCount = 0;
     for (const t of bankTransactions) {
+      if (selectedMonth !== 'all' && getTxMonthKey(t.date) !== selectedMonth) {
+        continue;
+      }
       if (selectedBankAccountId !== 'all' && t.accountId !== selectedBankAccountId) {
         continue;
       }
@@ -624,10 +1008,51 @@ export function FinanceModule({
     return { inflow, outflow, ignoredCount };
   }, [
     bankTransactions,
+    selectedMonth,
     selectedBankAccountId,
     internalTransferIds,
     ignoreInternalTransfers,
   ]);
+
+  const monthlyInflowSeries = useMemo(
+    () =>
+      buildStackedSeries(
+        bankTransactions,
+        'CREDIT',
+        selectedBankAccountId,
+        ignoreInternalTransfers,
+        internalTransferIds
+      ),
+    [bankTransactions, selectedBankAccountId, ignoreInternalTransfers, internalTransferIds]
+  );
+
+  const monthlyOutflowSeries = useMemo(
+    () =>
+      buildStackedSeries(
+        bankTransactions,
+        'DEBIT',
+        selectedBankAccountId,
+        ignoreInternalTransfers,
+        internalTransferIds
+      ),
+    [bankTransactions, selectedBankAccountId, ignoreInternalTransfers, internalTransferIds]
+  );
+
+  const yieldsByAccount = useMemo(() => {
+    const totals = new Map<string, { total: number; count: number }>();
+    for (const t of bankTransactions) {
+      if (selectedMonth !== 'all' && getTxMonthKey(t.date) !== selectedMonth) {
+        continue;
+      }
+      if (!isYieldTransaction(t)) continue;
+      const val = Math.abs(t.amountInAccountCurrency ?? t.amount ?? 0);
+      const cur = totals.get(t.accountId) ?? { total: 0, count: 0 };
+      cur.total += val;
+      cur.count += 1;
+      totals.set(t.accountId, cur);
+    }
+    return totals;
+  }, [bankTransactions, selectedMonth]);
 
   const currentBillsTotal = useMemo(() => {
     let total = 0;
@@ -701,7 +1126,7 @@ export function FinanceModule({
   const filteredInvestments = useMemo(() => {
     const q = invSearch.trim().toLowerCase();
     return allInvestments.filter((inv) => {
-      if (invTypeFilter !== 'all' && getInvestmentGroup(inv.type) !== invTypeFilter) {
+      if (invTypeFilter !== 'all' && getInvestmentGroup(inv) !== invTypeFilter) {
         return false;
       }
       if (q) {
@@ -715,11 +1140,13 @@ export function FinanceModule({
   const investmentGroupCounts = useMemo(() => {
     const counts: Record<InvestmentGroupKey, number> = {
       FIXED_INCOME: 0,
-      VARIABLE_INCOME: 0,
       COFRINHO: 0,
+      FUNDS_TREASURY: 0,
+      VARIABLE_INCOME: 0,
+      CRYPTO: 0,
     };
     for (const inv of allInvestments) {
-      counts[getInvestmentGroup(inv.type)] += 1;
+      counts[getInvestmentGroup(inv)] += 1;
     }
     return counts;
   }, [allInvestments]);
@@ -727,7 +1154,7 @@ export function FinanceModule({
   const groupedInvestments = useMemo(() => {
     return INVESTMENT_GROUPS.map((group) => {
       const items = filteredInvestments.filter(
-        (inv) => getInvestmentGroup(inv.type) === group.key
+        (inv) => getInvestmentGroup(inv) === group.key
       );
       const total = items.reduce((sum, inv) => sum + (inv.balance || 0), 0);
       return { ...group, items, total };
@@ -744,15 +1171,126 @@ export function FinanceModule({
     [billsByAccount, selectedCreditAccountId]
   );
 
+  const filteredBills = useMemo(() => {
+    if (billsSubmenu === 'all') return activeBills;
+    return activeBills.filter((bill) => {
+      const stateInfo = getBillStateLabel(
+        bill,
+        activeCreditAccount,
+        billTransactions[bill.id]
+      );
+      if (billsSubmenu === 'open') {
+        return stateInfo.tone === 'is-open' || stateInfo.tone === 'is-overdue';
+      }
+      if (billsSubmenu === 'future') {
+        return stateInfo.tone === 'is-future';
+      }
+      return stateInfo.tone === 'is-closed' || stateInfo.tone === 'is-paid';
+    });
+  }, [activeBills, billsSubmenu, activeCreditAccount, billTransactions]);
+
   const activeBill = useMemo(
-    () => activeBills.find((b) => b.id === selectedBillId) ?? null,
-    [activeBills, selectedBillId]
+    () =>
+      filteredBills.find((b) => b.id === selectedBillId) ??
+      activeBills.find((b) => b.id === selectedBillId) ??
+      null,
+    [filteredBills, activeBills, selectedBillId]
   );
 
   const activeBillTransactions = useMemo(
     () => (selectedBillId ? billTransactions[selectedBillId] ?? [] : []),
     [billTransactions, selectedBillId]
   );
+
+  useEffect(() => {
+    setSelectedBillCategory('all');
+  }, [selectedBillId]);
+
+  const billCategoryBreakdown = useMemo(() => {
+    const map = new Map<string, { category: string; total: number; count: number }>();
+    let grandTotal = 0;
+    for (const tx of activeBillTransactions) {
+      const isRefund = tx.type === 'CREDIT' || tx.amount < 0;
+      if (isRefund) continue;
+      const val = Math.abs(tx.amountInAccountCurrency ?? tx.amount ?? 0);
+      if (val <= 0) continue;
+      const category = (tx.category || '').trim() || 'Sem categoria';
+      const cur = map.get(category) ?? { category, total: 0, count: 0 };
+      cur.total += val;
+      cur.count += 1;
+      map.set(category, cur);
+      grandTotal += val;
+    }
+    const items = Array.from(map.values())
+      .sort((a, b) => b.total - a.total)
+      .map((item) => ({
+        ...item,
+        pct: grandTotal > 0 ? Math.round((item.total / grandTotal) * 100) : 0,
+      }));
+    return { items, grandTotal };
+  }, [activeBillTransactions]);
+
+  const filteredBillTransactions = useMemo(() => {
+    if (selectedBillCategory === 'all') return activeBillTransactions;
+    return activeBillTransactions.filter((tx) => {
+      const cat = (tx.category || '').trim() || 'Sem categoria';
+      return cat === selectedBillCategory;
+    });
+  }, [activeBillTransactions, selectedBillCategory]);
+
+  const futureBillsPreview = useMemo(() => {
+    const nativeFuture = activeBills
+      .filter((b) => {
+        const st = getBillStateLabel(b, activeCreditAccount, billTransactions[b.id]);
+        return st.tone === 'is-future';
+      })
+      .map((b) => ({
+        key: b.id,
+        label: formatMonthYearBR(b.dueDate),
+        dueDateLabel: formatDateBR(b.dueDate),
+        amount: b.totalAmount || 0,
+        source: 'Pluggy' as const,
+      }));
+
+    if (nativeFuture.length > 0) {
+      return nativeFuture;
+    }
+
+    // Fallback: project upcoming installments from the current/latest bill transactions
+    const baseBill =
+      activeBills.find((b) => b.state === 'OPEN') ?? activeBills[0] ?? null;
+    const baseTxs = baseBill ? billTransactions[baseBill.id] ?? [] : [];
+    if (!baseBill || baseTxs.length === 0) return [];
+
+    const baseDate = new Date(baseBill.dueDate);
+    if (Number.isNaN(baseDate.getTime())) return [];
+
+    const futureMap = new Map<number, number>();
+    for (const tx of baseTxs) {
+      const inst = tx.creditCardMetadata;
+      if (!inst?.installmentNumber || !inst?.totalInstallments) continue;
+      const remaining = inst.totalInstallments - inst.installmentNumber;
+      if (remaining <= 0) continue;
+      const val = Math.abs(tx.amountInAccountCurrency ?? tx.amount ?? 0);
+      for (let offset = 1; offset <= Math.min(remaining, 6); offset++) {
+        futureMap.set(offset, (futureMap.get(offset) ?? 0) + val);
+      }
+    }
+
+    return Array.from(futureMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([offset, amount]) => {
+        const d = new Date(baseDate.getFullYear(), baseDate.getMonth() + offset, baseDate.getDate());
+        const iso = d.toISOString();
+        return {
+          key: `proj-${offset}`,
+          label: formatMonthYearBR(iso),
+          dueDateLabel: formatDateBR(iso),
+          amount,
+          source: 'Parcelas' as const,
+        };
+      });
+  }, [activeBills, activeCreditAccount, billTransactions]);
 
   const accountNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -934,7 +1472,9 @@ export function FinanceModule({
             </div>
 
             <div className="finance-kpi-card">
-              <span className="finance-kpi-label">Entradas ({daysWindow}d)</span>
+              <span className="finance-kpi-label">
+                Entradas ({selectedMonth === 'all' ? `${daysWindow}d` : formatMonthKeyLabel(selectedMonth, true)})
+              </span>
               <strong className="finance-kpi-value is-in">
                 +{formatBRL(cashflowTotals.inflow)}
               </strong>
@@ -946,7 +1486,9 @@ export function FinanceModule({
             </div>
 
             <div className="finance-kpi-card">
-              <span className="finance-kpi-label">Saídas ({daysWindow}d)</span>
+              <span className="finance-kpi-label">
+                Saídas ({selectedMonth === 'all' ? `${daysWindow}d` : formatMonthKeyLabel(selectedMonth, true)})
+              </span>
               <strong className="finance-kpi-value is-out">
                 -{formatBRL(cashflowTotals.outflow)}
               </strong>
@@ -1012,6 +1554,46 @@ export function FinanceModule({
           {/* TAB 1: Accounts & Cashflow */}
           {activeTab === 'accounts' && (
             <div className="finance-bills-section">
+              {/* Submenu: Contas & Extrato */}
+              <div className="finance-submenu" role="tablist" aria-label="Submenu Contas e Extrato">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={accountsSubmenu === 'all'}
+                  className={`finance-submenu-btn ${accountsSubmenu === 'all' ? 'is-active' : ''}`}
+                  onClick={() => setAccountsSubmenu('all')}
+                >
+                  Extrato Geral
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={accountsSubmenu === 'transfers'}
+                  className={`finance-submenu-btn ${accountsSubmenu === 'transfers' ? 'is-active' : ''}`}
+                  onClick={() => setAccountsSubmenu('transfers')}
+                >
+                  Transferências
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={accountsSubmenu === 'yields'}
+                  className={`finance-submenu-btn ${accountsSubmenu === 'yields' ? 'is-active' : ''}`}
+                  onClick={() => setAccountsSubmenu('yields')}
+                >
+                  Rendimentos
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={accountsSubmenu === 'fixed'}
+                  className={`finance-submenu-btn ${accountsSubmenu === 'fixed' ? 'is-active' : ''}`}
+                  onClick={() => setAccountsSubmenu('fixed')}
+                >
+                  Contas Fixas
+                </button>
+              </div>
+
               {bankAccounts.length === 0 ? (
                 <section className="finance-panel">
                   <p className="hint-text">
@@ -1064,9 +1646,84 @@ export function FinanceModule({
                 </div>
               )}
 
+              {/* Notion-style Stacked Monthly Charts (Entrada Mensal & Gastos Mensais) */}
+              {accountsSubmenu === 'all' &&
+                (monthlyInflowSeries.months.length > 0 || monthlyOutflowSeries.months.length > 0) && (
+                  <div className="finance-notion-charts-grid">
+                    {monthlyInflowSeries.months.length > 0 && (
+                      <NotionStackedChart
+                        title="Entrada Mensal"
+                        data={monthlyInflowSeries}
+                        selectedMonth={selectedMonth}
+                        onSelectMonth={(m) =>
+                          setSelectedMonth((prev) => (prev === m ? 'all' : m))
+                        }
+                      />
+                    )}
+                    {monthlyOutflowSeries.months.length > 0 && (
+                      <NotionStackedChart
+                        title="Gastos Mensais"
+                        data={monthlyOutflowSeries}
+                        selectedMonth={selectedMonth}
+                        onSelectMonth={(m) =>
+                          setSelectedMonth((prev) => (prev === m ? 'all' : m))
+                        }
+                      />
+                    )}
+                  </div>
+                )}
+
+              {/* Per-account Yields Breakdown when Rendimentos submenu is active */}
+              {accountsSubmenu === 'yields' && bankAccounts.length > 0 && (
+                <section className="finance-panel" aria-label="Rendimentos por conta">
+                  <div className="finance-panel-head" style={{ borderBottom: 0, paddingBottom: '0.2rem' }}>
+                    <strong>Rendimentos por Conta</strong>
+                    <span className="hint-text">
+                      {selectedMonth === 'all'
+                        ? `Últimos ${daysWindow} dias`
+                        : formatMonthKeyLabel(selectedMonth)}
+                    </span>
+                  </div>
+                  <div className="finance-yields-grid">
+                    {bankAccounts.map((acc) => {
+                      const info = yieldsByAccount.get(acc.id) ?? { total: 0, count: 0 };
+                      const isSelected = selectedBankAccountId === acc.id;
+                      return (
+                        <button
+                          key={acc.id}
+                          type="button"
+                          className={`finance-yield-card ${isSelected ? 'is-selected' : ''}`}
+                          onClick={() =>
+                            setSelectedBankAccountId((prev) => (prev === acc.id ? 'all' : acc.id))
+                          }
+                        >
+                          <span className="hint-text" style={{ fontWeight: 600 }}>
+                            {formatShortAccountName(acc.name) || acc.name}
+                          </span>
+                          <strong className="finance-kpi-value is-in" style={{ fontSize: '1.05rem' }}>
+                            +{formatBRL(info.total, acc.currencyCode)}
+                          </strong>
+                          <span className="hint-text">
+                            {info.count} lançamento(s)
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               <section className="finance-panel">
                 <div className="finance-panel-head" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <strong>Histórico de Entradas e Saídas</strong>
+                  <strong>
+                    {accountsSubmenu === 'transfers'
+                      ? 'Transferências'
+                      : accountsSubmenu === 'yields'
+                        ? 'Lançamentos de Rendimentos'
+                        : accountsSubmenu === 'fixed'
+                          ? 'Contas Fixas'
+                          : 'Histórico de Entradas e Saídas'}
+                  </strong>
                   <div className="finance-filters">
                     <div className="finance-search-wrap">
                       <Search size={13} />
@@ -1079,37 +1736,55 @@ export function FinanceModule({
                     </div>
                     <select
                       className="task-detail-select"
-                      style={{ width: 'auto', padding: '0.3rem 1.8rem 0.3rem 0.65rem' }}
-                      aria-label="Filtrar tipo de lançamento"
-                      value={txTypeFilter}
-                      onChange={(e) => setTxTypeFilter(e.target.value as TxTypeFilter)}
+                      style={{ width: 'auto', padding: '0.3rem 1.8rem 0.3rem 0.65rem', textTransform: 'capitalize' }}
+                      aria-label="Filtrar mês"
+                      value={selectedMonth}
+                      onChange={(e) => setSelectedMonth(e.target.value)}
                     >
-                      <option value="all">Todas</option>
-                      <option value="CREDIT">Entradas</option>
-                      <option value="DEBIT">Saídas</option>
-                      <option value="INTERNAL">Entre minhas contas</option>
+                      {availableMonths.map((m) => (
+                        <option key={m} value={m}>
+                          {formatMonthKeyLabel(m)}
+                        </option>
+                      ))}
+                      <option value="all">Todo o período ({daysWindow}d)</option>
                     </select>
-                    <label
-                      className="hint-text"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        cursor: 'pointer',
-                        userSelect: 'none',
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={ignoreInternalTransfers}
-                        onChange={(e) => setIgnoreInternalTransfers(e.target.checked)}
-                      />
-                      Ignorar entre minhas contas
-                    </label>
+                    {accountsSubmenu === 'all' && (
+                      <>
+                        <select
+                          className="task-detail-select"
+                          style={{ width: 'auto', padding: '0.3rem 1.8rem 0.3rem 0.65rem' }}
+                          aria-label="Filtrar tipo de lançamento"
+                          value={txTypeFilter}
+                          onChange={(e) => setTxTypeFilter(e.target.value as TxTypeFilter)}
+                        >
+                          <option value="all">Todas</option>
+                          <option value="CREDIT">Entradas</option>
+                          <option value="DEBIT">Saídas</option>
+                          <option value="INTERNAL">Entre minhas contas</option>
+                        </select>
+                        <label
+                          className="hint-text"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            cursor: 'pointer',
+                            userSelect: 'none',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={ignoreInternalTransfers}
+                            onChange={(e) => setIgnoreInternalTransfers(e.target.checked)}
+                          />
+                          Ignorar entre minhas contas
+                        </label>
+                      </>
+                    )}
                     <select
                       className="task-detail-select"
                       style={{ width: 'auto', padding: '0.3rem 1.8rem 0.3rem 0.65rem' }}
-                      aria-label="Período"
+                      aria-label="Período de busca"
                       value={daysWindow}
                       onChange={(e) => setDaysWindow(Number(e.target.value) as 30 | 60 | 90)}
                     >
@@ -1131,6 +1806,8 @@ export function FinanceModule({
                     {filteredBankTransactions.map((tx) => {
                       const isCredit = tx.type === 'CREDIT';
                       const isInternal = internalTransferIds.has(tx.id);
+                      const isPix = isPixTransaction(tx);
+                      const fixedLabel = getFixedAccountLabel(tx);
                       const absVal = Math.abs(
                         tx.amountInAccountCurrency ?? tx.amount ?? 0
                       );
@@ -1147,11 +1824,18 @@ export function FinanceModule({
                             )}
                           </span>
                           <div className="finance-tx-main">
-                            <span className="finance-tx-desc">{tx.description}</span>
+                            <span className="finance-tx-desc">
+                              {fixedLabel ? `${fixedLabel} — ${tx.description}` : tx.description}
+                              {isPix && (
+                                <span className="finance-pix-badge">PIX</span>
+                              )}
+                            </span>
                             <span className="hint-text">
                               {formatDateBR(tx.date)} •{' '}
                               {accountNameById.get(tx.accountId) || 'Conta'}
-                              {tx.category ? ` • ${tx.category}` : ''}
+                              {fixedLabel || isYieldTransaction(tx) || tx.category
+                                ? ` • ${normalizeFinanceCategory(tx)}`
+                                : ''}
                               {isInternal ? ' • Entre minhas contas' : ''}
                             </span>
                           </div>
@@ -1173,6 +1857,29 @@ export function FinanceModule({
           {/* TAB 2: Credit Card Bills (Month-by-Month) & Bill Launches */}
           {activeTab === 'bills' && (
             <div className="finance-bills-section">
+              {/* Submenu: Faturas do Cartão */}
+              <div className="finance-submenu" role="tablist" aria-label="Submenu Faturas do Cartão">
+                {(
+                  [
+                    { key: 'all', label: 'Todas' },
+                    { key: 'open', label: 'Abertas' },
+                    { key: 'closed', label: 'Fechadas' },
+                    { key: 'future', label: 'Futuras' },
+                  ] as const
+                ).map((sub) => (
+                  <button
+                    key={sub.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={billsSubmenu === sub.key}
+                    className={`finance-submenu-btn ${billsSubmenu === sub.key ? 'is-active' : ''}`}
+                    onClick={() => setBillsSubmenu(sub.key)}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+
               {creditAccounts.length === 0 ? (
                 <section className="finance-panel">
                   <p className="hint-text">
@@ -1221,13 +1928,58 @@ export function FinanceModule({
                     })}
                   </div>
 
-                  {/* Horizontal Auto-Centering Bills Strip */}
-                  {activeBills.length === 0 ? (
-                    <section className="finance-panel">
-                      <p className="hint-text">
-                        Nenhuma fatura retornada para este cartão.
-                      </p>
+                  {/* Future Bills Preview */}
+                  {billsSubmenu === 'future' && (
+                    <section className="finance-panel" aria-label="Prévia de faturas futuras">
+                      <div className="finance-panel-head" style={{ borderBottom: 0, paddingBottom: '0.2rem' }}>
+                        <div>
+                          <strong>Prévia de Faturas Futuras</strong>
+                          <div className="hint-text">
+                            Faturas futuras do Pluggy e projeção de compras parceladas
+                          </div>
+                        </div>
+                      </div>
+                      {futureBillsPreview.length === 0 ? (
+                        <p className="hint-text">
+                          Nenhuma fatura futura ou parcela pendente encontrada para este cartão.
+                        </p>
+                      ) : (
+                        <div className="finance-future-grid">
+                          {futureBillsPreview.map((item) => (
+                            <div key={item.key} className="finance-future-card">
+                              <div className="finance-bill-card-top">
+                                <span
+                                  className="finance-bill-month"
+                                  style={{ textTransform: 'capitalize' }}
+                                >
+                                  {item.label}
+                                </span>
+                                <span className="finance-bill-badge is-future">
+                                  {item.source === 'Pluggy' ? 'Futura' : 'Parcelas'}
+                                </span>
+                              </div>
+                              <strong className="finance-bill-amount">
+                                {formatBRL(item.amount, activeCreditAccount?.currencyCode)}
+                              </strong>
+                              <span className="hint-text" style={{ fontSize: '0.72rem' }}>
+                                Prev. {item.dueDateLabel}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </section>
+                  )}
+
+                  {/* Horizontal Auto-Centering Bills Strip */}
+                  {filteredBills.length === 0 ? (
+                    billsSubmenu !== 'future' ? (
+                      <section className="finance-panel">
+                        <p className="hint-text">
+                          Nenhuma fatura encontrada neste filtro para este cartão.
+                        </p>
+                      </section>
+                    ) : null
                   ) : (
                     <div
                       ref={billsStripRef}
@@ -1235,7 +1987,7 @@ export function FinanceModule({
                       role="listbox"
                       aria-label="Faturas mês a mês"
                     >
-                      {activeBills.map((bill) => {
+                      {filteredBills.map((bill) => {
                         const stateInfo = getBillStateLabel(
                           bill,
                           activeCreditAccount,
@@ -1325,19 +2077,71 @@ export function FinanceModule({
                           )}
                         </div>
                         <span className="hint-text">
-                          {activeBillTransactions.length} item(ns)
+                          {filteredBillTransactions.length} item(ns)
                         </span>
                       </div>
 
+                      {/* Native Pluggy Category Breakdown */}
+                      {billCategoryBreakdown.items.length > 0 && (
+                        <div className="finance-cat-breakdown" aria-label="Gastos por categoria">
+                          <div className="finance-cat-head">
+                            <span className="finance-section-label">Gastos por Categoria (Pluggy)</span>
+                            {selectedBillCategory !== 'all' && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => setSelectedBillCategory('all')}
+                              >
+                                Limpar filtro ({selectedBillCategory})
+                              </button>
+                            )}
+                          </div>
+                          <div className="finance-cat-list">
+                            {billCategoryBreakdown.items.slice(0, 8).map((cat) => {
+                              const isCatActive = selectedBillCategory === cat.category;
+                              return (
+                                <button
+                                  key={cat.category}
+                                  type="button"
+                                  className={`finance-cat-row ${isCatActive ? 'is-active' : ''}`}
+                                  onClick={() =>
+                                    setSelectedBillCategory((prev) =>
+                                      prev === cat.category ? 'all' : cat.category
+                                    )
+                                  }
+                                >
+                                  <div className="finance-cat-top">
+                                    <span className="finance-cat-name">
+                                      {cat.category}
+                                      <span className="hint-text"> ({cat.count})</span>
+                                    </span>
+                                    <span className="finance-cat-val">
+                                      {formatBRL(cat.total, activeCreditAccount?.currencyCode)}{' '}
+                                      <span className="hint-text">({cat.pct}%)</span>
+                                    </span>
+                                  </div>
+                                  <div className="finance-cat-bar-track">
+                                    <div
+                                      className="finance-cat-bar-fill"
+                                      style={{ width: `${Math.max(cat.pct, 3)}%` }}
+                                    />
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
                       {loadingBillTx ? (
                         <p className="hint-text">Carregando lançamentos da fatura...</p>
-                      ) : activeBillTransactions.length === 0 ? (
+                      ) : filteredBillTransactions.length === 0 ? (
                         <p className="hint-text">
                           Nenhum lançamento encontrado nesta fatura.
                         </p>
                       ) : (
                         <ul className="finance-tx-list">
-                          {activeBillTransactions.map((tx) => {
+                          {filteredBillTransactions.map((tx) => {
                             const inst = tx.creditCardMetadata;
                             const instBadge =
                               inst?.installmentNumber && inst?.totalInstallments

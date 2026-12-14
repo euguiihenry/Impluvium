@@ -63,7 +63,8 @@ export async function signInWithGoogleViaSupabase(loginHint?: string): Promise<v
     provider: 'google',
     options: {
       redirectTo: window.location.origin,
-      scopes: 'https://www.googleapis.com/auth/calendar',
+      scopes:
+        'https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly',
       queryParams: {
         access_type: 'offline',
         prompt: 'consent',
