@@ -1,0 +1,26 @@
+{
+  "name": "Impluvium",
+  "short_name": "Impluvium",
+  "description": "Workspace pessoal: Ratio, Calendário, Finanças, Modo Foco, Notas Rápidas e Relógio.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "lang": "pt-BR",
+  "theme_color": "#e4ad1c",
+  "background_color": "#18181b",
+  "icons": [
+    {
+      "src": "/pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
