@@ -3,6 +3,8 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   CreditCard,
+  Eye,
+  EyeOff,
   Landmark,
   PieChart,
   Plus,
@@ -115,7 +117,8 @@ function buildStackedSeries(
   txType: 'CREDIT' | 'DEBIT',
   selectedBankAccountId: string,
   ignoreInternalTransfers: boolean,
-  internalTransferIds: Set<string>
+  internalTransferIds: Set<string>,
+  ignoredTxSet: Set<string>
 ): StackedSeriesData {
   const catTotals = new Map<string, number>();
   const monthCatMap = new Map<string, Map<string, number>>();
@@ -123,6 +126,7 @@ function buildStackedSeries(
   for (const t of transactions) {
     if (t.type !== txType) continue;
     if (selectedBankAccountId !== 'all' && t.accountId !== selectedBankAccountId) continue;
+    if (ignoredTxSet.has(t.id)) continue;
     if (ignoreInternalTransfers && internalTransferIds.has(t.id)) continue;
 
     const month = getTxMonthKey(t.date);
@@ -289,7 +293,7 @@ function NotionStackedChart({
   );
 }
 
-type TxTypeFilter = 'all' | 'CREDIT' | 'DEBIT' | 'INTERNAL';
+type TxTypeFilter = 'all' | 'CREDIT' | 'DEBIT' | 'INTERNAL' | 'IGNORED';
 
 function getCurrentMonthKey(): string {
   const now = new Date();
@@ -619,8 +623,33 @@ export function FinanceModule({
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
   const [selectedBankAccountId, setSelectedBankAccountId] = useState<string>('all');
   const [txTypeFilter, setTxTypeFilter] = useState<TxTypeFilter>('all');
-  const [ignoreInternalTransfers, setIgnoreInternalTransfers] = useState(true);
+  const [ignoreInternalTransfers, setIgnoreInternalTransfers] = useState(false);
+  const [ignoredTxIds, setIgnoredTxIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('impluvium-finance-ignored-tx-v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [txSearch, setTxSearch] = useState('');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('impluvium-finance-ignored-tx-v1', JSON.stringify(ignoredTxIds));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [ignoredTxIds]);
+
+  const ignoredTxSet = useMemo(() => new Set(ignoredTxIds), [ignoredTxIds]);
+
+  const toggleIgnoreTx = useCallback((txId: string) => {
+    setIgnoredTxIds((prev) =>
+      prev.includes(txId) ? prev.filter((id) => id !== txId) : [...prev, txId]
+    );
+  }, []);
 
   // Credit card bill selection
   const [selectedCreditAccountId, setSelectedCreditAccountId] = useState<string>('');
@@ -944,23 +973,29 @@ export function FinanceModule({
       }
       const isInternal = internalTransferIds.has(t.id);
       const isYield = isYieldTransaction(t);
+      const isManuallyIgnored = ignoredTxSet.has(t.id);
       const fixedLabel = getFixedAccountLabel(t);
 
-      if (accountsSubmenu === 'fixed') {
-        if (!fixedLabel) return false;
+      if (txTypeFilter === 'IGNORED' && accountsSubmenu === 'all') {
+        if (!isManuallyIgnored) return false;
       } else {
-        if (fixedLabel) return false;
-        if (accountsSubmenu === 'transfers') {
-          if (!isTransferTransaction(t, isInternal)) return false;
-        } else if (accountsSubmenu === 'yields') {
-          if (!isYield) return false;
+        if (isManuallyIgnored) return false;
+        if (accountsSubmenu === 'fixed') {
+          if (!fixedLabel) return false;
         } else {
-          if (isYield) return false;
-          if (txTypeFilter === 'INTERNAL') {
-            if (!isInternal) return false;
+          if (fixedLabel) return false;
+          if (accountsSubmenu === 'transfers') {
+            if (!isTransferTransaction(t, isInternal)) return false;
+          } else if (accountsSubmenu === 'yields') {
+            if (!isYield) return false;
           } else {
-            if (ignoreInternalTransfers && isInternal) return false;
-            if (txTypeFilter !== 'all' && t.type !== txTypeFilter) return false;
+            if (isYield) return false;
+            if (txTypeFilter === 'INTERNAL') {
+              if (!isInternal) return false;
+            } else {
+              if (ignoreInternalTransfers && isInternal) return false;
+              if (txTypeFilter !== 'all' && t.type !== txTypeFilter) return false;
+            }
           }
         }
       }
@@ -978,6 +1013,7 @@ export function FinanceModule({
   }, [
     bankTransactions,
     internalTransferIds,
+    ignoredTxSet,
     selectedMonth,
     accountsSubmenu,
     selectedBankAccountId,
@@ -989,6 +1025,8 @@ export function FinanceModule({
   const cashflowTotals = useMemo(() => {
     let inflow = 0;
     let outflow = 0;
+    let yieldsTotal = 0;
+    let yieldsCount = 0;
     let ignoredCount = 0;
     for (const t of bankTransactions) {
       if (selectedMonth !== 'all' && getTxMonthKey(t.date) !== selectedMonth) {
@@ -997,20 +1035,32 @@ export function FinanceModule({
       if (selectedBankAccountId !== 'all' && t.accountId !== selectedBankAccountId) {
         continue;
       }
-      if (internalTransferIds.has(t.id)) {
+      if (ignoredTxSet.has(t.id)) {
         ignoredCount += 1;
-        if (ignoreInternalTransfers) continue;
+        continue;
+      }
+      if (internalTransferIds.has(t.id)) {
+        if (ignoreInternalTransfers) {
+          ignoredCount += 1;
+          continue;
+        }
       }
       const val = Math.abs(t.amountInAccountCurrency ?? t.amount ?? 0);
+      if (isYieldTransaction(t)) {
+        yieldsTotal += val;
+        yieldsCount += 1;
+        continue;
+      }
       if (t.type === 'CREDIT') inflow += val;
       else outflow += val;
     }
-    return { inflow, outflow, ignoredCount };
+    return { inflow, outflow, yieldsTotal, yieldsCount, ignoredCount };
   }, [
     bankTransactions,
     selectedMonth,
     selectedBankAccountId,
     internalTransferIds,
+    ignoredTxSet,
     ignoreInternalTransfers,
   ]);
 
@@ -1021,9 +1071,10 @@ export function FinanceModule({
         'CREDIT',
         selectedBankAccountId,
         ignoreInternalTransfers,
-        internalTransferIds
+        internalTransferIds,
+        ignoredTxSet
       ),
-    [bankTransactions, selectedBankAccountId, ignoreInternalTransfers, internalTransferIds]
+    [bankTransactions, selectedBankAccountId, ignoreInternalTransfers, internalTransferIds, ignoredTxSet]
   );
 
   const monthlyOutflowSeries = useMemo(
@@ -1033,9 +1084,10 @@ export function FinanceModule({
         'DEBIT',
         selectedBankAccountId,
         ignoreInternalTransfers,
-        internalTransferIds
+        internalTransferIds,
+        ignoredTxSet
       ),
-    [bankTransactions, selectedBankAccountId, ignoreInternalTransfers, internalTransferIds]
+    [bankTransactions, selectedBankAccountId, ignoreInternalTransfers, internalTransferIds, ignoredTxSet]
   );
 
   const yieldsByAccount = useMemo(() => {
@@ -1479,9 +1531,23 @@ export function FinanceModule({
                 +{formatBRL(cashflowTotals.inflow)}
               </strong>
               <span className="hint-text">
-                {ignoreInternalTransfers && cashflowTotals.ignoredCount > 0
-                  ? `${cashflowTotals.ignoredCount} transf. entre contas ignorada(s)`
+                {cashflowTotals.ignoredCount > 0
+                  ? `${cashflowTotals.ignoredCount} lançamento(s) ignorado(s)`
                   : 'Créditos em conta no período'}
+              </span>
+            </div>
+
+            <div className="finance-kpi-card">
+              <span className="finance-kpi-label">
+                Rendimentos ({selectedMonth === 'all' ? `${daysWindow}d` : formatMonthKeyLabel(selectedMonth, true)})
+              </span>
+              <strong className="finance-kpi-value is-in">
+                +{formatBRL(cashflowTotals.yieldsTotal)}
+              </strong>
+              <span className="hint-text">
+                {cashflowTotals.yieldsCount > 0
+                  ? `${cashflowTotals.yieldsCount} lançamento(s) nas contas`
+                  : 'Nenhum rendimento no período'}
               </span>
             </div>
 
@@ -1761,6 +1827,9 @@ export function FinanceModule({
                           <option value="CREDIT">Entradas</option>
                           <option value="DEBIT">Saídas</option>
                           <option value="INTERNAL">Entre minhas contas</option>
+                          <option value="IGNORED">
+                            Ignoradas ({ignoredTxIds.length})
+                          </option>
                         </select>
                         <label
                           className="hint-text"
@@ -1807,12 +1876,17 @@ export function FinanceModule({
                       const isCredit = tx.type === 'CREDIT';
                       const isInternal = internalTransferIds.has(tx.id);
                       const isPix = isPixTransaction(tx);
+                      const isIgnored = ignoredTxSet.has(tx.id);
                       const fixedLabel = getFixedAccountLabel(tx);
                       const absVal = Math.abs(
                         tx.amountInAccountCurrency ?? tx.amount ?? 0
                       );
                       return (
-                        <li key={tx.id} className="finance-tx-row">
+                        <li
+                          key={tx.id}
+                          className="finance-tx-row"
+                          style={isIgnored ? { opacity: 0.6 } : undefined}
+                        >
                           <span
                             className={`finance-tx-icon ${isCredit ? 'is-in' : 'is-out'}`}
                             aria-hidden="true"
@@ -1837,6 +1911,7 @@ export function FinanceModule({
                                 ? ` • ${normalizeFinanceCategory(tx)}`
                                 : ''}
                               {isInternal ? ' • Entre minhas contas' : ''}
+                              {isIgnored ? ' • Ignorada' : ''}
                             </span>
                           </div>
                           <strong
@@ -1845,6 +1920,21 @@ export function FinanceModule({
                             {isCredit ? '+' : '-'}
                             {formatBRL(absVal, tx.currencyCode)}
                           </strong>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => toggleIgnoreTx(tx.id)}
+                            title={
+                              isIgnored
+                                ? 'Restaurar lançamento nos cálculos'
+                                : 'Ignorar este lançamento nos cálculos'
+                            }
+                            aria-label={
+                              isIgnored ? 'Restaurar lançamento' : 'Ignorar lançamento'
+                            }
+                          >
+                            {isIgnored ? <Eye size={14} /> : <EyeOff size={14} />}
+                          </button>
                         </li>
                       );
                     })}

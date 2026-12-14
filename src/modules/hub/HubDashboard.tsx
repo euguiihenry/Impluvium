@@ -3,6 +3,7 @@ import {
   AlarmClock,
   Calendar,
   Flame,
+  Heart,
   Home,
   Landmark,
   ListChecks,
@@ -88,6 +89,7 @@ export function HubDashboard({
     focus: Flame,
     notes: StickyNote,
     clock: AlarmClock,
+    mood: Heart,
   };
 
   const dayLabel = useMemo(

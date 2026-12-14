@@ -1,4 +1,4 @@
-export type ModuleId = 'hub' | 'priority' | 'calendar' | 'finance' | 'focus' | 'notes' | 'clock';
+export type ModuleId = 'hub' | 'priority' | 'calendar' | 'finance' | 'focus' | 'notes' | 'clock' | 'mood';
 
 export interface HubModuleMeta {
   id: ModuleId;
@@ -43,5 +43,10 @@ export const HUB_MODULES: HubModuleMeta[] = [
     id: 'clock',
     name: 'Relógio',
     tagline: 'Alarmes estilo Apple Clock vinculados às tarefas do Ratio e eventos.',
+  },
+  {
+    id: 'mood',
+    name: 'Humor',
+    tagline: 'Roda das Emoções, clima, hábitos, Google Drive e relatório semanal em PDF.',
   },
 ];

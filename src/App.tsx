@@ -3,6 +3,7 @@ import {
   AlarmClock,
   Calendar,
   Flame,
+  Heart,
   Home,
   Landmark,
   ListChecks,
@@ -61,6 +62,7 @@ import { FinanceModule } from './modules/finance/FinanceModule';
 import { FocusModule } from './modules/focus/FocusModule';
 import { NotesModule } from './modules/notes/NotesModule';
 import { ClockModule } from './modules/clock/ClockModule';
+import { MoodModule } from './modules/mood/MoodModule';
 import {
   loadAlarmsFromStorage,
   playAlarmTone,
@@ -128,7 +130,7 @@ export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>(() => {
     try {
       const saved = localStorage.getItem('impluvium-active-module-v1') as ModuleId | null;
-      return saved && ['hub', 'priority', 'calendar', 'finance', 'focus', 'notes', 'clock'].includes(saved)
+      return saved && ['hub', 'priority', 'calendar', 'finance', 'focus', 'notes', 'clock', 'mood'].includes(saved)
         ? saved
         : 'hub';
     } catch {
@@ -1337,6 +1339,7 @@ export default function App() {
     focus: Flame,
     notes: StickyNote,
     clock: AlarmClock,
+    mood: Heart,
   };
 
   return (
@@ -1670,6 +1673,14 @@ export default function App() {
             setAlarms={setAlarms}
             googleAccounts={googleAccounts}
             tasks={tasks}
+          />
+        )}
+
+        {activeModule === 'mood' && (
+          <MoodModule
+            googleAccounts={googleAccounts}
+            getFreshAccountToken={getFreshAccountToken}
+            showToast={showToast}
           />
         )}
         </div>
