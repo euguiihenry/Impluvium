@@ -1203,10 +1203,10 @@ export function CalendarModule({
                             }
                           }}
                         >
-                          <span className="cal-event-title">(Novo evento)</span>
-                          {ghostDurMins >= 30 && (
+                          <span className="cal-event-title">(Sem título)</span>
+                          {ghostDurMins >= 25 && (
                             <span className="cal-event-time">
-                              {formatMinutesHm(ghostStartMins)}–{formatMinutesHm(ghostStartMins + ghostDurMins)}
+                              {formatMinutesHm(ghostStartMins)} – {formatMinutesHm(ghostStartMins + ghostDurMins)}
                             </span>
                           )}
                         </div>

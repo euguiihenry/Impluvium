@@ -2950,13 +2950,22 @@ dialog::backdrop {
 
 /* Notion Calendar Ghost/Draft Event Block */
 .cal-draft-block {
-  border: 1.5px dashed var(--brand) !important;
-  border-left: 3px solid var(--brand) !important;
-  background: color-mix(in srgb, var(--brand) 22%, var(--bg-surface)) !important;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 38%, transparent) !important;
+  background: color-mix(in srgb, var(--text-muted) 28%, var(--bg-surface)) !important;
   color: var(--text-primary);
+  border-radius: 6px;
   cursor: pointer;
   pointer-events: auto;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+
+.cal-draft-block .cal-event-title {
+  font-weight: 700;
+  opacity: 0.92;
+}
+
+.cal-draft-block .cal-event-time {
+  opacity: 0.78;
 }
 
 @media (max-width: 700px) {

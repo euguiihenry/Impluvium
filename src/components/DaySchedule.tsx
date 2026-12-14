@@ -114,8 +114,15 @@ export function DaySchedule({
     blockId: string;
     durationMinutes: number;
   } | null>(null);
+  const [createDrag, setCreateDrag] = useState<{
+    anchorMinutes: number;
+    currentMinutes: number;
+    originClientY: number;
+    hasDragged: boolean;
+  } | null>(null);
   const suppressNextClickRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const eventsLayerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 60_000);
@@ -300,6 +307,42 @@ export function DaySchedule({
     (_, i) => START_HOUR + i
   );
 
+  useEffect(() => {
+    if (!createDrag) return;
+
+    const onPointerMove = (e: PointerEvent) => {
+      const el = eventsLayerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const rawMins =
+        minTimelineMinutes + ((e.clientY - rect.top) / HOUR_HEIGHT) * 60;
+      const snapped = Math.max(
+        minTimelineMinutes,
+        Math.min(maxTimelineMinutes, Math.round(rawMins / 10) * 10)
+      );
+      const moved =
+        createDrag.hasDragged || Math.abs(e.clientY - createDrag.originClientY) >= 8;
+      if (!moved) return;
+      setCreateDrag((prev) =>
+        prev ? { ...prev, currentMinutes: snapped, hasDragged: true } : null
+      );
+    };
+
+    const onPointerUp = () => {
+      if (createDrag.hasDragged) {
+        onScheduleNewTask();
+      }
+      setCreateDrag(null);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [createDrag, maxTimelineMinutes, minTimelineMinutes, onScheduleNewTask]);
+
   const startBlockResize = (
     e: React.PointerEvent<HTMLDivElement>,
     block: ScheduleBlock
@@ -449,7 +492,63 @@ export function DaySchedule({
           )}
 
           {/* Event blocks */}
-          <div className="schedule-events-layer">
+          <div
+            ref={eventsLayerRef}
+            className="schedule-events-layer"
+            onPointerDown={(evt) => {
+              if (evt.button !== 0) return;
+              if (
+                (evt.target as HTMLElement).closest(
+                  '.schedule-event, .schedule-resize-handle, .schedule-popover'
+                )
+              ) {
+                return;
+              }
+              const rect = evt.currentTarget.getBoundingClientRect();
+              const rawMins =
+                minTimelineMinutes + ((evt.clientY - rect.top) / HOUR_HEIGHT) * 60;
+              const snapped = Math.max(
+                minTimelineMinutes,
+                Math.min(maxTimelineMinutes - 10, Math.round(rawMins / 10) * 10)
+              );
+              setCreateDrag({
+                anchorMinutes: snapped,
+                currentMinutes: Math.min(maxTimelineMinutes, snapped + 60),
+                originClientY: evt.clientY,
+                hasDragged: false,
+              });
+            }}
+          >
+            {createDrag && createDrag.hasDragged && (() => {
+              const startM = Math.min(createDrag.anchorMinutes, createDrag.currentMinutes);
+              const durM = Math.max(
+                20,
+                Math.abs(createDrag.currentMinutes - createDrag.anchorMinutes)
+              );
+              const topPx = ((startM - minTimelineMinutes) / 60) * HOUR_HEIGHT;
+              const heightPx = Math.max(22, (durM / 60) * HOUR_HEIGHT - 2);
+              const fmt = (m: number) =>
+                `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+              return (
+                <div
+                  className="cal-event-block cal-draft-block"
+                  style={{
+                    top: `${topPx}px`,
+                    height: `${heightPx}px`,
+                    left: '2px',
+                    width: 'calc(100% - 4px)',
+                    zIndex: 35,
+                  }}
+                >
+                  <span className="cal-event-title">(Sem título)</span>
+                  {durM >= 25 && (
+                    <span className="cal-event-time">
+                      {fmt(startM)} – {fmt(startM + durM)}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
             {blocks.map((block) => {
               const clampedStart = Math.max(minTimelineMinutes, block.startMinutes);
               const effectiveDuration =
