@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Globe,
   MapPin,
+  MoreHorizontal,
   Plus,
   Repeat,
   ShieldAlert,
@@ -174,6 +175,8 @@ export function EventInspectorPanel({
 
   const [submitting, setSubmitting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const inspectorAsideRef = useRef<HTMLElement>(null);
   const loadedSnapshotRef = useRef<string | null>(null);
   const saveCurrentEventRef = useRef<() => Promise<void>>(async () => {});
@@ -183,17 +186,20 @@ export function EventInspectorPanel({
     return tz.replace(/_/g, ' ');
   }, []);
 
-  // Close calendar popover on outside click
+  // Close calendar popover or more menu on outside click
   useEffect(() => {
-    if (!calMenuOpen) return;
+    if (!calMenuOpen && !moreMenuOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (calMenuRef.current && !calMenuRef.current.contains(e.target as Node)) {
+      if (calMenuOpen && calMenuRef.current && !calMenuRef.current.contains(e.target as Node)) {
         setCalMenuOpen(false);
+      }
+      if (moreMenuOpen && moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [calMenuOpen]);
+  }, [calMenuOpen, moreMenuOpen]);
 
   useEffect(() => {
     setConfirmDelete(false);
@@ -739,6 +745,11 @@ export function EventInspectorPanel({
             <span className="cal-inspector-kind">
               {mode === 'edit' ? 'Evento' : 'Novo evento'}
             </span>
+            {submitting && mode === 'edit' && (
+              <span className="hint-text" style={{ fontSize: '0.72rem' }}>
+                Salvando...
+              </span>
+            )}
             {mode === 'create' && (
               <button
                 type="button"
@@ -757,40 +768,61 @@ export function EventInspectorPanel({
             )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-            {mode === 'edit' && safeExternalUrl(editingEvent?.htmlLink) && (
-              <a
-                href={safeExternalUrl(editingEvent?.htmlLink)}
-                target="_blank"
-                rel="noreferrer"
-                className="icon-btn"
-                title="Abrir no Google Calendar"
-                aria-label="Abrir no Google Calendar"
-              >
-                <ExternalLink size={14} />
-              </a>
-            )}
             {mode === 'edit' && editingEvent && (
-              <button
-                type="button"
-                className="icon-btn"
-                title="Duplicar evento"
-                aria-label="Duplicar evento"
-                onClick={() => void handleDuplicate()}
-                disabled={submitting}
-              >
-                <Copy size={14} />
-              </button>
-            )}
-            {mode === 'edit' && editingEvent && !confirmDelete && (
-              <button
-                type="button"
-                className="icon-btn"
-                title="Excluir evento"
-                aria-label="Excluir evento"
-                onClick={() => setConfirmDelete(true)}
-              >
-                <Trash2 size={14} />
-              </button>
+              <div ref={moreMenuRef} style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  title="Mais opções"
+                  aria-label="Mais opções"
+                  aria-expanded={moreMenuOpen}
+                >
+                  <MoreHorizontal size={16} />
+                </button>
+                {moreMenuOpen && (
+                  <div className="cal-more-menu" role="menu">
+                    {safeExternalUrl(editingEvent.htmlLink) && (
+                      <a
+                        href={safeExternalUrl(editingEvent.htmlLink)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="cal-more-item"
+                        role="menuitem"
+                        onClick={() => setMoreMenuOpen(false)}
+                      >
+                        <ExternalLink size={13} />
+                        <span>Abrir no Google Calendar</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      className="cal-more-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void handleDuplicate();
+                      }}
+                      disabled={submitting}
+                    >
+                      <Copy size={13} />
+                      <span>Duplicar evento</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="cal-more-item is-danger"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setConfirmDelete(true);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      <span>Excluir evento</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
             <button
               type="button"
@@ -876,11 +908,14 @@ export function EventInspectorPanel({
             </div>
 
             <label className="cal-inspector-switch-row">
-              <input
-                type="checkbox"
-                checked={allDay}
-                onChange={(e) => setAllDay(e.target.checked)}
-              />
+              <span className="notion-toggle-switch">
+                <input
+                  type="checkbox"
+                  checked={allDay}
+                  onChange={(e) => setAllDay(e.target.checked)}
+                />
+                <span className="notion-toggle-track" />
+              </span>
               <span>Dia inteiro</span>
             </label>
 
@@ -998,11 +1033,14 @@ export function EventInspectorPanel({
                 </a>
               ) : (
                 <label className="cal-inspector-switch-row" style={{ flex: 1 }}>
-                  <input
-                    type="checkbox"
-                    checked={addGoogleMeet}
-                    onChange={(e) => setAddGoogleMeet(e.target.checked)}
-                  />
+                  <span className="notion-toggle-switch">
+                    <input
+                      type="checkbox"
+                      checked={addGoogleMeet}
+                      onChange={(e) => setAddGoogleMeet(e.target.checked)}
+                    />
+                    <span className="notion-toggle-track" />
+                  </span>
                   <span>Adicionar Google Meet</span>
                 </label>
               )}
@@ -1247,43 +1285,41 @@ export function EventInspectorPanel({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="cal-inspector-footer">
-          {confirmDelete ? (
-            <div style={{ display: 'flex', gap: '0.4rem', width: '100%' }}>
+        {/* Footer: only show primary submit in create mode or confirmDelete in edit mode (Notion Calendar auto-saves edits) */}
+        {(mode === 'create' || confirmDelete) && (
+          <div className="cal-inspector-footer">
+            {confirmDelete ? (
+              <div style={{ display: 'flex', gap: '0.4rem', width: '100%' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ flex: 1, color: 'var(--danger)', borderColor: 'var(--danger)' }}
+                  onClick={handleDelete}
+                  disabled={submitting}
+                >
+                  Confirmar
+                </button>
+              </div>
+            ) : (
               <button
-                type="button"
-                className="btn btn-sm"
-                style={{ flex: 1 }}
-                onClick={() => setConfirmDelete(false)}
+                type="submit"
+                className="btn btn-primary btn-sm"
+                style={{ width: '100%' }}
+                disabled={submitting || writableTargets.length === 0}
               >
-                Cancelar
+                {submitting ? 'Criando...' : 'Criar evento'}
               </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ flex: 1, color: 'var(--danger)', borderColor: 'var(--danger)' }}
-                onClick={handleDelete}
-                disabled={submitting}
-              >
-                Confirmar
-              </button>
-            </div>
-          ) : (
-            <button
-              type="submit"
-              className="btn btn-primary btn-sm"
-              style={{ width: '100%' }}
-              disabled={submitting || writableTargets.length === 0}
-            >
-              {submitting
-                ? 'Salvando...'
-                : mode === 'edit'
-                  ? 'Salvar alterações'
-                  : 'Criar evento'}
-            </button>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </form>
     </aside>
   );

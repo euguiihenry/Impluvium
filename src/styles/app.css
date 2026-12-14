@@ -4459,17 +4459,110 @@ dialog::backdrop {
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  padding: 0.18rem 0.3rem;
+  padding: 0.18rem 0.35rem;
   font-size: 0.82rem;
   font-weight: 500;
   color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-inline-input::-webkit-calendar-picker-indicator {
+  display: none;
+  -webkit-appearance: none;
 }
 
 .cal-inline-input:hover,
 .cal-inline-input:focus {
   border-color: var(--border-subtle);
-  background: var(--bg-surface);
+  background: var(--bg-hover);
   outline: none;
+}
+
+/* Notion-style pill toggle switch */
+.notion-toggle-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 28px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.notion-toggle-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.notion-toggle-track {
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  transition: background-color 0.16s ease;
+  position: relative;
+  cursor: pointer;
+}
+
+.notion-toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #ffffff;
+  transition: transform 0.16s ease;
+}
+
+.notion-toggle-switch input:checked + .notion-toggle-track {
+  background: var(--brand);
+}
+
+.notion-toggle-switch input:checked + .notion-toggle-track::after {
+  transform: translateX(12px);
+}
+
+.cal-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 60;
+  min-width: 190px;
+  padding: 0.3rem;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cal-more-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.42rem 0.6rem;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  text-decoration: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+.cal-more-item:hover {
+  background: var(--bg-hover);
+}
+
+.cal-more-item.is-danger {
+  color: #f87171;
 }
 
 .cal-inspector-dur {
@@ -4530,11 +4623,28 @@ dialog::backdrop {
 .cal-inline-select {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid transparent;
   border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 0.25rem 0.4rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.cal-inline-select:hover,
+.cal-inline-select:focus {
+  background: var(--bg-hover);
+  border-color: var(--border-subtle);
+  outline: none;
+}
+
+.cal-inline-select option {
   background: var(--bg-surface);
-  padding: 0.3rem 0.45rem;
-  font-size: 0.8rem;
+  color: var(--text-primary);
 }
 
 .cal-inspector-footer {
