@@ -35,9 +35,11 @@ import {
 import { EmotionWheel } from '../../components/EmotionWheel';
 import {
   buildMoodReportPdfBytes,
+  buildWeeklyReportBaseName,
   DIET_PRESETS,
   EMOTION_WHEEL,
   fetchLocalAutoWeather,
+  fetchMoodEntriesFromGoogleDrive,
   loadMoodEntries,
   loadMoodReportConfig,
   MEAL_TYPE_OPTIONS,
@@ -152,6 +154,7 @@ export function MoodModule({
   const [isSaving, setIsSaving] = useState(false);
   const [syncingEntryId, setSyncingEntryId] = useState<string | null>(null);
   const [isSyncingAll, setIsSyncingAll] = useState(false);
+  const [isPullingDrive, setIsPullingDrive] = useState(false);
 
   const todaySleepEntry = useMemo(() => {
     const todayYmd = getLocalYmd();
@@ -203,6 +206,106 @@ export function MoodModule({
     void handleFetchWeather(true);
   }, [handleFetchWeather]);
 
+  const updateReportConfig = useCallback(
+    (updater: (prev: MoodReportConfig) => MoodReportConfig) => {
+      setReportConfig((prev) => {
+        const next = updater(prev);
+        saveMoodReportConfig(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handlePullFromDrive = useCallback(
+    async (silent = false) => {
+      const targetAccountId = reportConfig.accountId || googleAccounts[0]?.id;
+      if (!targetAccountId) {
+        if (!silent) showToast('Conecte uma conta Google para buscar do Drive.', true);
+        return;
+      }
+
+      setIsPullingDrive(true);
+      try {
+        const token = await getFreshAccountToken(targetAccountId);
+        const { entries: driveEntries, folderId, latestDocId } =
+          await fetchMoodEntriesFromGoogleDrive(token, reportConfig);
+
+        if (folderId || latestDocId) {
+          updateReportConfig((prev) => ({
+            ...prev,
+            accountId: targetAccountId,
+            ...(folderId ? { driveFolderId: folderId } : {}),
+            ...(latestDocId ? { driveDocId: latestDocId } : {}),
+          }));
+        }
+
+        if (driveEntries.length > 0) {
+          setEntries((prev) => {
+            const byId = new Map<string, MoodEntry>();
+            const seenSignature = new Set<string>();
+            const sig = (e: MoodEntry) =>
+              `${e.createdAt.slice(0, 16)}|${e.baseEmotion.toLowerCase()}`;
+
+            // Keep local entries first, marking driveDocId if matched from Drive
+            for (const item of prev) {
+              byId.set(item.id, item);
+              seenSignature.add(sig(item));
+            }
+            for (const dItem of driveEntries) {
+              const existing = byId.get(dItem.id);
+              if (existing) {
+                if (!existing.driveDocId && dItem.driveDocId) {
+                  byId.set(dItem.id, { ...existing, driveDocId: dItem.driveDocId });
+                }
+              } else if (!seenSignature.has(sig(dItem))) {
+                byId.set(dItem.id, dItem);
+                seenSignature.add(sig(dItem));
+              }
+            }
+
+            const merged = Array.from(byId.values()).sort(
+              (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+            );
+            saveMoodEntries(merged);
+            return merged;
+          });
+        }
+
+        if (!silent) {
+          showToast(
+            driveEntries.length > 0
+              ? `${driveEntries.length} registro(s) carregado(s) do Google Drive!`
+              : 'Nenhum registro encontrado na pasta do Google Drive.'
+          );
+        }
+      } catch (err) {
+        if (!silent) {
+          const msg =
+            err instanceof Error ? err.message : 'Erro ao puxar histórico do Google Drive.';
+          showToast(msg, true);
+        }
+      } finally {
+        setIsPullingDrive(false);
+      }
+    },
+    [
+      getFreshAccountToken,
+      googleAccounts,
+      reportConfig,
+      showToast,
+      updateReportConfig,
+    ]
+  );
+
+  // Auto-pull history from Google Drive when entering Mood module with connected account
+  useEffect(() => {
+    if (googleAccounts.length > 0) {
+      void handlePullFromDrive(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [googleAccounts.length]);
+
   const loadPeopleContacts = useCallback(async () => {
     const targetAccountId = reportConfig.accountId || googleAccounts[0]?.id;
     const targetAcc = googleAccounts.find((a) => a.id === targetAccountId);
@@ -242,17 +345,6 @@ export function MoodModule({
       })
       .slice(0, 8);
   }, [emailInput, peopleContacts, reportConfig.emails]);
-
-  const updateReportConfig = useCallback(
-    (updater: (prev: MoodReportConfig) => MoodReportConfig) => {
-      setReportConfig((prev) => {
-        const next = updater(prev);
-        saveMoodReportConfig(next);
-        return next;
-      });
-    },
-    []
-  );
 
   const historyStats = useMemo(() => {
     const total = entries.length;
@@ -303,7 +395,7 @@ export function MoodModule({
         const token = await getFreshAccountToken(targetAccountId);
         const pdfBytes = buildMoodReportPdfBytes(periodEntries, periodLabel);
         const todayYmd = getLocalYmd();
-        const fileName = `impluvium-humor-${todayYmd}.pdf`;
+        const fileName = `${buildWeeklyReportBaseName(new Date(), reportConfig.periodDays)}.pdf`;
         await sendMoodReportEmailWithPdf({
           accessToken: token,
           toEmails: reportConfig.emails,
@@ -546,7 +638,7 @@ export function MoodModule({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `impluvium-humor-${getLocalYmd()}.pdf`;
+    a.download = `${buildWeeklyReportBaseName(new Date(), reportConfig.periodDays)}.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -953,21 +1045,39 @@ export function MoodModule({
                     : ''}
                 </span>
               </div>
-              {pendingDriveEntries.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm mood-sync-btn"
-                  onClick={() => void handleForceSyncAllPending()}
-                  disabled={isSyncingAll || googleAccounts.length === 0}
-                >
-                  {isSyncingAll ? (
-                    <Loader2 size={14} className="spin" />
-                  ) : (
-                    <RefreshCw size={14} />
-                  )}
-                  <span>Forçar sincronização ({pendingDriveEntries.length})</span>
-                </button>
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {googleAccounts.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void handlePullFromDrive(false)}
+                    disabled={isPullingDrive}
+                    title="Buscar registros salvos na pasta do Google Drive"
+                  >
+                    {isPullingDrive ? (
+                      <Loader2 size={14} className="spin" />
+                    ) : (
+                      <RefreshCw size={14} />
+                    )}
+                    <span>{isPullingDrive ? 'Puxando...' : 'Puxar do Drive'}</span>
+                  </button>
+                )}
+                {pendingDriveEntries.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm mood-sync-btn"
+                    onClick={() => void handleForceSyncAllPending()}
+                    disabled={isSyncingAll || googleAccounts.length === 0}
+                  >
+                    {isSyncingAll ? (
+                      <Loader2 size={14} className="spin" />
+                    ) : (
+                      <RefreshCw size={14} />
+                    )}
+                    <span>Forçar sincronização ({pendingDriveEntries.length})</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {entries.length === 0 ? (

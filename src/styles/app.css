@@ -8002,3 +8002,359 @@ dialog::backdrop {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Login Legal Links & Public Privacy/Terms Pages */
+.login-legal-links {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.login-legal-summary {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.login-legal-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.76rem;
+}
+
+.login-legal-row a {
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.login-legal-row a:hover {
+  color: var(--text-primary);
+}
+
+.legal-shell {
+  min-height: 100vh;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  padding: 32px 16px 48px;
+  display: flex;
+  justify-content: center;
+}
+
+.legal-card {
+  width: 100%;
+  max-width: 780px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 28px 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  height: fit-content;
+}
+
+.legal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.legal-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.legal-brand h1 {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.legal-brand span {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.legal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--brand);
+}
+
+.legal-title-row h2 {
+  margin: 0;
+  font-size: 1.35rem;
+  color: var(--text-primary);
+}
+
+.legal-updated {
+  margin: -10px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.legal-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.legal-content h3 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.legal-content p,
+.legal-content ul {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.legal-content ul {
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.legal-content a {
+  color: var(--brand);
+}
+
+.legal-footer {
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.legal-footer a {
+  color: var(--text-muted);
+  text-decoration: underline;
+}
+
+/* Notion Calendar UI/UX Refinements (Impluvium Color Tokens) */
+.cal-header-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.cal-header-week-pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mini-cal-grid {
+  grid-template-columns: 20px repeat(7, 1fr);
+}
+
+.mini-cal-week-row {
+  display: contents;
+}
+
+.mini-cal-weeknum {
+  display: grid;
+  place-items: center;
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.mini-cal-day.is-in-week:not(.is-selected) {
+  background: color-mix(in srgb, var(--brand) 11%, transparent);
+}
+
+.cal-account-collapse-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  text-align: left;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.cal-account-chevron {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.cal-account-chevron.is-collapsed {
+  transform: rotate(-90deg);
+}
+
+.cal-notion-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0.32rem 0.4rem;
+  border-radius: 7px;
+  cursor: pointer;
+  color: var(--text-primary);
+  text-align: left;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.cal-notion-row:hover {
+  background: var(--bg-hover);
+}
+
+.cal-notion-row.is-hidden {
+  opacity: 0.55;
+}
+
+.cal-notion-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  background: var(--swatch-color, var(--brand));
+  position: relative;
+  transition: all 0.12s ease;
+}
+
+.cal-notion-swatch.is-primary {
+  box-shadow: inset 0 0 0 2px var(--bg-sidebar);
+  border: 1.5px solid var(--swatch-color, var(--brand));
+}
+
+.cal-notion-swatch.is-unchecked {
+  background: transparent;
+  border: 1.5px solid var(--swatch-color, var(--brand));
+  box-shadow: none;
+}
+
+.cal-primary-badge {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.cal-notion-eye {
+  color: var(--text-muted);
+  display: inline-flex;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  flex-shrink: 0;
+}
+
+.cal-notion-row:hover .cal-notion-eye,
+.cal-notion-row.is-hidden .cal-notion-eye {
+  opacity: 1;
+}
+
+.cal-hours-col {
+  position: relative;
+}
+
+.cal-now-time-pill {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+  background: var(--brand);
+  color: var(--brand-contrast);
+  font-size: 0.66rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: 5px;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.cal-timed-event {
+  border-left-width: 1px !important;
+  padding-inline-start: 0.62rem;
+}
+
+.cal-timed-event::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  bottom: 3px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--event-accent, var(--notion-blue));
+}
+
+.cal-timed-event.is-selected::before {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.cal-timed-event.is-past:not(.is-selected) {
+  opacity: 0.72;
+}
+
+.cal-timed-event.is-past:not(.is-selected):hover {
+  opacity: 1;
+}
+
+.cal-search-box {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+}
+
+.cal-search-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.cal-search-input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-family: inherit;
+  padding: 0;
+}
+
+.cal-search-input:focus {
+  outline: none;
+}

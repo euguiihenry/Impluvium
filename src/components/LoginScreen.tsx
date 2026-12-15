@@ -225,6 +225,17 @@ export function LoginScreen({
             </>
           )}
         </form>
+
+        <div className="login-legal-links">
+          <p className="login-legal-summary">
+            Organizador pessoal com tarefas, Google Calendar, finanças, notas e diário de humor.
+          </p>
+          <div className="login-legal-row">
+            <a href="/privacidade">Política de Privacidade</a>
+            <span aria-hidden="true">·</span>
+            <a href="/termos">Termos de Serviço</a>
+          </div>
+        </div>
       </div>
     </div>
   );

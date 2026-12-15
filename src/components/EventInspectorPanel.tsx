@@ -16,6 +16,7 @@ import {
   PanelRight,
   Plus,
   Repeat,
+  Search,
   ShieldAlert,
   Trash2,
   User,
@@ -43,6 +44,7 @@ interface EventInspectorPanelProps {
   variant?: 'sidebar' | 'popover';
   accounts: GoogleAccountConnection[];
   todayEvents: DisplayCalendarEvent[];
+  searchableEvents?: DisplayCalendarEvent[];
   editingEvent: DisplayCalendarEvent | null;
   draftDateTimeLocal?: string;
   draftDurationMinutes?: number;
@@ -116,6 +118,7 @@ export function EventInspectorPanel({
   variant = 'sidebar',
   accounts,
   todayEvents,
+  searchableEvents,
   editingEvent,
   draftDateTimeLocal,
   draftDurationMinutes = 60,
@@ -167,6 +170,7 @@ export function EventInspectorPanel({
   const [endTime, setEndTime] = useState('10:00');
   const [recurrenceRule, setRecurrenceRule] = useState('');
   const [loadedMasterRule, setLoadedMasterRule] = useState('');
+  const [idleSearchQuery, setIdleSearchQuery] = useState('');
   const [attendees, setAttendees] = useState<string[]>([]);
   const [newAttendee, setNewAttendee] = useState('');
   const [addGoogleMeet, setAddGoogleMeet] = useState(false);
@@ -623,6 +627,18 @@ export function EventInspectorPanel({
     }
   };
 
+  const idleSearchResults = useMemo(() => {
+    const q = idleSearchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const pool = searchableEvents ?? todayEvents;
+    return pool
+      .filter((ev) => {
+        const hay = `${ev.summary || ''} ${ev.location || ''} ${ev.description || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 8);
+  }, [idleSearchQuery, searchableEvents, todayEvents]);
+
   if (mode === 'idle') {
     const todayFormatted = new Intl.DateTimeFormat('pt-BR', {
       weekday: 'long',
@@ -659,6 +675,61 @@ export function EventInspectorPanel({
         </div>
 
         <div className="cal-inspector-scroll">
+          <div className="cal-inspector-block">
+            <div className="cal-search-box">
+              <Search size={14} className="cal-search-icon" aria-hidden="true" />
+              <input
+                type="text"
+                className="cal-search-input"
+                placeholder="Buscar eventos..."
+                value={idleSearchQuery}
+                onChange={(e) => setIdleSearchQuery(e.target.value)}
+              />
+              {idleSearchQuery && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: '20px', height: '20px' }}
+                  onClick={() => setIdleSearchQuery('')}
+                  aria-label="Limpar busca"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            {idleSearchQuery.trim() !== '' && (
+              <div className="cal-today-list" style={{ marginTop: '0.45rem' }}>
+                {idleSearchResults.length === 0 ? (
+                  <p className="hint-text" style={{ margin: '0.2rem 0' }}>
+                    Nenhum evento encontrado.
+                  </p>
+                ) : (
+                  idleSearchResults.map((ev) => {
+                    const color = resolveEventColor(ev);
+                    const dateLabel = ev.start.dateTime
+                      ? new Date(ev.start.dateTime).toLocaleDateString('pt-BR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                        })
+                      : ev.start.date?.slice(5).split('-').reverse().join('/') || '';
+                    return (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        className="cal-today-item"
+                        onClick={() => onSelectEvent(ev)}
+                      >
+                        <span className="cal-color-square" style={{ backgroundColor: color }} />
+                        <span className="cal-today-title">{ev.summary || '(Sem título)'}</span>
+                        <span className="cal-today-time">{dateLabel}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="cal-inspector-block">
             <span className="sidebar-section-title">Agenda de hoje ({todayEvents.length})</span>
             {todayEvents.length === 0 ? (

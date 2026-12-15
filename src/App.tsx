@@ -86,6 +86,7 @@ import { LabelDialog } from './components/LabelDialog';
 import { QuickAddDialog } from './components/QuickAddDialog';
 import { ImpluviumLogo } from './components/ImpluviumLogo';
 import { LoginScreen } from './components/LoginScreen';
+import { LegalPage } from './components/LegalPages';
 import type { Session } from '@supabase/supabase-js';
 import {
   isCurrentUserBetaAllowed,
@@ -452,6 +453,13 @@ export default function App() {
                   ...cloudAcc,
                   accessToken: live.accessToken || cloudAcc.accessToken,
                   expiresAt: live.expiresAt || cloudAcc.expiresAt,
+                  refreshToken: live.refreshToken || cloudAcc.refreshToken,
+                  hasRefreshToken: Boolean(
+                    live.hasRefreshToken ||
+                      live.refreshToken ||
+                      cloudAcc.hasRefreshToken ||
+                      cloudAcc.refreshToken
+                  ),
                   calendars: live.calendars.length > 0 ? live.calendars : cloudAcc.calendars,
                   visibleCalendarIds: cloudAcc.visibleCalendarIds,
                 });
@@ -461,6 +469,7 @@ export default function App() {
             }
             return Array.from(merged.values());
           });
+          silentRefreshCooldownRef.current.clear();
         }
         if (snap.openFinanceConnections.length > 0) {
           setOpenFinanceConnections(snap.openFinanceConnections);
@@ -1002,7 +1011,16 @@ export default function App() {
     await signOutSupabase();
     setSession(null);
     // Clear ephemeral access tokens locally on logoff while keeping saved accounts in Supabase (and in localStorage when not using Supabase)
-    if (isSupabaseConfigured) {
+    const currentPath =
+    typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '/';
+  if (currentPath === '/privacidade' || currentPath === '/privacy') {
+    return <LegalPage kind="privacy" />;
+  }
+  if (currentPath === '/termos' || currentPath === '/terms') {
+    return <LegalPage kind="terms" />;
+  }
+
+  if (isSupabaseConfigured) {
       setGoogleAccounts((prev) =>
         prev.map((acc) => ({ ...acc, accessToken: '', expiresAt: 0 }))
       );
@@ -1112,7 +1130,7 @@ export default function App() {
       try {
         for (const acc of targets) {
           try {
-            const auth = await refreshGoogleTokenSilentServer(acc.id, acc.refreshToken);
+            const auth = await refreshGoogleTokenSilentServer(acc.id, acc.refreshToken, acc.email);
             if (!auth?.accessToken) {
               silentRefreshCooldownRef.current.set(acc.id, Date.now() + 2 * 60_000);
               continue;
@@ -1178,7 +1196,7 @@ export default function App() {
       return acc.accessToken;
     }
 
-    const serverAuth = await refreshGoogleTokenSilentServer(acc.id, acc.refreshToken).catch(
+    const serverAuth = await refreshGoogleTokenSilentServer(acc.id, acc.refreshToken, acc.email).catch(
       () => null
     );
     if (serverAuth?.accessToken) {
@@ -1303,6 +1321,15 @@ export default function App() {
     (session?.user?.user_metadata?.avatar_url as string | undefined) ||
     (session?.user?.user_metadata?.picture as string | undefined) ||
     googleAccounts[0]?.picture;
+
+  const currentPath =
+    typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '/';
+  if (currentPath === '/privacidade' || currentPath === '/privacy') {
+    return <LegalPage kind="privacy" />;
+  }
+  if (currentPath === '/termos' || currentPath === '/terms') {
+    return <LegalPage kind="terms" />;
+  }
 
   if (isSupabaseConfigured) {
     if (!authReady) return null;

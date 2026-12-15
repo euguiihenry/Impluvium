@@ -313,7 +313,8 @@ async function callGoogleAuthApi<T>(payload: Record<string, unknown>): Promise<T
 
 export async function refreshGoogleTokenSilentServer(
   accountId: string,
-  refreshToken?: string
+  refreshToken?: string,
+  email?: string
 ): Promise<{ accessToken: string; expiresAt: number; refreshToken?: string } | null> {
   return callGoogleAuthApi<{
     accessToken: string;
@@ -322,6 +323,7 @@ export async function refreshGoogleTokenSilentServer(
   }>({
     action: 'refresh',
     accountId,
+    ...(email ? { email } : {}),
     ...(refreshToken ? { refreshToken } : {}),
   });
 }

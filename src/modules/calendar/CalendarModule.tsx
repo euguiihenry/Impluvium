@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Eye,
+  EyeOff,
   PanelLeft,
   PanelRight,
   Plus,
@@ -201,6 +204,7 @@ export function CalendarModule({
     onPrefsChange?.({ viewMode, panelOpen });
   }, [viewMode, panelOpen]);
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>('idle');
+  const [collapsedAccounts, setCollapsedAccounts] = useState<Record<string, boolean>>({});
   const [editingEvent, setEditingEvent] = useState<DisplayCalendarEvent | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [draftDateTimeLocal, setDraftDateTimeLocal] = useState<string | undefined>(undefined);
@@ -623,6 +627,32 @@ export function CalendarModule({
     return Array.from({ length: 42 }, (_, i) => addDays(start, i));
   }, [anchorDate]);
 
+  const miniMonthWeeks = useMemo(() => {
+    const weeks: Array<{ weekNum: number; days: Date[] }> = [];
+    for (let i = 0; i < miniMonthDays.length; i += 7) {
+      const slice = miniMonthDays.slice(i, i + 7);
+      const ref = slice[3] || slice[0];
+      const utc = new Date(Date.UTC(ref.getFullYear(), ref.getMonth(), ref.getDate()));
+      const dayNum = utc.getUTCDay() || 7;
+      utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+      const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+      const weekNum = Math.ceil(((utc.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+      weeks.push({ weekNum, days: slice });
+    }
+    return weeks;
+  }, [miniMonthDays]);
+
+  const activeWeekNumber = useMemo(() => {
+    const utc = new Date(Date.UTC(anchorDate.getFullYear(), anchorDate.getMonth(), anchorDate.getDate()));
+    const dayNum = utc.getUTCDay() || 7;
+    utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+    return Math.ceil(((utc.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  }, [anchorDate]);
+
+  const activeWeekStartMs = useMemo(() => startOfWeek(anchorDate).getTime(), [anchorDate]);
+  const activeWeekEndMs = useMemo(() => addDays(startOfWeek(anchorDate), 7).getTime(), [anchorDate]);
+
   const shiftPeriod = (delta: number) => {
     setAnchorDate((prev) => {
       const next = new Date(prev);
@@ -731,29 +761,40 @@ export function CalendarModule({
           </div>
 
           <div className="mini-cal-grid">
+            <span className="mini-cal-wd" aria-hidden="true" />
             {WEEKDAY_NAMES.map((w) => (
               <span key={w} className="mini-cal-wd">{w[0]}</span>
             ))}
-            {miniMonthDays.map((day) => {
-              const inMonth = day.getMonth() === anchorDate.getMonth();
-              const isSelected = isSameDay(day, anchorDate);
-              const isTodayCell = isSameDay(day, today);
-              return (
-                <button
-                  key={day.toISOString()}
-                  type="button"
-                  className={`mini-cal-day ${!inMonth ? 'is-outside' : ''} ${
-                    isSelected ? 'is-selected' : ''
-                  } ${isTodayCell ? 'is-today' : ''}`}
-                  onClick={() => {
-                    setAnchorDate(day);
-                    setSidebarOpen(false);
-                  }}
-                >
-                  {day.getDate()}
-                </button>
-              );
-            })}
+            {miniMonthWeeks.map((week) => (
+              <div key={week.weekNum + '-' + week.days[0].toISOString()} className="mini-cal-week-row">
+                <span className="mini-cal-weeknum" title={`Semana ${week.weekNum}`}>
+                  {week.weekNum}
+                </span>
+                {week.days.map((day) => {
+                  const inMonth = day.getMonth() === anchorDate.getMonth();
+                  const isSelected = isSameDay(day, anchorDate);
+                  const isTodayCell = isSameDay(day, today);
+                  const dayMs = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+                  const isInActiveWeek =
+                    viewMode === 'week' && dayMs >= activeWeekStartMs && dayMs < activeWeekEndMs;
+                  return (
+                    <button
+                      key={day.toISOString()}
+                      type="button"
+                      className={`mini-cal-day ${!inMonth ? 'is-outside' : ''} ${
+                        isInActiveWeek ? 'is-in-week' : ''
+                      } ${isSelected ? 'is-selected' : ''} ${isTodayCell ? 'is-today' : ''}`}
+                      onClick={() => {
+                        setAnchorDate(day);
+                        setSidebarOpen(false);
+                      }}
+                    >
+                      {day.getDate()}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </div>
 
@@ -777,21 +818,23 @@ export function CalendarModule({
               return (
                 <div key={acc.id} className="cal-account-block">
                   <div className="cal-account-header">
-                    <div className="cal-account-user">
+                    <button
+                      type="button"
+                      className="cal-account-collapse-btn"
+                      onClick={() =>
+                        setCollapsedAccounts((prev) => ({ ...prev, [acc.id]: !prev[acc.id] }))
+                      }
+                      aria-expanded={!collapsedAccounts[acc.id]}
+                    >
                       <AvatarImg src={acc.picture} name={acc.name || acc.email} />
                       <div className="cal-account-meta">
                         <strong className="cal-account-email">{acc.email}</strong>
-                        {expired && (
-                          <button
-                            type="button"
-                            className="cal-reauth-link"
-                            onClick={() => void onConnectAccount(acc.email)}
-                          >
-                            Sessão expirada • Reconectar
-                          </button>
-                        )}
                       </div>
-                    </div>
+                      <ChevronDown
+                        size={13}
+                        className={`cal-account-chevron ${collapsedAccounts[acc.id] ? 'is-collapsed' : ''}`}
+                      />
+                    </button>
                     <button
                       type="button"
                       className="icon-btn"
@@ -802,23 +845,46 @@ export function CalendarModule({
                       <Trash2 size={13} />
                     </button>
                   </div>
+                  {expired && (
+                    <button
+                      type="button"
+                      className="cal-reauth-link"
+                      onClick={() => void onConnectAccount(acc.email)}
+                    >
+                      Sessão expirada • Reconectar
+                    </button>
+                  )}
 
+                  {!collapsedAccounts[acc.id] && (
                   <div className="cal-list-checks">
                     {sortCalendarsAlphabetically(acc.calendars).map((cal) => {
                       const checked = acc.visibleCalendarIds.includes(cal.id);
+                      const swatchColor = cal.backgroundColor || 'var(--notion-blue)';
                       return (
-                        <label key={cal.id} className="cal-check-row">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => onToggleCalendarVisibility(acc.id, cal.id)}
-                            style={{ accentColor: cal.backgroundColor || 'var(--notion-blue)' }}
+                        <button
+                          key={cal.id}
+                          type="button"
+                          className={`cal-notion-row ${!checked ? 'is-hidden' : ''}`}
+                          onClick={() => onToggleCalendarVisibility(acc.id, cal.id)}
+                          title={checked ? `Ocultar ${cal.summary}` : `Mostrar ${cal.summary}`}
+                        >
+                          <span
+                            className={`cal-notion-swatch ${cal.primary ? 'is-primary' : ''} ${
+                              !checked ? 'is-unchecked' : ''
+                            }`}
+                            style={{ '--swatch-color': swatchColor } as React.CSSProperties}
+                            aria-hidden="true"
                           />
                           <span className="cal-summary-text">{cal.summary}</span>
-                        </label>
+                          {cal.primary && <span className="cal-primary-badge">Padrão</span>}
+                          <span className="cal-notion-eye" aria-hidden="true">
+                            {checked ? <Eye size={13} /> : <EyeOff size={13} />}
+                          </span>
+                        </button>
                       );
                     })}
                   </div>
+                  )}
                 </div>
               );
             })}
@@ -867,7 +933,10 @@ export function CalendarModule({
                   <ChevronRight size={16} />
                 </button>
               </div>
-              <h1 className="cal-header-title">{headerTitle}</h1>
+              <h1 className="cal-header-title">
+                <span>{headerTitle}</span>
+                <span className="cal-header-week-pill">Sem {activeWeekNumber}</span>
+              </h1>
             </div>
 
             <div className="topbar-right">
@@ -1050,6 +1119,15 @@ export function CalendarModule({
                       <span>{h === 0 ? '' : `${String(h).padStart(2, '0')}:00`}</span>
                     </div>
                   ))}
+                  {visibleDays.some((d) => isSameDay(d, today)) && (
+                    <div
+                      className="cal-now-time-pill"
+                      style={{ top: `${nowTopPx}px` }}
+                      aria-hidden="true"
+                    >
+                      {formatMinutesHm(today.getHours() * 60 + today.getMinutes())}
+                    </div>
+                  )}
                 </div>
 
                 {visibleDays.map((day, dayIdx) => {
@@ -1268,6 +1346,7 @@ export function CalendarModule({
                                   ? 'is-free'
                                   : '';
                         const softBg = availClass !== '' && availClass !== 'is-declined';
+                        const isPast = !isDragged && e.getTime() < today.getTime();
 
                         return (
                           <div
@@ -1284,25 +1363,25 @@ export function CalendarModule({
                             }}
                             className={`cal-timed-event ${isSelected ? 'is-selected' : ''} ${
                               isSmallCard ? 'is-small' : ''
-                            } ${availClass}`}
+                            } ${isPast ? 'is-past' : ''} ${availClass}`}
                             style={{
                               top: `${topPx}px`,
                               height: `${heightPx}px`,
                               left: isDragged ? '2px' : `calc(${pos.leftPercent}% + 2px)`,
                               width: isDragged ? 'calc(100% - 4px)' : `calc(${pos.widthPercent}% - 4px)`,
                               zIndex: isDragged ? 60 : isSelected ? 40 : pos.zIndex,
-                              ...(extraLeftPad ? { paddingInlineStart: `${extraLeftPad + 6}px` } : {}),
+                              '--event-accent': itemColor,
+                              ...(extraLeftPad ? { paddingInlineStart: `${extraLeftPad + 8}px` } : {}),
                               borderColor: isSelected
                                 ? itemColor
-                                : `color-mix(in srgb, ${itemColor} 40%, transparent)`,
-                              borderLeftColor: itemColor,
+                                : `color-mix(in srgb, ${itemColor} 25%, transparent)`,
                               backgroundColor: isSelected
                                 ? itemColor
                                 : softBg
                                   ? `color-mix(in srgb, ${itemColor} 9%, var(--bg-surface))`
-                                  : `color-mix(in srgb, ${itemColor} 28%, var(--bg-surface))`,
+                                  : `color-mix(in srgb, ${itemColor} 22%, var(--bg-surface))`,
                               ...(softBg && !isSelected ? { borderStyle: 'dashed' } : {}),
-                            }}
+                            } as React.CSSProperties}
                           >
                             {blockedColors.length > 0 && (
                               <span
@@ -1428,6 +1507,7 @@ export function CalendarModule({
             mode={inspectorMode}
             accounts={accounts}
             todayEvents={todayEvents}
+            searchableEvents={displayEvents}
             editingEvent={editingEvent}
             draftDateTimeLocal={draftDateTimeLocal}
             draftDurationMinutes={draftDurationMinutes}

@@ -51,6 +51,7 @@ function getSupabaseServerConfig(): { url: string; key: string } | null {
     .replace(/\/+$/, '');
   const key = (
     process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
     process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
     ''
   ).trim();
@@ -92,26 +93,51 @@ async function verifyBetaAllowedServer(jwt: string): Promise<boolean> {
 async function loadAccountRefreshToken(
   userId: string,
   accountId: string,
-  jwt: string
+  jwt: string,
+  email?: string
 ): Promise<string | null> {
   const cfg = getSupabaseServerConfig();
   if (!cfg || !jwt) return null;
 
-  const res = await fetch(
-    `${cfg.url}/rest/v1/google_calendar_accounts?user_id=eq.${encodeURIComponent(
-      userId
-    )}&id=eq.${encodeURIComponent(accountId)}&select=refresh_token`,
-    {
-      headers: {
-        apikey: cfg.key,
-        Authorization: `Bearer ${jwt}`,
-      },
+  if (accountId) {
+    const res = await fetch(
+      `${cfg.url}/rest/v1/google_calendar_accounts?user_id=eq.${encodeURIComponent(
+        userId
+      )}&id=eq.${encodeURIComponent(accountId)}&select=refresh_token`,
+      {
+        headers: {
+          apikey: cfg.key,
+          Authorization: `Bearer ${jwt}`,
+        },
+      }
+    );
+    if (res.ok) {
+      const rows = (await res.json()) as Array<{ refresh_token?: string | null }>;
+      const tok = (rows[0]?.refresh_token || '').trim();
+      if (tok) return tok;
     }
-  );
-  if (!res.ok) return null;
-  const rows = (await res.json()) as Array<{ refresh_token?: string | null }>;
-  const tok = (rows[0]?.refresh_token || '').trim();
-  return tok || null;
+  }
+
+  if (email) {
+    const resByEmail = await fetch(
+      `${cfg.url}/rest/v1/google_calendar_accounts?user_id=eq.${encodeURIComponent(
+        userId
+      )}&email=ilike.${encodeURIComponent(email.trim())}&select=refresh_token`,
+      {
+        headers: {
+          apikey: cfg.key,
+          Authorization: `Bearer ${jwt}`,
+        },
+      }
+    );
+    if (resByEmail.ok) {
+      const rows = (await resByEmail.json()) as Array<{ refresh_token?: string | null }>;
+      const tok = (rows[0]?.refresh_token || '').trim();
+      if (tok) return tok;
+    }
+  }
+
+  return null;
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
@@ -193,10 +219,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     if (action === 'refresh') {
       const accountId = String(body.accountId || '').trim();
+      const accountEmail = String(body.email || '').trim();
       const bodyRefresh = String(body.refreshToken || '').trim();
-      const savedRefresh = accountId
-        ? await loadAccountRefreshToken(user.id, accountId, jwt)
-        : null;
+      const savedRefresh =
+        accountId || accountEmail
+          ? await loadAccountRefreshToken(user.id, accountId, jwt, accountEmail)
+          : null;
       const refreshToken = savedRefresh || bodyRefresh;
 
       if (!refreshToken) {

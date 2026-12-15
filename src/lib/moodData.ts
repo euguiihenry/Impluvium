@@ -319,8 +319,51 @@ export async function fetchLocalAutoWeather(): Promise<AutoWeatherSnapshot> {
   };
 }
 
+function getIsoWeekNumber(date: Date): number {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+}
+
+function fmtDdMmYyyy(date: Date): string {
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = String(date.getFullYear());
+  return `${dd}${mm}${yyyy}`;
+}
+
 /**
- * Saves/appends a MoodEntry into a Google Doc inside "Impluvium - Diário de Humor" on Google Drive.
+ * Generates standardized weekly report name:
+ * relatorioHumor_{ano}_{numSemana}_{mes}_{dataInicio}-{dataFim}
+ */
+export function buildWeeklyReportBaseName(
+  referenceDate: Date = new Date(),
+  customPeriodDays?: number
+): string {
+  const ref = new Date(referenceDate);
+  let start: Date;
+  let end: Date;
+
+  if (typeof customPeriodDays === 'number' && customPeriodDays > 0) {
+    end = new Date(ref);
+    start = new Date(ref.getTime() - customPeriodDays * 24 * 60 * 60 * 1000);
+  } else {
+    const day = ref.getDay();
+    const diffToMonday = day === 0 ? -6 : 1 - day;
+    start = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + diffToMonday);
+    end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  }
+
+  const year = ref.getFullYear();
+  const week = String(getIsoWeekNumber(ref)).padStart(2, '0');
+  const month = String(ref.getMonth() + 1).padStart(2, '0');
+  return `relatorioHumor_${year}_${week}_${month}_${fmtDdMmYyyy(start)}-${fmtDdMmYyyy(end)}`;
+}
+
+/**
+ * Saves/appends a MoodEntry into a weekly Google Doc inside "Impluvium - Diário de Humor" on Google Drive.
  */
 export async function syncMoodEntryToGoogleDriveDoc(
   accessToken: string,
@@ -363,21 +406,19 @@ export async function syncMoodEntryToGoogleDriveDoc(
     }
   }
 
-  const docTitle = `Registro de Humor - ${entry.createdAt.slice(0, 7)}`;
-  let docId = config.driveDocId || '';
-  if (!docId) {
-    const qDoc = encodeURIComponent(
-      `name = '${docTitle}' and '${folderId}' in parents and mimeType = 'application/vnd.google-apps.document' and trashed = false`
-    );
-    const listDocRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files?q=${qDoc}&fields=files(id,name)`,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
-    if (listDocRes.ok) {
-      const d = (await listDocRes.json()) as { files?: Array<{ id: string }> };
-      if (d.files && d.files.length > 0) {
-        docId = d.files[0].id;
-      }
+  const docTitle = buildWeeklyReportBaseName(new Date(entry.createdAt));
+  let docId = '';
+  const qDoc = encodeURIComponent(
+    `name = '${docTitle}' and '${folderId}' in parents and mimeType = 'application/vnd.google-apps.document' and trashed = false`
+  );
+  const listDocRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${qDoc}&fields=files(id,name)`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  if (listDocRes.ok) {
+    const d = (await listDocRes.json()) as { files?: Array<{ id: string }> };
+    if (d.files && d.files.length > 0) {
+      docId = d.files[0].id;
     }
   }
 
@@ -414,6 +455,7 @@ export async function syncMoodEntryToGoogleDriveDoc(
     `   • Clima Automático: ${autoW}`,
     `   • Percepção Pessoal: ${userWeatherLabel}`,
     ...(entry.description ? ['', '📝 Observações', `   ${entry.description}`] : []),
+    `[id:${entry.id}|ts:${entry.createdAt}]`,
     '══════════════════════════════════════════════════',
     '',
   ].join('\n');
@@ -484,6 +526,209 @@ export async function syncMoodEntryToGoogleDriveDoc(
   }
 
   return { folderId, docId };
+}
+
+function parseBrDateTimeToIso(dateStr: string): string {
+  // Expected: dd/MM/yyyy, HH:mm or dd/MM/yyyy HH:mm
+  const m = dateStr.match(/(\d{2})\/(\d{2})\/(\d{4})[,\s]+(\d{2}):(\d{2})/);
+  if (!m) return new Date().toISOString();
+  const [, dd, mm, yyyy, hh, min] = m;
+  const d = new Date(Number(yyyy), Number(mm) - 1, Number(dd), Number(hh), Number(min), 0, 0);
+  return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+}
+
+function parseMoodDocPlainText(rawText: string, docId: string): MoodEntry[] {
+  const normalized = rawText.replace(/\r\n/g, '\n');
+  const blocks = normalized
+    .split(/(?:═{10,}|-{20,})/)
+    .map((b) => b.trim())
+    .filter((b) => b.includes('Emoções:'));
+
+  const parsed: MoodEntry[] = [];
+
+  blocks.forEach((block, idx) => {
+    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+
+    // Optional metadata tag [id:...|ts:...]
+    const metaMatch = block.match(/\[id:([^|\]]+)\|ts:([^\]]+)\]/);
+    let createdAt = metaMatch?.[2]?.trim() || '';
+    if (!createdAt) {
+      const regLine = lines.find((l) => l.includes('Registro:') || /^\[.+\]$/.test(l));
+      if (regLine) {
+        createdAt = parseBrDateTimeToIso(regLine.replace(/^📅\s*Registro:\s*/i, '').replace(/^\[|\]$/g, ''));
+      } else {
+        createdAt = new Date().toISOString();
+      }
+    }
+
+    const id = metaMatch?.[1]?.trim() || `drive-${docId}-${idx}-${createdAt.slice(0, 16)}`;
+
+    // Emotions
+    const emLine = lines.find((l) => l.includes('Emoções:')) || '';
+    const emRaw = emLine.replace(/^.*Emoções:\s*/i, '').trim();
+    const emParts = emRaw.split(/\s*[›>]\s*/).filter(Boolean);
+    const baseEmotion = emParts[0] || 'ALEGRE';
+    const secondaryEmotion = emParts[1];
+    const tertiaryEmotion = emParts[2];
+
+    // Water
+    const waterMatch = block.match(/Água:\s*(\d+)\s*ml/i);
+    const waterMl = waterMatch ? Number(waterMatch[1]) : 0;
+
+    // Sleep & Nap
+    const sleepMatch = block.match(/Sono:\s*([\d.,]+)\s*h/i);
+    const napMatch = block.match(/Soneca:\s*([\d.,]+)\s*h/i);
+    const sleepHours = sleepMatch ? Number(sleepMatch[1].replace(',', '.')) : 0;
+    const napHours = napMatch ? Number(napMatch[1].replace(',', '.')) : undefined;
+
+    // Medication
+    const medMatch = block.match(/Medicação:\s*([^\n|]+)/i);
+    const medLabel = medMatch ? medMatch[1].trim() : 'No horário';
+    const medicationStatus: MedicationStatus =
+      MEDICATION_OPTIONS.find(
+        (m) => m.label.toLowerCase() === medLabel.toLowerCase()
+      )?.key ?? 'on_time';
+
+    // Meal & Diet
+    const dietMatch = block.match(/Alimentação:\s*([^\n]+)/i);
+    let mealType: MealType | undefined;
+    let dietPattern = 'Equilibrada / Saudável';
+    if (dietMatch) {
+      const rawDiet = dietMatch[1].trim();
+      const splitMeal = rawDiet.split(/\s+—\s+/);
+      if (splitMeal.length >= 2 && MEAL_TYPE_OPTIONS.includes(splitMeal[0] as MealType)) {
+        mealType = splitMeal[0] as MealType;
+        dietPattern = splitMeal.slice(1).join(' — ');
+      } else {
+        dietPattern = rawDiet;
+      }
+    }
+
+    // Auto weather
+    const autoWeatherMatch = block.match(
+      /Clima (?:Automático|\(Auto\)):\s*(-?\d+)\s*°?C\s*\(([^)]+)\)/i
+    );
+    let autoWeather: AutoWeatherSnapshot | null = null;
+    if (autoWeatherMatch) {
+      const temp = Number(autoWeatherMatch[1]);
+      const inside = autoWeatherMatch[2].trim();
+      const [cond, city] = inside.split(/\s+-\s+/);
+      autoWeather = {
+        temperatureC: temp,
+        conditionLabel: cond?.trim() || 'Céu limpo',
+        city: city?.trim() || undefined,
+        fetchedAt: createdAt,
+      };
+    }
+
+    // User weather
+    const userWeatherMatch = block.match(/Percepção(?: Pessoal|\))?:\s*([^\n|]+)/i);
+    const uwLabel = userWeatherMatch ? userWeatherMatch[1].trim() : '';
+    const userWeather = USER_WEATHER_OPTIONS.find(
+      (w) => w.label.toLowerCase() === uwLabel.toLowerCase()
+    )?.key;
+
+    // Description
+    let description: string | undefined;
+    const obsIdx = lines.findIndex((l) => l.includes('Observações') || l.startsWith('Descrição:'));
+    if (obsIdx >= 0) {
+      const obsLine = lines[obsIdx];
+      if (obsLine.startsWith('Descrição:')) {
+        description = obsLine.replace(/^Descrição:\s*/i, '').trim() || undefined;
+      } else {
+        const following = lines
+          .slice(obsIdx + 1)
+          .filter((l) => !l.startsWith('[id:'))
+          .join(' ')
+          .trim();
+        description = following || undefined;
+      }
+    }
+
+    parsed.push({
+      id,
+      createdAt,
+      baseEmotion,
+      secondaryEmotion,
+      tertiaryEmotion,
+      autoWeather,
+      userWeather,
+      description,
+      waterMl,
+      medicationStatus,
+      sleepHours,
+      ...(typeof napHours === 'number' ? { napHours } : {}),
+      ...(mealType ? { mealType } : {}),
+      dietPattern,
+      driveDocId: docId,
+    });
+  });
+
+  return parsed;
+}
+
+/**
+ * Fetches and parses all saved mood reports from the "Impluvium - Diário de Humor" folder on Google Drive.
+ */
+export async function fetchMoodEntriesFromGoogleDrive(
+  accessToken: string,
+  config: MoodReportConfig
+): Promise<{ entries: MoodEntry[]; folderId?: string; latestDocId?: string }> {
+  let folderId = config.driveFolderId || '';
+  if (!folderId) {
+    const q = encodeURIComponent(
+      "name = 'Impluvium - Diário de Humor' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+    );
+    const listRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (!listRes.ok) {
+      throw new Error('Sem permissão para ler a pasta do Google Drive.');
+    }
+    const listData = (await listRes.json()) as { files?: Array<{ id: string }> };
+    if (!listData.files || listData.files.length === 0) {
+      return { entries: [] };
+    }
+    folderId = listData.files[0].id;
+  }
+
+  const qFiles = encodeURIComponent(
+    `'${folderId}' in parents and mimeType = 'application/vnd.google-apps.document' and trashed = false`
+  );
+  const filesRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${qFiles}&orderBy=modifiedTime desc&pageSize=30&fields=files(id,name,modifiedTime)`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  if (!filesRes.ok) {
+    throw new Error('Erro ao listar documentos de humor no Google Drive.');
+  }
+  const filesData = (await filesRes.json()) as {
+    files?: Array<{ id: string; name: string; modifiedTime?: string }>;
+  };
+  const files = filesData.files || [];
+  if (files.length === 0) {
+    return { entries: [], folderId };
+  }
+
+  const allEntries: MoodEntry[] = [];
+  for (const file of files) {
+    const exportRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}/export?mimeType=text/plain`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (!exportRes.ok) continue;
+    const text = await exportRes.text();
+    const parsed = parseMoodDocPlainText(text, file.id);
+    allEntries.push(...parsed);
+  }
+
+  allEntries.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return {
+    entries: allEntries,
+    folderId,
+    latestDocId: files[0]?.id,
+  };
 }
 
 function encodePdfWinAnsi(text: string): string {

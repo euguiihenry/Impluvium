@@ -65,17 +65,21 @@ export async function loadWorkspaceFromCloud(
   if (prefsRes.error) throw prefsRes.error;
   if (accountsRes.error) throw accountsRes.error;
   if (openFinanceRes.error) throw openFinanceRes.error;
-  const googleAccounts: GoogleAccountConnection[] = (accountsRes.data ?? []).map((r) => ({
-    id: r.id,
-    email: r.email,
-    name: r.name,
-    picture: r.picture ?? undefined,
-    accessToken: '',
-    expiresAt: 0,
-    hasRefreshToken: Boolean(r.refresh_token),
-    calendars: Array.isArray(r.calendars) ? (r.calendars as GoogleCalendarItem[]) : [],
-    visibleCalendarIds: Array.isArray(r.visible_calendar_ids) ? r.visible_calendar_ids : [],
-  }));
+  const googleAccounts: GoogleAccountConnection[] = (accountsRes.data ?? []).map((r) => {
+    const rt = typeof r.refresh_token === 'string' ? r.refresh_token.trim() : '';
+    return {
+      id: r.id,
+      email: r.email,
+      name: r.name,
+      picture: r.picture ?? undefined,
+      accessToken: '',
+      expiresAt: 0,
+      hasRefreshToken: Boolean(rt),
+      ...(rt ? { refreshToken: rt } : {}),
+      calendars: Array.isArray(r.calendars) ? (r.calendars as GoogleCalendarItem[]) : [],
+      visibleCalendarIds: Array.isArray(r.visible_calendar_ids) ? r.visible_calendar_ids : [],
+    };
+  });
 
   const filters: PriorityFilter[] = (filtersRes.data ?? []).map((r) => ({
     id: r.id,
