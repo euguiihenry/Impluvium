@@ -487,8 +487,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         }),
       });
       if (!tokenRes.ok) {
-        const errText = await tokenRes.text().catch(() => '');
-        console.error('[finance] connect_token failed', { status: tokenRes.status, detail: errText.slice(0, 500) });
+        console.error('[finance] connect_token failed', { status: tokenRes.status });
         return res
           .status(tokenRes.status >= 400 && tokenRes.status < 600 ? tokenRes.status : 502)
           .json({

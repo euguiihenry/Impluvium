@@ -14,8 +14,7 @@ import { TopBar } from './TopBar';
 import { MobileNav } from './MobileNav';
 import { SyncBanners } from './SyncBanners';
 import { cn } from '../../lib/utils';
-
-const SIDEBAR_COLLAPSED_KEY = 'impluvium-sidebar-collapsed-v1';
+import { cacheGet, cacheSet } from '../../lib/localCache';
 
 interface AppShellProps {
   activeModule: ModuleId;
@@ -70,23 +69,18 @@ export function AppShell({
   moduleActions,
   children,
 }: AppShellProps) {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    cacheGet<boolean>('sidebar-collapsed', {
+      validate: (v): v is boolean => typeof v === 'boolean',
+      fallback: false,
+    }) ?? false
+  );
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const toggleSidebarCollapsed = () => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
-      } catch {
-        // ignore
-      }
+      cacheSet('sidebar-collapsed', next);
       return next;
     });
   };

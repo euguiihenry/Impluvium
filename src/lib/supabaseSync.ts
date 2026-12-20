@@ -59,7 +59,7 @@ export async function loadWorkspaceFromCloud(
     supabase.from('user_preferences').select('*').eq('user_id', userId).maybeSingle(),
     supabase
       .from('google_calendar_accounts')
-      .select('id, email, name, picture, access_token, expires_at, calendars, visible_calendar_ids, updated_at')
+      .select('id, email, name, picture, expires_at, calendars, visible_calendar_ids, updated_at')
       .eq('user_id', userId),
     supabase.from('open_finance_connections').select('*').eq('user_id', userId),
   ]);
@@ -70,8 +70,8 @@ export async function loadWorkspaceFromCloud(
   if (accountsRes.error) throw accountsRes.error;
   if (openFinanceRes.error) throw openFinanceRes.error;
   const googleAccounts: GoogleAccountConnection[] = (accountsRes.data ?? []).map((r) => {
-    const accessToken = typeof r.access_token === 'string' ? r.access_token : '';
-    const expiresAt = typeof r.expires_at === 'number' ? r.expires_at : Number(r.expires_at || 0);
+    const accessToken = '';
+    const expiresAt = 0;
     return {
       id: r.id,
       email: r.email,
@@ -199,7 +199,8 @@ export async function syncGoogleAccountsToCloud(
     email: a.email.trim().toLowerCase(),
     name: a.name,
     picture: a.picture ?? null,
-    access_token: a.accessToken || null,
+    // Never persist short-lived Google access_token in Supabase; reissue on demand via /api/google-auth.
+    access_token: null,
     expires_at: a.expiresAt || 0,
     calendars: a.calendars,
     visible_calendar_ids: a.visibleCalendarIds,

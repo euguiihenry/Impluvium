@@ -25,7 +25,6 @@ const LABELS_STORAGE_KEY = 'calc-prioridade-labels-v1';
 const CATEGORIES_STORAGE_KEY = 'impluvium-categories-v1';
 const NOTES_STORAGE_KEY = 'hub-quick-notes-v1';
 const SETTINGS_STORAGE_KEY = 'calc-prioridade-settings-v1';
-const GOOGLE_ACCOUNTS_STORAGE_KEY = 'impluvium-google-accounts-v1';
 const THEME_STORAGE_KEY = 'calc-prioridade-color-scheme';
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -97,9 +96,8 @@ export function usePriorityStore() {
     };
   });
 
-  const [googleAccounts, setGoogleAccounts] = useState<GoogleAccountConnection[]>(() =>
-    loadJson<GoogleAccountConnection[]>(GOOGLE_ACCOUNTS_STORAGE_KEY, [])
-  );
+  // Keep Google account metadata in memory only (hydrated from Supabase/OAuth on login)
+  const [googleAccounts, setGoogleAccounts] = useState<GoogleAccountConnection[]>([]);
 
   const [openFinanceConnections, setOpenFinanceConnections] = useState<
     OpenFinanceConnection[]
@@ -167,20 +165,7 @@ export function usePriorityStore() {
     }
   }, [settings.googleClientId]);
 
-  useEffect(() => {
-    try {
-      // Never persist ephemeral Google OAuth access or refresh tokens in localStorage
-      const sanitized = googleAccounts.map((acc) => ({
-        ...acc,
-        accessToken: '',
-        expiresAt: 0,
-        refreshToken: undefined,
-      }));
-      localStorage.setItem(GOOGLE_ACCOUNTS_STORAGE_KEY, JSON.stringify(sanitized));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [googleAccounts]);
+  // Google accounts are never persisted to localStorage (in-memory only; hydrated from Supabase/OAuth)
 
   useEffect(() => {
     const applyTheme = () => {
