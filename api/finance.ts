@@ -318,7 +318,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         });
       }
 
-      await getPluggyApiKey(creds.clientId, creds.clientSecret, true);
+      try {
+        await getPluggyApiKey(creds.clientId, creds.clientSecret, true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        console.error('[finance] test failed', { msg });
+        return res.status(400).json({
+          code: 'PLUGGY_INVALID_CREDENTIALS',
+          error: 'Credenciais Pluggy inválidas ou sem permissão.',
+        });
+      }
       return res.status(200).json({
         ok: true,
         source: customId && customSecret ? 'custom' : 'user',
@@ -335,7 +344,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         });
       }
       // Verify credentials against Pluggy before persisting encrypted secret
-      await getPluggyApiKey(clientId, clientSecret, true);
+      try {
+        await getPluggyApiKey(clientId, clientSecret, true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        console.error('[finance] save-credentials pluggy auth failed', { msg });
+        return res.status(400).json({
+          code: 'PLUGGY_INVALID_CREDENTIALS',
+          error: 'A Pluggy recusou esse Client ID / Client Secret (inválido ou sem permissão).',
+        });
+      }
       const encryptedSecret = encryptSecret(clientSecret);
 
       const supabaseUrl = (

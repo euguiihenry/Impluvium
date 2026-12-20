@@ -15,8 +15,6 @@ import {
   ArrowLeft,
   CheckSquare,
   Cloud,
-  Eye,
-  EyeOff,
   Info,
   Orbit,
   Landmark,
@@ -137,7 +135,6 @@ export function SettingsDialog({
   const [confirmRevokePluggyOpen, setConfirmRevokePluggyOpen] = useState(false);
   const [hasSavedPluggySecret, setHasSavedPluggySecret] = useState(false);
   const [editingPluggyCreds, setEditingPluggyCreds] = useState(false);
-  const [showPluggySecret, setShowPluggySecret] = useState(false);
   const [removingAccountId, setRemovingAccountId] = useState<string | null>(null);
   const [pluggyTestStatus, setPluggyTestStatus] = useState<{
     ok: boolean;
@@ -147,7 +144,6 @@ export function SettingsDialog({
   useEffect(() => {
     setDraft(settings);
     setPluggyTestStatus(null);
-    setShowPluggySecret(false);
   }, [settings, open]);
 
   const handleSave = (e: React.FormEvent) => {
@@ -531,7 +527,6 @@ export function SettingsDialog({
                             onPress={() => {
                               setPluggyTestStatus(null);
                               setDraft((prev) => ({ ...prev, pluggyClientSecret: '' }));
-                              setShowPluggySecret(false);
                               setEditingPluggyCreds(true);
                             }}
                             className="rounded-lg"
@@ -584,19 +579,11 @@ export function SettingsDialog({
                               <Input
                                 id="pluggy-client-secret"
                                 name="pluggyClientSecret"
-                                type={showPluggySecret ? 'text' : 'password'}
+                                type="password"
                                 autoComplete="new-password"
                                 placeholder="Cole seu Client Secret do Meu Pluggy"
-                                className="w-full pr-9"
+                                className="w-full"
                               />
-                              <button
-                                type="button"
-                                aria-label={showPluggySecret ? 'Ocultar secret' : 'Mostrar secret'}
-                                onClick={() => setShowPluggySecret((v) => !v)}
-                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-foreground"
-                              >
-                                {showPluggySecret ? <EyeOff size={15} /> : <Eye size={15} />}
-                              </button>
                             </div>
                             <Button
                               type="button"
@@ -658,7 +645,6 @@ export function SettingsDialog({
                                   .then((res) => {
                                     setHasSavedPluggySecret(Boolean(res.hasPluggySecret));
                                     setEditingPluggyCreds(false);
-                                    setShowPluggySecret(false);
                                     // Clear secret from React state immediately after write-only save
                                     setDraft((prev) => ({
                                       ...prev,
@@ -697,7 +683,6 @@ export function SettingsDialog({
                                 variant="ghost"
                                 onPress={() => {
                                   setDraft((prev) => ({ ...prev, pluggyClientSecret: '' }));
-                                  setShowPluggySecret(false);
                                   setEditingPluggyCreds(false);
                                 }}
                                 className="rounded-xl"
@@ -1087,7 +1072,6 @@ export function SettingsDialog({
             await revokePluggyCredentialsSecure();
             setHasSavedPluggySecret(false);
             setEditingPluggyCreds(false);
-            setShowPluggySecret(false);
             setDraft((prev) => ({
               ...prev,
               pluggyClientId: '',
