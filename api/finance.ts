@@ -385,6 +385,59 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return res.status(200).json({ ok: true, hasPluggySecret: true });
     }
 
+    if (action === 'revoke-credentials') {
+      const supabaseUrl = (
+        process.env.SUPABASE_URL ||
+        process.env.VITE_SUPABASE_URL ||
+        ''
+      )
+        .trim()
+        .replace(/\/+$/, '');
+      const supabaseKey = (
+        process.env.SUPABASE_ANON_KEY ||
+        process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+        ''
+      ).trim();
+      if (!supabaseUrl || !supabaseKey) {
+        return res.status(500).json({
+          code: 'SERVER_CONFIG_ERROR',
+          error: 'Configuração do servidor incompleta.',
+        });
+      }
+
+      // Evict any cached Pluggy API key associated with the user's current credentials
+      const currentCreds = await loadUserPluggyPrefs(user.id, jwt).catch(() => null);
+      if (currentCreds) {
+        serverApiKeyCache.delete(`${currentCreds.clientId}:${currentCreds.clientSecret}`);
+      }
+
+      const patchRes = await fetch(
+        `${supabaseUrl}/rest/v1/user_preferences?user_id=eq.${encodeURIComponent(user.id)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${jwt}`,
+            'Content-Type': 'application/json',
+            Prefer: 'return=minimal',
+          },
+          body: JSON.stringify({
+            pluggy_client_id: '',
+            pluggy_client_secret: '',
+            updated_at: new Date().toISOString(),
+          }),
+        }
+      );
+      if (!patchRes.ok) {
+        console.error('[finance] revoke-credentials failed', { status: patchRes.status });
+        return res.status(500).json({
+          code: 'CREDENTIALS_REVOKE_FAILED',
+          error: 'Não foi possível revogar as credenciais.',
+        });
+      }
+      return res.status(200).json({ ok: true, hasPluggySecret: false });
+    }
+
     const creds = userPrefs;
     if (!creds) {
       return res.status(400).json({

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   checkFinanceServerConfig,
+  revokePluggyCredentialsSecure,
   savePluggyCredentialsSecure,
   testPluggyCredentials,
 } from '../lib/pluggy';
@@ -132,7 +133,10 @@ export function SettingsDialog({
   const [tasksSyncing, setTasksSyncing] = useState(false);
   const [pluggyTesting, setPluggyTesting] = useState(false);
   const [pluggySaving, setPluggySaving] = useState(false);
+  const [pluggyRevoking, setPluggyRevoking] = useState(false);
+  const [confirmRevokePluggyOpen, setConfirmRevokePluggyOpen] = useState(false);
   const [hasSavedPluggySecret, setHasSavedPluggySecret] = useState(false);
+  const [editingPluggyCreds, setEditingPluggyCreds] = useState(false);
   const [showPluggySecret, setShowPluggySecret] = useState(false);
   const [removingAccountId, setRemovingAccountId] = useState<string | null>(null);
   const [pluggyTestStatus, setPluggyTestStatus] = useState<{
@@ -168,13 +172,19 @@ export function SettingsDialog({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !removingAccountId && !confirmDeleteDriveOpen && !confirmDeleteSupaOpen) {
+      if (
+        e.key === 'Escape' &&
+        !removingAccountId &&
+        !confirmDeleteDriveOpen &&
+        !confirmDeleteSupaOpen &&
+        !confirmRevokePluggyOpen
+      ) {
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, removingAccountId, confirmDeleteDriveOpen, confirmDeleteSupaOpen, onClose]);
+  }, [open, removingAccountId, confirmDeleteDriveOpen, confirmDeleteSupaOpen, confirmRevokePluggyOpen, onClose]);
 
   if (!open) return null;
 
@@ -502,145 +512,203 @@ export function SettingsDialog({
                       )}
                     </div>
 
-                    <TextField
-                      value={draft.pluggyClientId}
-                      onChange={(val) => {
-                        setPluggyTestStatus(null);
-                        setDraft({ ...draft, pluggyClientId: val });
-                      }}
-                    >
-                      <Label htmlFor="pluggy-client-id">Pluggy Client ID</Label>
-                      <Input
-                        id="pluggy-client-id"
-                        name="pluggyClientId"
-                        type="text"
-                        placeholder="Cole seu Client ID do Meu Pluggy"
-                        className="w-full"
-                      />
-                    </TextField>
-
-                    <TextField
-                      value={draft.pluggyClientSecret}
-                      onChange={(val) => {
-                        setPluggyTestStatus(null);
-                        setDraft({ ...draft, pluggyClientSecret: val });
-                      }}
-                    >
-                      <Label htmlFor="pluggy-client-secret">Pluggy Client Secret</Label>
-                      <div className="flex items-center gap-2">
-                        <div className="relative flex-1">
-                          <Input
-                            id="pluggy-client-secret"
-                            name="pluggyClientSecret"
-                            type={showPluggySecret ? 'text' : 'password'}
-                            placeholder={
-                              hasSavedPluggySecret
-                                ? 'Salvo com segurança — cole um novo para substituir'
-                                : 'Cole seu Client Secret do Meu Pluggy'
-                            }
-                            className="w-full pr-9"
-                          />
-                          <button
-                            type="button"
-                            aria-label={showPluggySecret ? 'Ocultar secret' : 'Mostrar secret'}
-                            onClick={() => setShowPluggySecret((v) => !v)}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-foreground"
-                          >
-                            {showPluggySecret ? <EyeOff size={15} /> : <Eye size={15} />}
-                          </button>
+                    {hasSavedPluggySecret && !editingPluggyCreds ? (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface p-3">
+                        <div className="space-y-0.5">
+                          <p className="text-xs font-medium text-foreground">
+                            Conexão com Meu Pluggy configurada
+                          </p>
+                          <p className="text-[11px] text-muted">
+                            A chave secreta está criptografada no servidor e não pode mais ser visualizada no navegador.
+                          </p>
                         </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          isPending={pluggyTesting}
-                          isDisabled={
-                            !draft.pluggyClientId.trim() ||
-                            !draft.pluggyClientSecret.trim() ||
-                            pluggyTesting
-                          }
-                          onPress={() => {
-                            setPluggyTesting(true);
-                            setPluggyTestStatus(null);
-                            void testPluggyCredentials(
-                              draft.pluggyClientId.trim(),
-                              draft.pluggyClientSecret.trim()
-                            )
-                              .then(() => {
-                                setPluggyTestStatus({
-                                  ok: true,
-                                  text: 'Credenciais Pluggy validadas com sucesso!',
-                                });
-                              })
-                              .catch((err) => {
-                                setPluggyTestStatus({
-                                  ok: false,
-                                  text:
-                                    err instanceof Error
-                                      ? err.message
-                                      : 'Erro ao validar credenciais Pluggy.',
-                                });
-                              })
-                              .finally(() => setPluggyTesting(false));
-                          }}
-                          className="gap-1.5 rounded-xl"
-                        >
-                          <RefreshCw size={14} />
-                          <span>{pluggyTesting ? 'Testando…' : 'Testar'}</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="primary"
-                          isPending={pluggySaving}
-                          isDisabled={
-                            !draft.pluggyClientId.trim() ||
-                            !draft.pluggyClientSecret.trim() ||
-                            pluggySaving ||
-                            pluggyTesting
-                          }
-                          onPress={() => {
-                            setPluggySaving(true);
-                            setPluggyTestStatus(null);
-                            const nextClientId = draft.pluggyClientId.trim();
-                            const nextSecret = draft.pluggyClientSecret.trim();
-                            void savePluggyCredentialsSecure(nextClientId, nextSecret)
-                              .then((res) => {
-                                setHasSavedPluggySecret(Boolean(res.hasPluggySecret));
-                                setShowPluggySecret(false);
-                                // Clear secret from React state immediately after write-only save
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  pluggyClientId: nextClientId,
-                                  pluggyClientSecret: '',
-                                }));
-                                onSaveSettings({
-                                  ...draft,
-                                  pluggyClientId: nextClientId,
-                                  pluggyClientSecret: '',
-                                });
-                                setPluggyTestStatus({
-                                  ok: true,
-                                  text: 'Credenciais validadas e salvas criptografadas no servidor. O segredo não fica armazenado no navegador.',
-                                });
-                              })
-                              .catch((err) => {
-                                setPluggyTestStatus({
-                                  ok: false,
-                                  text:
-                                    err instanceof Error
-                                      ? err.message
-                                      : 'Erro ao salvar credenciais Pluggy.',
-                                });
-                              })
-                              .finally(() => setPluggySaving(false));
-                          }}
-                          className="gap-1.5 rounded-xl"
-                        >
-                          <span>{pluggySaving ? 'Salvando…' : 'Salvar'}</span>
-                        </Button>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            isDisabled={pluggyRevoking}
+                            onPress={() => {
+                              setPluggyTestStatus(null);
+                              setDraft((prev) => ({ ...prev, pluggyClientSecret: '' }));
+                              setShowPluggySecret(false);
+                              setEditingPluggyCreds(true);
+                            }}
+                            className="rounded-lg"
+                          >
+                            Substituir credenciais
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="danger-soft"
+                            isPending={pluggyRevoking}
+                            isDisabled={pluggyRevoking}
+                            onPress={() => setConfirmRevokePluggyOpen(true)}
+                            className="rounded-lg"
+                          >
+                            Revogar conexão
+                          </Button>
+                        </div>
                       </div>
-                    </TextField>
+                    ) : (
+                      <>
+                        <TextField
+                          value={draft.pluggyClientId}
+                          onChange={(val) => {
+                            setPluggyTestStatus(null);
+                            setDraft({ ...draft, pluggyClientId: val });
+                          }}
+                        >
+                          <Label htmlFor="pluggy-client-id">Pluggy Client ID</Label>
+                          <Input
+                            id="pluggy-client-id"
+                            name="pluggyClientId"
+                            type="text"
+                            autoComplete="off"
+                            placeholder="Cole seu Client ID do Meu Pluggy"
+                            className="w-full"
+                          />
+                        </TextField>
+
+                        <TextField
+                          value={draft.pluggyClientSecret}
+                          onChange={(val) => {
+                            setPluggyTestStatus(null);
+                            setDraft({ ...draft, pluggyClientSecret: val });
+                          }}
+                        >
+                          <Label htmlFor="pluggy-client-secret">Pluggy Client Secret</Label>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="relative min-w-[200px] flex-1">
+                              <Input
+                                id="pluggy-client-secret"
+                                name="pluggyClientSecret"
+                                type={showPluggySecret ? 'text' : 'password'}
+                                autoComplete="new-password"
+                                placeholder="Cole seu Client Secret do Meu Pluggy"
+                                className="w-full pr-9"
+                              />
+                              <button
+                                type="button"
+                                aria-label={showPluggySecret ? 'Ocultar secret' : 'Mostrar secret'}
+                                onClick={() => setShowPluggySecret((v) => !v)}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-foreground"
+                              >
+                                {showPluggySecret ? <EyeOff size={15} /> : <Eye size={15} />}
+                              </button>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              isPending={pluggyTesting}
+                              isDisabled={
+                                !draft.pluggyClientId.trim() ||
+                                !draft.pluggyClientSecret.trim() ||
+                                pluggyTesting ||
+                                pluggySaving
+                              }
+                              onPress={() => {
+                                setPluggyTesting(true);
+                                setPluggyTestStatus(null);
+                                void testPluggyCredentials(
+                                  draft.pluggyClientId.trim(),
+                                  draft.pluggyClientSecret.trim()
+                                )
+                                  .then(() => {
+                                    setPluggyTestStatus({
+                                      ok: true,
+                                      text: 'Credenciais Pluggy validadas com sucesso!',
+                                    });
+                                  })
+                                  .catch((err) => {
+                                    setPluggyTestStatus({
+                                      ok: false,
+                                      text:
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Erro ao validar credenciais Pluggy.',
+                                    });
+                                  })
+                                  .finally(() => setPluggyTesting(false));
+                              }}
+                              className="gap-1.5 rounded-xl"
+                            >
+                              <RefreshCw size={14} />
+                              <span>{pluggyTesting ? 'Testando…' : 'Testar'}</span>
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="primary"
+                              isPending={pluggySaving}
+                              isDisabled={
+                                !draft.pluggyClientId.trim() ||
+                                !draft.pluggyClientSecret.trim() ||
+                                pluggySaving ||
+                                pluggyTesting
+                              }
+                              onPress={() => {
+                                setPluggySaving(true);
+                                setPluggyTestStatus(null);
+                                const nextClientId = draft.pluggyClientId.trim();
+                                const nextSecret = draft.pluggyClientSecret.trim();
+                                void savePluggyCredentialsSecure(nextClientId, nextSecret)
+                                  .then((res) => {
+                                    setHasSavedPluggySecret(Boolean(res.hasPluggySecret));
+                                    setEditingPluggyCreds(false);
+                                    setShowPluggySecret(false);
+                                    // Clear secret from React state immediately after write-only save
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      pluggyClientId: nextClientId,
+                                      pluggyClientSecret: '',
+                                    }));
+                                    onSaveSettings({
+                                      ...draft,
+                                      pluggyClientId: nextClientId,
+                                      pluggyClientSecret: '',
+                                    });
+                                    setPluggyTestStatus({
+                                      ok: true,
+                                      text: 'Credenciais validadas e salvas criptografadas no servidor. O segredo não fica armazenado no navegador.',
+                                    });
+                                  })
+                                  .catch((err) => {
+                                    setPluggyTestStatus({
+                                      ok: false,
+                                      text:
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Erro ao salvar credenciais Pluggy.',
+                                    });
+                                  })
+                                  .finally(() => setPluggySaving(false));
+                              }}
+                              className="gap-1.5 rounded-xl"
+                            >
+                              <span>{pluggySaving ? 'Salvando…' : 'Salvar'}</span>
+                            </Button>
+                            {hasSavedPluggySecret && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onPress={() => {
+                                  setDraft((prev) => ({ ...prev, pluggyClientSecret: '' }));
+                                  setShowPluggySecret(false);
+                                  setEditingPluggyCreds(false);
+                                }}
+                                className="rounded-xl"
+                              >
+                                Cancelar
+                              </Button>
+                            )}
+                          </div>
+                        </TextField>
+                      </>
+                    )}
 
                     {pluggyTestStatus && (
                       <Alert
@@ -1000,6 +1068,51 @@ export function SettingsDialog({
             await onDeleteSupabaseCopy();
           } finally {
             setCloudActionPending(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmRevokePluggyOpen}
+        onOpenChange={setConfirmRevokePluggyOpen}
+        title="Revogar conexão Pluggy?"
+        message="Seu Client ID e Client Secret serão apagados do banco e do cache do servidor. Você poderá configurar novas credenciais quando quiser."
+        confirmLabel="Revogar conexão"
+        variant="danger"
+        isPending={pluggyRevoking}
+        onConfirm={async () => {
+          setPluggyRevoking(true);
+          setPluggyTestStatus(null);
+          try {
+            await revokePluggyCredentialsSecure();
+            setHasSavedPluggySecret(false);
+            setEditingPluggyCreds(false);
+            setShowPluggySecret(false);
+            setDraft((prev) => ({
+              ...prev,
+              pluggyClientId: '',
+              pluggyClientSecret: '',
+            }));
+            onSaveSettings({
+              ...draft,
+              pluggyClientId: '',
+              pluggyClientSecret: '',
+            });
+            setPluggyTestStatus({
+              ok: true,
+              text: 'Conexão revogada e credenciais removidas do banco com sucesso.',
+            });
+          } catch (err) {
+            setPluggyTestStatus({
+              ok: false,
+              text:
+                err instanceof Error
+                  ? err.message
+                  : 'Erro ao revogar credenciais Pluggy.',
+            });
+          } finally {
+            setPluggyRevoking(false);
+            setConfirmRevokePluggyOpen(false);
           }
         }}
       />

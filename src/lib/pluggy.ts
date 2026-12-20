@@ -512,6 +512,24 @@ export async function savePluggyCredentialsSecure(
   return serverRes;
 }
 
+/**
+ * Deletes the user's saved Pluggy credentials from the database and clears server-side API key cache.
+ */
+export async function revokePluggyCredentialsSecure(): Promise<{
+  ok: boolean;
+  hasPluggySecret: boolean;
+}> {
+  const serverRes = await callFinanceApi<{ ok: boolean; hasPluggySecret: boolean }>({
+    action: 'revoke-credentials',
+  });
+  if (!serverRes) {
+    throw new Error(
+      'Endpoint /api/finance indisponível neste ambiente. Use o app em produção ou com vercel dev.'
+    );
+  }
+  return serverRes;
+}
+
 export async function fetchConnectTokenSecure(
   clientId: string,
   clientSecret: string,
