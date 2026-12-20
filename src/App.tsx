@@ -1839,7 +1839,7 @@ export default function App() {
         loginHint!.toLowerCase() === session!.user!.email!.toLowerCase();
 
       if (isSupabaseConfigured && isSamePrimaryUser) {
-        await signInWithGoogleViaSupabase(loginHint);
+        await signInWithGoogleViaSupabase(loginHint, { forceConsent: true });
         return;
       }
       showToast(

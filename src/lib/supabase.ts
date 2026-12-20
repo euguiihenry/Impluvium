@@ -54,11 +54,15 @@ export async function redeemBetaInvite(
   return { ok: true };
 }
 
-export async function signInWithGoogleViaSupabase(loginHint?: string): Promise<void> {
+export async function signInWithGoogleViaSupabase(
+  loginHint?: string,
+  options?: { forceConsent?: boolean }
+): Promise<void> {
   if (!supabase) {
     throw new Error('Defina VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no .env.');
   }
   const cleanHint = loginHint?.trim().toLowerCase();
+  const forceConsent = options?.forceConsent === true;
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
@@ -67,7 +71,7 @@ export async function signInWithGoogleViaSupabase(loginHint?: string): Promise<v
         'https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.modify',
       queryParams: {
         access_type: 'offline',
-        prompt: 'consent',
+        ...(forceConsent ? { prompt: 'consent' } : {}),
         ...(cleanHint ? { login_hint: cleanHint } : {}),
       },
     },
