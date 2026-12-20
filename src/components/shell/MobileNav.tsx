@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Drawer } from '@heroui/react';
-import { MoreHorizontal, Plus, Settings } from 'lucide-react';
+import { LogOut, MoreHorizontal, Plus, Settings } from 'lucide-react';
 import { HUB_MODULES, type ModuleId } from '../../modules/registry';
 import { cn } from '../../lib/utils';
 
@@ -9,15 +9,17 @@ interface MobileNavProps {
   onSelectModule: (id: ModuleId) => void;
   onOpenCreate: () => void;
   onOpenSettings: () => void;
+  onSignOut?: () => void;
 }
 
-const PRIMARY_IDS: ModuleId[] = ['hub', 'priority', 'calendar', 'mail'];
+const PRIMARY_IDS: ModuleId[] = ['hub', 'priority', 'calendar', 'notes'];
 
 export function MobileNav({
   activeModule,
   onSelectModule,
   onOpenCreate,
   onOpenSettings,
+  onSignOut,
 }: MobileNavProps) {
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -27,11 +29,23 @@ export function MobileNav({
 
   return (
     <>
+      {/* Material Design 3 Floating Action Button (FAB) above Navigation Bar */}
+      <Button
+        isIconOnly
+        variant="primary"
+        aria-label="Criar nova tarefa ou evento"
+        onPress={onOpenCreate}
+        className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-30 size-14 rounded-full shadow-lg lg:hidden"
+      >
+        <Plus size={24} />
+      </Button>
+
+      {/* Material Design 3 Navigation Bar: 5 evenly spaced destinations with active pill indicator */}
       <nav
         aria-label="Navegação inferior"
-        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-separator bg-surface/95 px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-separator bg-surface/95 px-1 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden"
       >
-        {primaryMods.slice(0, 2).map((mod) => {
+        {primaryMods.map((mod) => {
           const Icon = mod.icon;
           const isActive = activeModule === mod.id;
           return (
@@ -41,42 +55,19 @@ export function MobileNav({
               aria-current={isActive ? 'page' : undefined}
               onClick={() => onSelectModule(mod.id)}
               className={cn(
-                'flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-lg px-2 text-[11px] font-medium transition-colors',
-                isActive ? 'text-accent' : 'text-muted hover:text-foreground'
+                'flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-focus',
+                isActive ? 'font-semibold text-foreground' : 'font-medium text-muted hover:text-foreground'
               )}
             >
-              <Icon size={20} />
-              <span>{mod.shortLabel ?? mod.name}</span>
-            </button>
-          );
-        })}
-
-        <Button
-          isIconOnly
-          variant="primary"
-          aria-label="Criar nova tarefa ou evento"
-          onPress={onOpenCreate}
-          className="min-h-[46px] min-w-[46px] -mt-3 rounded-full shadow-md"
-        >
-          <Plus size={22} />
-        </Button>
-
-        {primaryMods.slice(2, 4).map((mod) => {
-          const Icon = mod.icon;
-          const isActive = activeModule === mod.id;
-          return (
-            <button
-              key={mod.id}
-              type="button"
-              aria-current={isActive ? 'page' : undefined}
-              onClick={() => onSelectModule(mod.id)}
-              className={cn(
-                'flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-lg px-2 text-[11px] font-medium transition-colors',
-                isActive ? 'text-accent' : 'text-muted hover:text-foreground'
-              )}
-            >
-              <Icon size={20} />
-              <span>{mod.shortLabel ?? mod.name}</span>
+              <span
+                className={cn(
+                  'flex h-7 w-14 items-center justify-center rounded-full transition-colors',
+                  isActive ? 'bg-accent/20 text-accent' : 'text-current'
+                )}
+              >
+                <Icon size={20} />
+              </span>
+              <span className="truncate">{mod.shortLabel ?? mod.name}</span>
             </button>
           );
         })}
@@ -84,13 +75,21 @@ export function MobileNav({
         <button
           type="button"
           aria-label="Mais módulos"
+          aria-expanded={moreOpen}
           onClick={() => setMoreOpen(true)}
           className={cn(
-            'flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-lg px-2 text-[11px] font-medium transition-colors',
-            isSecondaryActive ? 'text-accent' : 'text-muted hover:text-foreground'
+            'flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-focus',
+            isSecondaryActive ? 'font-semibold text-foreground' : 'font-medium text-muted hover:text-foreground'
           )}
         >
-          <MoreHorizontal size={20} />
+          <span
+            className={cn(
+              'flex h-7 w-14 items-center justify-center rounded-full transition-colors',
+              isSecondaryActive ? 'bg-accent/20 text-accent' : 'text-current'
+            )}
+          >
+            <MoreHorizontal size={20} />
+          </span>
           <span>Mais</span>
         </button>
       </nav>
@@ -98,12 +97,12 @@ export function MobileNav({
       <Drawer isOpen={moreOpen} onOpenChange={setMoreOpen}>
         <Drawer.Backdrop>
           <Drawer.Content placement="bottom">
-            <Drawer.Dialog>
+            <Drawer.Dialog className="rounded-t-2xl bg-overlay text-overlay-foreground pb-[env(safe-area-inset-bottom)]">
               <Drawer.Handle />
-              <Drawer.Header>
-                <Drawer.Heading>Mais módulos</Drawer.Heading>
+              <Drawer.Header className="border-b border-separator pb-3">
+                <Drawer.Heading className="text-base font-semibold">Mais módulos</Drawer.Heading>
               </Drawer.Header>
-              <Drawer.Body className="pb-6">
+              <Drawer.Body className="py-4">
                 <div className="grid grid-cols-2 gap-2.5">
                   {secondaryMods.map((mod) => {
                     const Icon = mod.icon;
@@ -117,14 +116,14 @@ export function MobileNav({
                           setMoreOpen(false);
                         }}
                         className={cn(
-                          'flex min-h-[48px] items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition-colors',
+                          'flex min-h-[52px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition-colors',
                           isActive
                             ? 'bg-accent/15 text-foreground ring-1 ring-accent'
                             : 'bg-surface-secondary text-foreground hover:bg-surface-tertiary'
                         )}
                       >
                         <Icon size={18} className={isActive ? 'text-accent' : 'text-muted'} />
-                        <span>{mod.name}</span>
+                        <span className="truncate">{mod.name}</span>
                       </button>
                     );
                   })}
@@ -134,11 +133,24 @@ export function MobileNav({
                       setMoreOpen(false);
                       onOpenSettings();
                     }}
-                    className="flex min-h-[48px] items-center gap-2.5 rounded-xl bg-surface-secondary px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors hover:bg-surface-tertiary"
+                    className="flex min-h-[52px] items-center gap-3 rounded-xl bg-surface-secondary px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors hover:bg-surface-tertiary"
                   >
                     <Settings size={18} className="text-muted" />
-                    <span>Configurações</span>
+                    <span className="truncate">Configurações</span>
                   </button>
+                  {onSignOut && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onSignOut();
+                      }}
+                      className="flex min-h-[52px] items-center gap-3 rounded-xl bg-surface-secondary px-3.5 py-2.5 text-left text-sm font-medium text-danger transition-colors hover:bg-danger/10"
+                    >
+                      <LogOut size={18} />
+                      <span className="truncate">Sair</span>
+                    </button>
+                  )}
                 </div>
               </Drawer.Body>
             </Drawer.Dialog>

@@ -466,3 +466,15 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 ### Verificação
 - Todos os cálculos de cor leem tokens CSS (`--system-1..8`, `--accent`, `--foreground`, `--muted`, `--background`, `--separator`) respeitando claro e escuro.
 - Medições visuais interativas de 60fps com 2.000 nós ficam pendentes para teste manual no navegador (o motor `evaluateGravitus` já foi validado em `< 60ms` na suíte G2).
+
+
+---
+
+## 8. Melhorias de Jornada do Usuário, Mobile UX (M3 + HeroUI v3) e Gravitus
+
+- **Gravitus (`src/modules/notes/GravitusGraphView.tsx`):** grafo animado por padrão (`animateOrbits = true`, respeitando `prefers-reduced-motion`), com botão **Pausar / Animar** sempre visível (inclusive no mobile) e controles de zoom/filtros com alvos de toque amigáveis e rolagem horizontal no mobile.
+- **Configurações (`src/components/SettingsDialog.tsx`):** restaurado como modal sobreposto via `ResponsiveModal` (`size="xl"` centralizado no desktop, bottom-sheet full no mobile), com botões Cancelar e Salvar Preferências no rodapé e fechamento por backdrop/Esc (protegido quando há `ConfirmDialog` aberto).
+- **Navegação Mobile & Jornada (`src/components/shell/MobileNav.tsx`, `TopBar.tsx`, `AppShell.tsx`):**
+  - Barra inferior no padrão Material Design 3: 5 destinos distribuídos uniformemente (`Hub`, `Ratio`, `Agenda`, `Gravitus`, `Mais`) com pílula ativa ao redor do ícone (`bg-accent/20`) e alvos `>= 48px`.
+  - Botão de criação rápida (`+`) movido para **FAB circular** flutuante acima da barra inferior (`size-14`, canto inferior direito, `safe-area-inset-bottom`).
+  - `TopBar` com alvos de toque `>= 44px` no mobile (busca e indicador de sync) e `AppShell` com `pb-24` no mobile para não encobrir conteúdo.

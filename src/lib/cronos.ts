@@ -13,6 +13,10 @@ export interface CronosTimeEntry {
   eventId?: string;
   /** Optional category / project label (inherited from task category/label or calendar name). */
   project?: string;
+  /** Optional linked Goal name (!!). */
+  goalName?: string;
+  /** Optional linked Grande/Menor Department (#). */
+  department?: string;
   /** Optional tags for reporting/filtering. */
   tags?: string[];
   /** Epoch ms when the timer actually started. */
@@ -35,6 +39,8 @@ export interface ActiveCronosSession {
   taskId?: string;
   eventId?: string;
   project?: string;
+  goalName?: string;
+  department?: string;
   tags?: string[];
   startedAt: number;
   /** Total accumulated seconds from previous running segments before current pause/segment. */
@@ -71,6 +77,8 @@ export function startCronosSession(params: {
   taskId?: string;
   eventId?: string;
   project?: string;
+  goalName?: string;
+  department?: string;
   tags?: string[];
   now?: number;
 }): ActiveCronosSession {
@@ -82,6 +90,8 @@ export function startCronosSession(params: {
     taskId: params.taskId,
     eventId: params.eventId,
     project: params.project?.trim() || undefined,
+    goalName: params.goalName?.trim() || undefined,
+    department: params.department?.trim() || undefined,
     tags: params.tags?.length ? [...new Set(params.tags)] : undefined,
     startedAt: now,
     accumulatedSec: 0,

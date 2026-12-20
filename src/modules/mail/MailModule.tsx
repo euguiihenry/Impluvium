@@ -52,6 +52,15 @@ const FOLDERS: { id: MailFolderId; label: string; icon: typeof Inbox }[] = [
   { id: 'TRASH', label: 'Trash', icon: Trash2 },
 ];
 
+// In-memory session cache (never persisted to Drive/localStorage) for instant folder switches & message re-opens
+const mailListCache = new Map<string, { messages: GmailMessageSummary[]; nextPageToken?: string }>();
+const mailDetailCache = new Map<string, GmailMessageDetail>();
+
+export function clearMailMemoryCache(): void {
+  mailListCache.clear();
+  mailDetailCache.clear();
+}
+
 const AVATAR_COLORS = [
   '#f97316',
   '#3b82f6',
@@ -130,14 +139,33 @@ export function MailModule({
 
   const [readingMessage, setReadingMessage] = useState<GmailMessageDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [allowedImageIds, setAllowedImageIds] = useState<Set<string>>(new Set());
+  const [explicitlyAllowedImageIds, setExplicitlyAllowedImageIds] = useState<Set<string>>(new Set());
+  const [explicitlyBlockedImageIds, setExplicitlyBlockedImageIds] = useState<Set<string>>(new Set());
+
+  const isSuspiciousEmail = useMemo(() => {
+    if (!readingMessage) return false;
+    if (activeFolder === 'SPAM' || activeFolder === 'TRASH') return true;
+    return (
+      readingMessage.labelIds.includes('SPAM') ||
+      readingMessage.labelIds.includes('TRASH')
+    );
+  }, [readingMessage, activeFolder]);
 
   const sanitizedEmail = useMemo(() => {
     if (!readingMessage?.bodyHtml) return null;
+    const allowRemoteImages = isSuspiciousEmail
+      ? explicitlyAllowedImageIds.has(readingMessage.id)
+      : !explicitlyBlockedImageIds.has(readingMessage.id);
     return sanitizeEmailHtml(readingMessage.bodyHtml, {
-      allowRemoteImages: allowedImageIds.has(readingMessage.id),
+      allowRemoteImages,
     });
-  }, [readingMessage?.id, readingMessage?.bodyHtml, allowedImageIds]);
+  }, [
+    readingMessage?.id,
+    readingMessage?.bodyHtml,
+    isSuspiciousEmail,
+    explicitlyAllowedImageIds,
+    explicitlyBlockedImageIds,
+  ]);
 
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeTo, setComposeTo] = useState('');
@@ -175,6 +203,12 @@ export function MailModule({
       setMessages([]);
       return;
     }
+    const cacheKey = `${activeAccount.id}:${activeFolder}:${searchQuery.trim()}`;
+    const cached = mailListCache.get(cacheKey);
+    if (cached) {
+      setMessages(cached.messages);
+      setNextPageToken(cached.nextPageToken);
+    }
     setLoading(true);
     setError(null);
     setNeedsScopeAuth(false);
@@ -183,8 +217,9 @@ export function MailModule({
       const res = await listGmailMessages(activeAccount, {
         folder: activeFolder,
         query: searchQuery.trim() || undefined,
-        maxResults: 50,
+        maxResults: 20,
       });
+      mailListCache.set(cacheKey, res);
       setMessages(res.messages);
       setNextPageToken(res.nextPageToken);
     } catch (err) {
@@ -198,11 +233,11 @@ export function MailModule({
         }
         setError(msg);
       }
-      setMessages([]);
+      if (!cached) setMessages([]);
     } finally {
       setLoading(false);
     }
-  }, [activeAccount?.accessToken, activeFolder, searchQuery]);
+  }, [activeAccount?.id, activeAccount?.accessToken, activeFolder, searchQuery]);
 
   const handleLoadMore = useCallback(async () => {
     if (!activeAccount?.accessToken || !nextPageToken || loadingMore) return;
@@ -211,17 +246,22 @@ export function MailModule({
       const res = await listGmailMessages(activeAccount, {
         folder: activeFolder,
         query: searchQuery.trim() || undefined,
-        maxResults: 50,
+        maxResults: 25,
         pageToken: nextPageToken,
       });
-      setMessages((prev) => [...prev, ...res.messages]);
+      setMessages((prev) => {
+        const merged = [...prev, ...res.messages];
+        const cacheKey = `${activeAccount.id}:${activeFolder}:${searchQuery.trim()}`;
+        mailListCache.set(cacheKey, { messages: merged, nextPageToken: res.nextPageToken });
+        return merged;
+      });
       setNextPageToken(res.nextPageToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar mais e-mails.');
     } finally {
       setLoadingMore(false);
     }
-  }, [activeAccount?.accessToken, activeFolder, loadingMore, nextPageToken, searchQuery]);
+  }, [activeAccount?.id, activeAccount?.accessToken, activeFolder, loadingMore, nextPageToken, searchQuery]);
 
   useEffect(() => {
     const sentinel = loadMoreSentinelRef.current;
@@ -266,17 +306,25 @@ export function MailModule({
 
   const handleOpenMessage = async (msg: GmailMessageSummary) => {
     if (!activeAccount?.accessToken) return;
-    setLoadingDetail(true);
+    const detailKey = `${activeAccount.id}:${msg.id}`;
+    const cachedDetail = mailDetailCache.get(detailKey);
+    if (cachedDetail) {
+      setReadingMessage(cachedDetail);
+      setLoadingDetail(false);
+    } else {
+      setLoadingDetail(true);
+    }
     try {
-      const detail = await getGmailMessageDetail(activeAccount, msg.id);
+      const detail = cachedDetail ?? (await getGmailMessageDetail(activeAccount, msg.id));
+      mailDetailCache.set(detailKey, detail);
       setReadingMessage(detail);
       if (msg.isUnread) {
-        await modifyGmailMessageLabels(activeAccount, msg.id, {
-          removeLabelIds: ['UNREAD'],
-        });
         setMessages((prev) =>
           prev.map((m) => (m.id === msg.id ? { ...m, isUnread: false } : m)),
         );
+        void modifyGmailMessageLabels(activeAccount, msg.id, {
+          removeLabelIds: ['UNREAD'],
+        }).catch(() => undefined);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao abrir mensagem.');
@@ -795,9 +843,14 @@ export function MailModule({
                         size="sm"
                         variant="secondary"
                         onPress={() => {
-                          setAllowedImageIds((prev) => {
+                          setExplicitlyAllowedImageIds((prev) => {
                             const next = new Set(prev);
                             next.add(readingMessage.id);
+                            return next;
+                          });
+                          setExplicitlyBlockedImageIds((prev) => {
+                            const next = new Set(prev);
+                            next.delete(readingMessage.id);
                             return next;
                           });
                         }}

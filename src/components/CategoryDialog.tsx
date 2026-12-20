@@ -160,7 +160,7 @@ export function CategoryDialog({
 
           <div className="space-y-1">
             <label htmlFor="cat-default-label" className="text-xs font-medium text-muted">
-              Etiqueta padrão (opcional)
+              Departamento padrão (opcional)
             </label>
             <select
               id="cat-default-label"

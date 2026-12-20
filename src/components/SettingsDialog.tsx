@@ -12,7 +12,6 @@ import {
   TextField,
 } from '@heroui/react';
 import {
-  ArrowLeft,
   CheckSquare,
   Cloud,
   Info,
@@ -36,6 +35,7 @@ import { useCloudStatus } from '../lib/cloud/useCloudStatus';
 import type { CloudDomainName } from '../lib/cloud/driveStore';
 import { ConfirmDialog } from './dialogs/ConfirmDialog';
 import { FormSection } from './dialogs/FormSection';
+import { ResponsiveModal } from './dialogs/ResponsiveModal';
 import { cn } from '../lib/utils';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
@@ -165,59 +165,34 @@ export function SettingsDialog({
     };
   }, [open, settings.pluggyClientId]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key === 'Escape' &&
-        !removingAccountId &&
-        !confirmDeleteDriveOpen &&
-        !confirmDeleteSupaOpen &&
-        !confirmRevokePluggyOpen
-      ) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, removingAccountId, confirmDeleteDriveOpen, confirmDeleteSupaOpen, confirmRevokePluggyOpen, onClose]);
-
-  if (!open) return null;
-
   const removingAccount = googleAccounts.find((a) => a.id === removingAccountId) ?? null;
+
+  const hasNestedConfirmOpen = Boolean(
+    removingAccount ||
+      confirmDeleteDriveOpen ||
+      confirmDeleteSupaOpen ||
+      confirmRevokePluggyOpen,
+  );
 
   return (
     <>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Configurações e Preferências"
-        className="fixed inset-0 z-50 flex flex-col bg-background text-foreground"
-      >
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-separator bg-surface px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Button
-              type="button"
-              isIconOnly
-              size="sm"
-              variant="ghost"
-              aria-label="Voltar"
-              onPress={onClose}
-              className="rounded-lg text-muted hover:text-foreground"
-            >
-              <ArrowLeft size={18} />
-            </Button>
-            <h1 className="truncate text-sm font-semibold text-foreground sm:text-base">
-              Configurações e Preferências
-            </h1>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
+      <ResponsiveModal
+        isOpen={open}
+        onOpenChange={(next) => {
+          if (!next && !hasNestedConfirmOpen) onClose();
+        }}
+        title="Configurações e Preferências"
+        size="xl"
+        mobileVariant="full"
+        isDismissable={!hasNestedConfirmOpen}
+        footer={
+          <div className="flex w-full items-center justify-end gap-2">
             <Button
               type="button"
               size="sm"
               variant="secondary"
               onPress={onClose}
-              className="rounded-lg"
+              className="min-h-[40px] rounded-lg sm:min-h-0"
             >
               Cancelar
             </Button>
@@ -226,24 +201,23 @@ export function SettingsDialog({
               form="settings-dialog-form"
               size="sm"
               variant="primary"
-              className="rounded-lg font-semibold"
+              className="min-h-[40px] rounded-lg font-semibold sm:min-h-0"
             >
               Salvar Preferências
             </Button>
           </div>
-        </header>
-
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
-          <form
-            id="settings-dialog-form"
-            onSubmit={handleSave}
-            className="mx-auto grid w-full max-w-5xl grid-cols-1 gap-6 md:grid-cols-12"
+        }
+      >
+        <form
+          id="settings-dialog-form"
+          onSubmit={handleSave}
+          className="grid w-full grid-cols-1 gap-5 md:grid-cols-12"
+        >
+          {/* Sidebar Navigation (desktop) / Horizontal Pills (mobile) */}
+          <nav
+            aria-label="Seções de configurações"
+            className="flex gap-1.5 overflow-x-auto pb-1 md:col-span-3 md:flex-col md:border-r md:border-separator md:pr-4 md:pb-0"
           >
-            {/* Sidebar Navigation (desktop) / Horizontal Pills (mobile) */}
-            <nav
-              aria-label="Seções de configurações"
-              className="flex gap-1.5 overflow-x-auto pb-1 md:col-span-3 md:flex-col md:border-r md:border-separator md:pr-4 md:pb-0"
-            >
             {SECTIONS.map((sec) => {
               const Icon = sec.icon;
               const isActive = activeSection === sec.id;
@@ -253,7 +227,7 @@ export function SettingsDialog({
                   type="button"
                   onClick={() => setActiveSection(sec.id)}
                   className={cn(
-                    'flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors sm:text-sm',
+                    'flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors sm:min-h-0 sm:text-sm',
                     isActive
                       ? 'bg-accent/15 font-semibold text-foreground'
                       : 'text-muted hover:bg-surface-secondary hover:text-foreground'
@@ -995,8 +969,7 @@ export function SettingsDialog({
             )}
             </div>
           </form>
-        </div>
-      </div>
+      </ResponsiveModal>
 
       <ConfirmDialog
         isOpen={Boolean(removingAccount)}

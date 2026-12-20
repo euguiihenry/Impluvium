@@ -54,7 +54,7 @@ export function GravitusGraphView({
   const [searchQuery, setSearchQuery] = useState('');
   const [showArchive, setShowArchive] = useState(true);
   const [showGhosts, setShowGhosts] = useState(true);
-  const [animateOrbits, setAnimateOrbits] = useState(false);
+  const [animateOrbits, setAnimateOrbits] = useState(true);
   const [visibleOrbits, setVisibleOrbits] = useState<Record<DerivedOrbit, boolean>>({
     0: true,
     1: true,
@@ -572,14 +572,14 @@ export function GravitusGraphView({
           </form>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
           {([0, 1, 2, 3] as DerivedOrbit[]).map((orb) => (
             <button
               key={orb}
               type="button"
               onClick={() => setVisibleOrbits((prev) => ({ ...prev, [orb]: !prev[orb] }))}
               className={cn(
-                'h-6 rounded-full px-2 text-xs',
+                'min-h-[34px] shrink-0 rounded-full px-2.5 text-xs font-medium sm:min-h-0 sm:h-6 sm:px-2',
                 visibleOrbits[orb] ? 'bg-surface-secondary text-foreground' : 'text-muted opacity-50',
               )}
             >
@@ -590,7 +590,7 @@ export function GravitusGraphView({
             type="button"
             onClick={() => setShowArchive((v) => !v)}
             className={cn(
-              'h-6 rounded-full px-2 text-xs',
+              'min-h-[34px] shrink-0 rounded-full px-2.5 text-xs font-medium sm:min-h-0 sm:h-6 sm:px-2',
               showArchive ? 'bg-surface-secondary text-foreground' : 'text-muted opacity-50',
             )}
           >
@@ -600,23 +600,26 @@ export function GravitusGraphView({
             type="button"
             onClick={() => setShowGhosts((v) => !v)}
             className={cn(
-              'h-6 rounded-full px-2 text-xs',
+              'min-h-[34px] shrink-0 rounded-full px-2.5 text-xs font-medium sm:min-h-0 sm:h-6 sm:px-2',
               showGhosts ? 'bg-surface-secondary text-foreground' : 'text-muted opacity-50',
             )}
           >
             Fantasmas
           </button>
           {!prefersReducedMotion && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onPress={() => setAnimateOrbits((v) => !v)}
-                className={cn('h-7 gap-1 rounded-lg px-2 text-xs', animateOrbits && 'text-accent')}
-                aria-pressed={animateOrbits}
-              >
-                {animateOrbits ? <Pause size={13} /> : <Play size={13} />}
-                <span className="hidden sm:inline">{animateOrbits ? 'Pausar' : 'Girar'}</span>
-              </Button>
+            <Button
+              size="sm"
+              variant={animateOrbits ? 'secondary' : 'ghost'}
+              onPress={() => setAnimateOrbits((v) => !v)}
+              className={cn(
+                'min-h-[34px] shrink-0 gap-1 rounded-lg px-2.5 text-xs sm:min-h-0 sm:h-7 sm:px-2',
+                animateOrbits && 'text-accent',
+              )}
+              aria-pressed={animateOrbits}
+            >
+              {animateOrbits ? <Pause size={13} /> : <Play size={13} />}
+              <span>{animateOrbits ? 'Pausar' : 'Animar'}</span>
+            </Button>
           )}
         </div>
       </div>
@@ -779,16 +782,16 @@ export function GravitusGraphView({
           />
 
           {/* Zoom controls */}
-          <div className="absolute right-3 bottom-3 flex items-center gap-1 rounded-lg bg-surface p-1 shadow-sm">
+          <div className="absolute right-3 bottom-3 flex items-center gap-1 rounded-xl bg-surface/95 p-1 shadow-md backdrop-blur-sm">
             <Button
               isIconOnly
               size="sm"
               variant="ghost"
               aria-label="Aumentar zoom"
               onPress={() => setCamera((c) => ({ ...c, zoom: Math.min(2.5, c.zoom * 1.2) }))}
-              className="h-7 w-7 rounded-md"
+              className="min-h-[40px] min-w-[40px] rounded-lg sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-7"
             >
-              <Plus size={14} />
+              <Plus size={15} />
             </Button>
             <Button
               isIconOnly
@@ -796,9 +799,9 @@ export function GravitusGraphView({
               variant="ghost"
               aria-label="Diminuir zoom"
               onPress={() => setCamera((c) => ({ ...c, zoom: Math.max(0.25, c.zoom / 1.2) }))}
-              className="h-7 w-7 rounded-md"
+              className="min-h-[40px] min-w-[40px] rounded-lg sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-7"
             >
-              <Minus size={14} />
+              <Minus size={15} />
             </Button>
             <Button
               isIconOnly
@@ -806,9 +809,9 @@ export function GravitusGraphView({
               variant="ghost"
               aria-label="Resetar visualização"
               onPress={() => setCamera({ x: 0, y: 0, zoom: 0.9 })}
-              className="h-7 w-7 rounded-md"
+              className="min-h-[40px] min-w-[40px] rounded-lg sm:min-h-0 sm:min-w-0 sm:h-7 sm:w-7"
             >
-              <RotateCcw size={14} />
+              <RotateCcw size={15} />
             </Button>
           </div>
 

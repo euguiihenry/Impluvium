@@ -1,11 +1,13 @@
 import {
   Calendar,
+  Compass,
   Heart,
   Home,
   Landmark,
   ListChecks,
   Mail,
   Orbit,
+  Target,
   Timer,
   type LucideIcon,
 } from 'lucide-react';
@@ -19,7 +21,9 @@ export type ModuleId =
   | 'focus'
   | 'notes'
   | 'clock'
-  | 'mood';
+  | 'mood'
+  | 'cycles'
+  | 'projects';
 
 export type ModuleGroup = 'hoje' | 'produtividade' | 'comunicacao' | 'vida';
 
@@ -87,6 +91,14 @@ export const HUB_MODULES: HubModuleMeta[] = [
     icon: Orbit,
   },
   {
+    id: 'projects',
+    name: 'Projetos & Metas',
+    shortLabel: 'Projetos',
+    tagline: 'Iniciativas, metas por ciclo, departamentos (siglas Ratio) e progresso automático.',
+    group: 'produtividade',
+    icon: Target,
+  },
+  {
     id: 'mail',
     name: 'E-mail',
     tagline: 'Caixas de entrada separadas por conta Google com interface limpa estilo Skiff Mail.',
@@ -106,5 +118,13 @@ export const HUB_MODULES: HubModuleMeta[] = [
     tagline: 'Roda das Emoções, clima, hábitos, Google Drive e relatório semanal em PDF.',
     group: 'vida',
     icon: Heart,
+  },
+  {
+    id: 'cycles',
+    name: 'Anos e Ciclos',
+    shortLabel: 'Ciclos',
+    tagline: 'Planejamento sazonal (22/12 a 21/12), ciclos solares e semana de retrospectiva em Markdown.',
+    group: 'vida',
+    icon: Compass,
   },
 ];

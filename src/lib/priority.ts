@@ -139,11 +139,11 @@ export const CATEGORY_META: Record<TaskCategory, CategoryMeta> = {
   },
   pessoal: {
     id: 'pessoal',
-    label: 'Pessoal (Vida / Outras Etiquetas)',
+    label: 'Pessoal (Vida / Outros Departamentos)',
     shortLabel: 'Pessoal',
     workgroup: 'Pessoal',
     baseScore: 5,
-    description: 'Tarefas da vida pessoal e demais etiquetas (exceto WO - Work). Base 5.',
+    description: 'Tarefas da vida pessoal e demais departamentos (exceto WO - Work). Base 5.',
   },
   rdm_fixo: {
     id: 'rdm_fixo',
@@ -619,6 +619,8 @@ export interface PriorityTask {
   durationMinutes?: number;
   isRecurring?: boolean;
   dueString?: string;
+  /** Optional link to a Goal in Projects & Goals */
+  goalId?: string;
   calendarEventId?: string;
   calendarSyncedHash?: string;
   calendarHtmlLink?: string;

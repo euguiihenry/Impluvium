@@ -76,6 +76,22 @@ import { CalendarModule } from './modules/calendar/CalendarModule';
 import { MailModule } from './modules/mail/MailModule';
 import { FinanceModule } from './modules/finance/FinanceModule';
 import { CronosModule } from './modules/cronos/CronosModule';
+import { CyclesModule } from './modules/cycles/CyclesModule';
+import { ProjectsGoalsModule } from './modules/projects/ProjectsGoalsModule';
+import {
+  mergeCycleRetrospectives,
+  type CycleRetrospectivesMap,
+} from './lib/cycles';
+import {
+  EMPTY_PROJECTS_GOALS_STATE,
+  mergeProjectsGoalsState,
+  type ProjectsGoalsState,
+} from './lib/projectsGoals';
+import {
+  EMPTY_FINANCE_LEDGER_STATE,
+  mergeFinanceLedgerState,
+  type FinanceLedgerState,
+} from './lib/financeLedger';
 import { GravitusModule } from './modules/notes/GravitusModule';
 import { MoodModule } from './modules/mood/MoodModule';
 import {
@@ -429,6 +445,7 @@ export default function App() {
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const [editingFilter, setEditingFilter] = useState<PriorityFilter | null>(null);
   const [labelDialogOpen, setLabelDialogOpen] = useState(false);
+  const [projectsInitialTab, setProjectsInitialTab] = useState<'goals' | 'projects' | 'departments'>('goals');
   const [editingLabel, setEditingLabel] = useState<TaskLabel | null>(null);
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<UserCategory | null>(null);
@@ -1032,14 +1049,65 @@ export default function App() {
       return [];
     }
   });
-  const [activeCronosSession, setActiveCronosSession] = useState<ActiveCronosSession | null>(() => {
+  const [cycleRetrospectives, setCycleRetrospectives] = useState<CycleRetrospectivesMap>(() => {
     try {
-      const raw = localStorage.getItem('impluvium-cronos-active-v1');
-      return raw ? (JSON.parse(raw) as ActiveCronosSession) : null;
+      const raw = localStorage.getItem('impluvium-cycles-v1');
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? (parsed as CycleRetrospectivesMap) : {};
     } catch {
-      return null;
+      return {};
     }
   });
+  const [projectsGoals, setProjectsGoals] = useState<ProjectsGoalsState>(() => {
+    try {
+      const raw = localStorage.getItem('impluvium-projects-goals-v1');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object'
+        ? (parsed as ProjectsGoalsState)
+        : EMPTY_PROJECTS_GOALS_STATE;
+    } catch {
+      return EMPTY_PROJECTS_GOALS_STATE;
+    }
+  });
+  const [financeLedger, setFinanceLedger] = useState<FinanceLedgerState>(() => {
+    try {
+      const raw = localStorage.getItem('impluvium-finance-ledger-v1');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object'
+        ? (parsed as FinanceLedgerState)
+        : EMPTY_FINANCE_LEDGER_STATE;
+    } catch {
+      return EMPTY_FINANCE_LEDGER_STATE;
+    }
+  });
+  const [activeCronosSync, setActiveCronosSync] = useState<{
+    session: ActiveCronosSession | null;
+    updatedAt: number;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem('impluvium-cronos-active-v1');
+      if (!raw) return { session: null, updatedAt: 0 };
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && 'session' in parsed && 'updatedAt' in parsed) {
+        return parsed as { session: ActiveCronosSession | null; updatedAt: number };
+      }
+      return { session: parsed as ActiveCronosSession, updatedAt: Date.now() };
+    } catch {
+      return { session: null, updatedAt: 0 };
+    }
+  });
+  const activeCronosSession = activeCronosSync.session;
+  const setActiveCronosSession = (
+    next:
+      | ActiveCronosSession
+      | null
+      | ((prev: ActiveCronosSession | null) => ActiveCronosSession | null),
+  ) => {
+    setActiveCronosSync((prev) => ({
+      session: typeof next === 'function' ? next(prev.session) : next,
+      updatedAt: Date.now(),
+    }));
+  };
 
   useEffect(() => {
     try {
@@ -1051,15 +1119,35 @@ export default function App() {
 
   useEffect(() => {
     try {
-      if (activeCronosSession) {
-        localStorage.setItem('impluvium-cronos-active-v1', JSON.stringify(activeCronosSession));
-      } else {
-        localStorage.removeItem('impluvium-cronos-active-v1');
-      }
+      localStorage.setItem('impluvium-cycles-v1', JSON.stringify(cycleRetrospectives));
     } catch {
       // ignore quota
     }
-  }, [activeCronosSession]);
+  }, [cycleRetrospectives]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('impluvium-projects-goals-v1', JSON.stringify(projectsGoals));
+    } catch {
+      // ignore quota
+    }
+  }, [projectsGoals]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('impluvium-finance-ledger-v1', JSON.stringify(financeLedger));
+    } catch {
+      // ignore quota
+    }
+  }, [financeLedger]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('impluvium-cronos-active-v1', JSON.stringify(activeCronosSync));
+    } catch {
+      // ignore quota
+    }
+  }, [activeCronosSync]);
 
   useEffect(() => {
     const onLocalChanged = (evt: Event) => {
@@ -1435,6 +1523,42 @@ export default function App() {
     state: cronosEntries,
     setState: setCronosEntries,
     merge: (local, remote) => mergeCronosEntries(local, remote),
+  });
+
+  useDriveDomain<{ session: ActiveCronosSession | null; updatedAt: number }>({
+    domain: 'cronos-active.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: activeCronosSync,
+    setState: setActiveCronosSync,
+    merge: (local, remote) => (local.updatedAt >= remote.updatedAt ? local : remote),
+  });
+
+  useDriveDomain<CycleRetrospectivesMap>({
+    domain: 'cycles.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: cycleRetrospectives,
+    setState: setCycleRetrospectives,
+    merge: (local, remote) => mergeCycleRetrospectives(local, remote),
+  });
+
+  useDriveDomain<ProjectsGoalsState>({
+    domain: 'projects-goals.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: projectsGoals,
+    setState: setProjectsGoals,
+    merge: (local, remote) => mergeProjectsGoalsState(local, remote),
+  });
+
+  useDriveDomain<FinanceLedgerState>({
+    domain: 'finance-ledger.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: financeLedger,
+    setState: setFinanceLedger,
+    merge: (local, remote) => mergeFinanceLedgerState(local, remote),
   });
 
   useDriveDomain({
@@ -2289,9 +2413,9 @@ export default function App() {
               setFilterDialogOpen(true);
             }}
             onDeleteFilter={handleDeleteFilter}
-            onOpenLabelDialog={(editing) => {
-              setEditingLabel(editing);
-              setLabelDialogOpen(true);
+            onOpenLabelDialog={() => {
+              setProjectsInitialTab('departments');
+              setActiveModule('projects');
             }}
             onDeleteLabel={handleDeleteLabel}
             onSyncRatioCalendar={async () => {
@@ -2307,6 +2431,10 @@ export default function App() {
             pluggyClientId={settings.pluggyClientId}
             pluggyClientSecret={settings.pluggyClientSecret}
             connections={openFinanceConnections}
+            ledger={financeLedger}
+            setLedger={setFinanceLedger}
+            goals={projectsGoals.goals}
+            onShowToast={showToast}
             onAddConnection={(conn) =>
               setOpenFinanceConnections((prev) => [
                 ...prev.filter((c) => c.itemId !== conn.itemId),
@@ -2332,7 +2460,10 @@ export default function App() {
             activeSession={activeCronosSession}
             setActiveSession={setActiveCronosSession}
             tasks={tasks}
+            setTasks={setTasks}
             categories={categories}
+            labels={labels}
+            projectsGoals={projectsGoals}
             alarms={alarms}
             setAlarms={setAlarms}
             googleAccounts={googleAccounts}
@@ -2358,6 +2489,7 @@ export default function App() {
             automationMode={gravitusMode}
             onShowToast={showToast}
             focusNoteId={focusNoteId}
+            goals={projectsGoals.goals}
           />
         )}
 
@@ -2366,6 +2498,31 @@ export default function App() {
             googleAccounts={googleAccounts}
             getFreshAccountToken={getFreshAccountToken}
             showToast={showToast}
+          />
+        )}
+
+        {activeModule === 'cycles' && (
+          <CyclesModule
+            retrospectives={cycleRetrospectives}
+            setRetrospectives={setCycleRetrospectives}
+            tasks={tasks}
+          />
+        )}
+
+        {activeModule === 'projects' && (
+          <ProjectsGoalsModule
+            state={projectsGoals}
+            setState={setProjectsGoals}
+            tasks={tasks}
+            setTasks={setTasks}
+            labels={labels}
+            initialTab={projectsInitialTab}
+            onOpenLabelDialog={(editing) => {
+              setEditingLabel(editing);
+              setLabelDialogOpen(true);
+            }}
+            onDeleteLabel={handleDeleteLabel}
+            onShowToast={showToast}
           />
         )}
       </AppShell>

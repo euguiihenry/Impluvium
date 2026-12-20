@@ -35,9 +35,44 @@ interface GmailHeader {
 
 interface GmailPayloadPart {
   mimeType?: string;
-  body?: { data?: string };
+  body?: { data?: string; attachmentId?: string };
   parts?: GmailPayloadPart[];
   headers?: GmailHeader[];
+}
+
+interface InlineImagePart {
+  contentId: string;
+  mimeType: string;
+  data?: string;
+  attachmentId?: string;
+}
+
+function collectInlineImages(part?: GmailPayloadPart, acc: InlineImagePart[] = []): InlineImagePart[] {
+  if (!part) return acc;
+  if (part.mimeType && part.mimeType.toLowerCase().startsWith('image/')) {
+    const rawCid = getHeader(part.headers, 'Content-ID') || getHeader(part.headers, 'Content-Id');
+    const cid = rawCid.replace(/^<|>$/g, '').trim();
+    if (cid && (part.body?.data || part.body?.attachmentId)) {
+      acc.push({
+        contentId: cid,
+        mimeType: part.mimeType.toLowerCase(),
+        data: part.body?.data,
+        attachmentId: part.body?.attachmentId,
+      });
+    }
+  }
+  if (part.parts) {
+    for (const sub of part.parts) {
+      collectInlineImages(sub, acc);
+    }
+  }
+  return acc;
+}
+
+function toStandardBase64(base64Url: string): string {
+  const normalized = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = normalized.length % 4;
+  return pad ? normalized + '='.repeat(4 - pad) : normalized;
 }
 
 function decodeBase64Url(data?: string): string {
@@ -153,7 +188,7 @@ export async function listGmailMessages(
   options: { folder: MailFolderId; query?: string; maxResults?: number; pageToken?: string },
 ): Promise<GmailMessageListResult> {
   const params = new URLSearchParams();
-  params.set('maxResults', String(options.maxResults ?? 50));
+  params.set('maxResults', String(options.maxResults ?? 20));
   if (options.pageToken) {
     params.set('pageToken', options.pageToken);
   }
@@ -177,7 +212,7 @@ export async function listGmailMessages(
   const refs = listData.messages || [];
   if (refs.length === 0) return { messages: [], nextPageToken: undefined };
 
-  // Fetch metadata in small batches of 8 to avoid Gmail API 429 rateLimitExceeded
+  // Fetch metadata in batches of 10 for fast initial load without hitting 429
   const details: {
     id: string;
     threadId: string;
@@ -187,8 +222,8 @@ export async function listGmailMessages(
     payload?: GmailPayloadPart;
   }[] = [];
 
-  for (let i = 0; i < refs.length; i += 8) {
-    const chunk = refs.slice(i, i + 8);
+  for (let i = 0; i < refs.length; i += 10) {
+    const chunk = refs.slice(i, i + 10);
     const chunkResults = await Promise.all(
       chunk.map((ref) =>
         gmailFetch<{
@@ -251,7 +286,41 @@ export async function getGmailMessageDetail(
   const subject = getHeader(headers, 'Subject') || '(Sem assunto)';
   const date = getHeader(headers, 'Date');
   const labelIds = msg.labelIds || [];
-  const { html, text } = extractBody(msg.payload);
+  const { html: rawHtml, text } = extractBody(msg.payload);
+  let html = rawHtml;
+
+  // Resolve inline cid: images so they render inside sandboxed <iframe srcDoc>
+  if (html && html.includes('cid:')) {
+    const inlineParts = collectInlineImages(msg.payload);
+    if (inlineParts.length > 0) {
+      const resolvedEntries = await Promise.all(
+        inlineParts.map(async (part) => {
+          try {
+            let b64Url = part.data;
+            if (!b64Url && part.attachmentId) {
+              const att = await gmailFetch<{ data?: string }>(
+                account,
+                `/messages/${messageId}/attachments/${part.attachmentId}`,
+              );
+              b64Url = att.data;
+            }
+            if (!b64Url) return null;
+            return {
+              cid: part.contentId,
+              dataUri: `data:${part.mimeType};base64,${toStandardBase64(b64Url)}`,
+            };
+          } catch {
+            return null;
+          }
+        }),
+      );
+      for (const entry of resolvedEntries) {
+        if (!entry) continue;
+        const escapedCid = entry.cid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        html = html.replace(new RegExp(`cid:${escapedCid}`, 'gi'), entry.dataUri);
+      }
+    }
+  }
 
   return {
     id: msg.id,

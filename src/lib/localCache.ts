@@ -53,6 +53,9 @@ export const LEGACY_SENSITIVE_KEYS = [
   'impluvium-gravitus-galaxy-cache-v1',
   'impluvium-cronos-entries-v1',
   'impluvium-cronos-active-v1',
+  'impluvium-cycles-v1',
+  'impluvium-projects-goals-v1',
+  'impluvium-finance-ledger-v1',
   'impluvium-ratio-calendar-id-v1',
   'impluvium-ratio-mirror-enabled-v1',
 ] as const;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateActio
 import { Button, Drawer } from '@heroui/react';
 import { Orbit } from 'lucide-react';
 import type { QuickNote } from '../../hooks/usePriorityStore';
+import type { GoalItem } from '../../lib/projectsGoals';
 import { evaluateGravitus, inferNewNoteSystem, undoReorganization } from '../../lib/gravitus/engine';
 import {
   createEmptyDerivedCache,
@@ -51,13 +52,20 @@ interface GravitusModuleProps {
   automationMode?: GravitusAutomationMode;
   onShowToast?: (text: string, isError?: boolean) => void;
   focusNoteId?: string | null;
+  goals?: GoalItem[];
 }
 
 const GRAVITUS_LOCAL_KEY = 'impluvium-gravitus-ui-v1';
 
 interface PersistedMeta {
   systems: GravitusSystem[];
-  metaByNote: Record<string, Pick<GravitusNote, 'system' | 'systemLocked' | 'isSun' | 'hostSunId' | 'tags' | 'createdAt' | 'lastUsedAt' | 'accessScore' | 'deletedAt'> & { sortOrder?: number }>;
+  metaByNote: Record<
+    string,
+    Pick<
+      GravitusNote,
+      'system' | 'systemLocked' | 'isSun' | 'hostSunId' | 'tags' | 'createdAt' | 'lastUsedAt' | 'accessScore' | 'deletedAt'
+    > & { sortOrder?: number; linkedGoalId?: string; linkedCycleId?: string }
+  >;
   cache: GravitusDerivedCache;
   reorgLog: GravitusReorgLogEntry[];
   flashcardsProgress?: Record<string, GravitusFlashcardProgress>;
@@ -101,6 +109,7 @@ export function GravitusModule({
   automationMode = 'auto',
   onShowToast,
   focusNoteId,
+  goals = [],
 }: GravitusModuleProps) {
   const [meta, setMeta] = useState<PersistedMeta>(() => loadMeta(notes));
   const [activeNoteId, setActiveNoteId] = useState<string | null>(() => notes[0]?.id ?? null);
@@ -843,6 +852,25 @@ export function GravitusModule({
               handleSelectNote(id);
               setSectionTab('notes');
             }}
+            onCreateCards={(targetNoteId, newCards) => {
+              if (newCards.length === 0) return;
+              const block = newCards
+                .map((c) => `${c.front} #card\n  ${c.back.replace(/\r?\n/g, '\n  ')}`)
+                .join('\n\n');
+              setNotes((prev) =>
+                prev.map((n) => {
+                  if (n.id !== targetNoteId) return n;
+                  const sep = n.body.trim().length > 0 ? '\n\n' : '';
+                  return {
+                    ...n,
+                    body: `${n.body}${sep}${block}`,
+                    updatedAt: new Date().toISOString(),
+                  };
+                }),
+              );
+              markSaving();
+              onShowToast?.(`${newCards.length} flashcard(s) adicionado(s)!`);
+            }}
           />
         </div>
       ) : sectionTab === 'graph' ? (
@@ -971,6 +999,47 @@ export function GravitusModule({
                 saveStatus={saveStatus}
                 isSun={Boolean(activeNote.isSun || evaluation.derivedByNote[activeNote.id]?.role === 'sun')}
                 onToggleSun={handleToggleSun}
+                goals={goals}
+                linkedGoalId={meta.metaByNote[activeNote.id]?.linkedGoalId}
+                linkedCycleId={meta.metaByNote[activeNote.id]?.linkedCycleId}
+                onChangeLinkedGoal={(noteId, goalId) => {
+                  setMeta((prev) => ({
+                    ...prev,
+                    metaByNote: {
+                      ...prev.metaByNote,
+                      [noteId]: {
+                        ...(prev.metaByNote[noteId] ?? {
+                          system: activeNote.system,
+                          systemLocked: false,
+                          tags: activeNote.tags,
+                          createdAt: activeNote.createdAt,
+                          lastUsedAt: activeNote.lastUsedAt,
+                          accessScore: activeNote.accessScore,
+                        }),
+                        linkedGoalId: goalId,
+                      },
+                    },
+                  }));
+                }}
+                onChangeLinkedCycle={(noteId, cycleId) => {
+                  setMeta((prev) => ({
+                    ...prev,
+                    metaByNote: {
+                      ...prev.metaByNote,
+                      [noteId]: {
+                        ...(prev.metaByNote[noteId] ?? {
+                          system: activeNote.system,
+                          systemLocked: false,
+                          tags: activeNote.tags,
+                          createdAt: activeNote.createdAt,
+                          lastUsedAt: activeNote.lastUsedAt,
+                          accessScore: activeNote.accessScore,
+                        }),
+                        linkedCycleId: cycleId,
+                      },
+                    },
+                  }));
+                }}
                 onChangeTitle={handleUpdateTitle}
                 onChangeBody={handleUpdateBody}
                 onForceSave={() => setSaveStatus('saved')}

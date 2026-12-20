@@ -246,7 +246,7 @@ export function FilterDialog({
         )}
 
         {labels.length > 0 && (
-          <FormSection title="Etiquetas">
+          <FormSection title="Departamentos">
             <div className="flex flex-wrap gap-1.5">
               {labels.map((lbl) => {
                 const active = labelNames.includes(lbl.name);

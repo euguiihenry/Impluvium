@@ -115,8 +115,8 @@ export function PriorityModule({
   onOpenFilterDialog,
   onDeleteFilter,
   onOpenLabelDialog,
-  onDeleteLabel,
-  onSyncRatioCalendar,
+  onDeleteLabel: _onDeleteLabel,
+  onSyncRatioCalendar: _onSyncRatioCalendar,
   prefs,
   onPrefsChange,
 }: PriorityModuleProps) {
@@ -280,9 +280,9 @@ export function PriorityModule({
       return {
         title: activeCategoryObj?.name ?? 'Categoria',
         subtitle: activeCategoryObj?.codes.length
-          ? `Códigos: ${activeCategoryObj.codes.join(', ')}${activeCategoryObj.defaultLabel ? ` • Etiqueta padrão: ${activeCategoryObj.defaultLabel}` : ''}`
+          ? `Códigos: ${activeCategoryObj.codes.join(', ')}${activeCategoryObj.defaultLabel ? ` • Departamento padrão: ${activeCategoryObj.defaultLabel}` : ''}`
           : activeCategoryObj?.defaultLabel
-            ? `Etiqueta padrão: ${activeCategoryObj.defaultLabel}`
+            ? `Departamento padrão: ${activeCategoryObj.defaultLabel}`
             : 'Categoria configurável do Ratio',
       };
     }
@@ -293,7 +293,7 @@ export function PriorityModule({
       };
     }
     if (activeNav.kind === 'label') {
-      return { title: activeNav.labelName, subtitle: 'Tarefas com esta etiqueta' };
+      return { title: activeNav.labelName, subtitle: 'Tarefas deste departamento' };
     }
     switch (activeNav.id) {
       case 'scheduled':
@@ -324,21 +324,6 @@ export function PriorityModule({
         className={`sidebar ${sidebarOpen ? 'is-open' : ''}`}
         aria-label="Navegação do módulo Ratio"
       >
-        <button
-          type="button"
-          className="sidebar-add-btn"
-          onClick={() => {
-            setSidebarOpen(false);
-            onOpenQuickAdd();
-          }}
-        >
-          <span className="sidebar-add-left">
-            <Plus size={16} />
-            Adicionar tarefa
-          </span>
-          <kbd className="kbd-hint">Q</kbd>
-        </button>
-
         <nav aria-label="Visões">
           <ul className="sidebar-nav-list">
             {(
@@ -498,16 +483,16 @@ export function PriorityModule({
           </ul>
         </section>
 
-        <section aria-label="Etiquetas">
+        <section aria-label="Departamentos">
           <div className="sidebar-section-header">
-            <span className="sidebar-section-title">Etiquetas (Labels)</span>
+            <span className="sidebar-section-title">Departamentos</span>
             <Button
               type="button"
               variant="ghost"
               size="icon"
               className="h-7 w-7 rounded-full"
-              title="Nova etiqueta"
-              aria-label="Nova etiqueta"
+              title="Gerenciar departamentos em Projetos & Metas"
+              aria-label="Gerenciar departamentos em Projetos & Metas"
               onClick={() => onOpenLabelDialog(null)}
             >
               <Plus size={15} />
@@ -522,7 +507,7 @@ export function PriorityModule({
                 (t.labels ?? []).some((n) => n.toLowerCase() === lbl.name.toLowerCase())
               ).length;
               return (
-                <li key={lbl.id} className={`sidebar-item-row has-actions ${isActive ? 'is-active' : ''}`}>
+                <li key={lbl.id} className={`sidebar-item-row ${isActive ? 'is-active' : ''}`}>
                   <button
                     type="button"
                     className="sidebar-nav-btn"
@@ -537,31 +522,6 @@ export function PriorityModule({
                     </span>
                     <span className="sidebar-count">{matchCount}</span>
                   </button>
-                  <div className="sidebar-row-actions">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 rounded-full"
-                      aria-label={`Editar etiqueta ${lbl.name}`}
-                      onClick={() => onOpenLabelDialog(lbl)}
-                    >
-                      <Edit3 size={13} />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 rounded-full"
-                      aria-label={`Excluir etiqueta ${lbl.name}`}
-                      onClick={() => {
-                        onDeleteLabel(lbl);
-                        if (isActive) selectNav({ kind: 'view', id: 'pending' });
-                      }}
-                    >
-                      <Trash2 size={13} />
-                    </Button>
-                  </div>
                 </li>
               );
             })}
@@ -637,23 +597,6 @@ export function PriorityModule({
                   Limpar concluídas ({counts.done})
                 </button>
               )}
-              {onSyncRatioCalendar && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => void onSyncRatioCalendar()}
-                  title="Ressincronizar tarefas agendadas com o calendário RA - Ratio no Google Calendar"
-                >
-                  Sincronizar RA - Ratio
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={onOpenQuickAdd}
-              >
-                <Plus size={15} /> Adicionar tarefa <kbd className="kbd-hint" style={{ marginInlineStart: '0.2rem' }}>Q</kbd>
-              </button>
             </div>
           </div>
 

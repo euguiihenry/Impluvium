@@ -290,7 +290,7 @@ export function QuickAddDialog({
         if (!next) onClose();
       }}
       title="Nova tarefa"
-      description="Digite naturalmente: código (OCR, INP, RDM), @etiqueta, st-N ou data/hora."
+      description="Digite naturalmente: código (OCR, INP, RDM), @departamento, st-N ou data/hora."
       size="md"
       footer={
         <div className="flex w-full items-center justify-between gap-3">
@@ -413,7 +413,7 @@ export function QuickAddDialog({
           {mentionSuggestions.length > 0 && (
             <div
               role="listbox"
-              aria-label="Sugestões de etiquetas"
+              aria-label="Sugestões de departamentos"
               className="z-20 max-h-48 overflow-y-auto rounded-xl bg-overlay p-1.5 shadow-lg"
             >
               {mentionSuggestions.map((lbl, idx) => (
@@ -471,7 +471,7 @@ export function QuickAddDialog({
                 <span>@{tag}</span>
                 <button
                   type="button"
-                  aria-label={`Remover etiqueta ${tag}`}
+                  aria-label={`Remover departamento ${tag}`}
                   onClick={() => handleToggleLabel(tag)}
                   className="ml-0.5 rounded-full hover:text-danger"
                 >
@@ -594,7 +594,7 @@ export function QuickAddDialog({
                   </div>
                 </FormSection>
 
-                <FormSection title="Etiquetas">
+                <FormSection title="Departamentos">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {labels.map((lbl) => {
                       const selected = selectedLabels.includes(lbl.name);
@@ -631,7 +631,7 @@ export function QuickAddDialog({
                       className="h-7 gap-1 rounded-full px-2.5 text-xs text-muted hover:text-foreground"
                     >
                       <Tag size={12} />
-                      <span>+ Nova etiqueta</span>
+                      <span>+ Novo departamento</span>
                     </Button>
                   </div>
                 </FormSection>

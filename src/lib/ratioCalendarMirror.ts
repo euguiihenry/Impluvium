@@ -18,7 +18,8 @@ export const LEGACY_RATIO_CALENDAR_SUMMARY = 'RA - Ratio';
 export const RATIO_CALENDAR_DESCRIPTION =
   'Tarefas (Ratio) e blocos de tempo (Cronos) do Impluvium. Gerenciado automaticamente.';
 export const RATIO_CALENDAR_BG = '#e4ad1c';
-export const RATIO_CALENDAR_FG = '#1a1506';
+export const RATIO_CALENDAR_FG = '#000000';
+const colorAppliedCalendarIds = new Set<string>();
 export const RATIO_TASK_KIND = 'ratio-task';
 export const CRONOS_ENTRY_KIND = 'cronos-entry';
 export const DEFAULT_TASK_DURATION_MINUTES = 60;
@@ -48,7 +49,8 @@ export function isRatioMirrorEvent(
   ratioCalendarId?: string | null,
 ): boolean {
   const kind = ev.extendedProperties?.private?.impluviumKind;
-  if (kind === RATIO_TASK_KIND || kind === CRONOS_ENTRY_KIND) return true;
+  if (kind === CRONOS_ENTRY_KIND) return false;
+  if (kind === RATIO_TASK_KIND) return true;
   if (ratioCalendarId && ev.calendarId === ratioCalendarId) return true;
   return false;
 }
@@ -315,19 +317,22 @@ export async function ensureRatioCalendar(
     chosen = (await createRes.json()) as { id: string; summary?: string };
   }
 
-  // Apply brand color on calendarList entry
-  await fetchGoogleWithAuth(
-    account,
-    `${CALENDAR_API_BASE}/users/me/calendarList/${encodeURIComponent(chosen.id)}?colorRgbFormat=true`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        backgroundColor: RATIO_CALENDAR_BG,
-        foregroundColor: RATIO_CALENDAR_FG,
-      }),
-    },
-  ).catch(() => undefined);
+  // Apply brand color on calendarList entry only once per session when needed
+  if (!colorAppliedCalendarIds.has(chosen.id)) {
+    colorAppliedCalendarIds.add(chosen.id);
+    await fetchGoogleWithAuth(
+      account,
+      `${CALENDAR_API_BASE}/users/me/calendarList/${encodeURIComponent(chosen.id)}?colorRgbFormat=true`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          backgroundColor: RATIO_CALENDAR_BG,
+          foregroundColor: RATIO_CALENDAR_FG,
+        }),
+      },
+    ).catch(() => undefined);
+  }
 
   return { calendarId: chosen.id, duplicateWarning };
 }
@@ -410,6 +415,24 @@ export async function mirrorCronosEntryToCalendar(
   }
   const created = (await createRes.json()) as { id: string };
   return { eventId: created.id };
+}
+
+/**
+ * Deletes a mirrored Cronos time block event from the "Impluvium" Google Calendar.
+ */
+export async function deleteCronosCalendarEvent(
+  account: GoogleAccountConnection,
+  calendarId: string,
+  eventId: string,
+): Promise<void> {
+  const res = await fetchGoogleWithAuth(
+    account,
+    `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
+    { method: 'DELETE' },
+  );
+  if (!res.ok && res.status !== 404 && res.status !== 410) {
+    throw new Error(`Falha ao excluir bloco Cronos no calendário (${res.status}).`);
+  }
 }
 
 export async function upsertRatioMirrorEvent(

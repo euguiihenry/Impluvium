@@ -11,10 +11,12 @@ import {
 } from '../../lib/cronos';
 import type { GoogleAccountConnection, GoogleCalendarEventItem } from '../../lib/googleCalendar';
 import {
+  deleteCronosCalendarEvent,
   ensureRatioCalendar,
   mirrorCronosEntryToCalendar,
 } from '../../lib/ratioCalendarMirror';
-import type { PriorityTask, UserCategory } from '../../lib/priority';
+import type { PriorityTask, TaskLabel, UserCategory } from '../../lib/priority';
+import type { ProjectsGoalsState } from '../../lib/projectsGoals';
 import { ClockModule } from '../clock/ClockModule';
 import { CronosReportView } from './CronosReportView';
 import { CronosTimerView } from './CronosTimerView';
@@ -28,7 +30,10 @@ interface CronosModuleProps {
   activeSession: ActiveCronosSession | null;
   setActiveSession: Dispatch<SetStateAction<ActiveCronosSession | null>>;
   tasks: PriorityTask[];
+  setTasks?: Dispatch<SetStateAction<PriorityTask[]>>;
   categories?: UserCategory[];
+  labels?: TaskLabel[];
+  projectsGoals?: ProjectsGoalsState;
   alarms: AlarmItem[];
   setAlarms: Dispatch<SetStateAction<AlarmItem[]>>;
   googleAccounts: GoogleAccountConnection[];
@@ -52,7 +57,10 @@ export function CronosModule({
   activeSession,
   setActiveSession,
   tasks,
+  setTasks,
   categories,
+  labels = [],
+  projectsGoals,
   alarms,
   setAlarms,
   googleAccounts,
@@ -69,15 +77,16 @@ export function CronosModule({
     setActiveSession(null);
     setEntries((prev) => [entry, ...prev]);
 
-    if (dataAccount) {
+    const mirrorAccount = dataAccount || googleAccounts[0] || null;
+    if (mirrorAccount) {
       try {
         let calId = ratioCalendarId || null;
         if (!calId) {
-          const ensured = await ensureRatioCalendar(dataAccount, null);
+          const ensured = await ensureRatioCalendar(mirrorAccount, null);
           calId = ensured.calendarId;
           onUpdateRatioCalendarId?.(calId);
         }
-        const mirrored = await mirrorCronosEntryToCalendar(dataAccount, calId, entry);
+        const mirrored = await mirrorCronosEntryToCalendar(mirrorAccount, calId, entry);
         setEntries((prev) =>
           prev.map((item) =>
             item.id === entry.id
@@ -94,13 +103,47 @@ export function CronosModule({
     }
   };
 
-  const handleStartManual = (title: string, project?: string) => {
+  const mirrorExistingEntry = async (entry: CronosTimeEntry) => {
+    const mirrorAccount = dataAccount || googleAccounts[0] || null;
+    if (!mirrorAccount) {
+      onShowToast?.('Conecte uma conta Google para espelhar no calendário.', true);
+      return;
+    }
+    try {
+      let calId = ratioCalendarId || null;
+      if (!calId) {
+        const ensured = await ensureRatioCalendar(mirrorAccount, null);
+        calId = ensured.calendarId;
+        onUpdateRatioCalendarId?.(calId);
+      }
+      const mirrored = await mirrorCronosEntryToCalendar(mirrorAccount, calId, entry);
+      setEntries((prev) =>
+        prev.map((item) =>
+          item.id === entry.id
+            ? { ...item, calendarEventId: mirrored.eventId, updatedAt: Date.now() }
+            : item,
+        ),
+      );
+      onShowToast?.('Sessão sincronizada com o calendário Impluvium.');
+    } catch {
+      onShowToast?.('Não foi possível sincronizar com o calendário agora.', true);
+    }
+  };
+
+  const handleStartManual = (
+    title: string,
+    project?: string,
+    goalName?: string,
+    department?: string,
+  ) => {
     setActiveSession(
       startCronosSession({
         id: crypto.randomUUID(),
         title,
         sourceKind: 'manual',
         project,
+        goalName,
+        department,
       }),
     );
   };
@@ -110,13 +153,28 @@ export function CronosModule({
       void finalizeAndMirrorSession(activeSession);
       return;
     }
+    const linkedGoal = task.goalId
+      ? projectsGoals?.goals.find((g) => g.id === task.goalId)
+      : undefined;
+    const linkedProject = linkedGoal?.projectId
+      ? projectsGoals?.projects.find((p) => p.id === linkedGoal.projectId)
+      : undefined;
+    const matchedSubDept = projectsGoals?.subDepartments.find((sd) =>
+      new RegExp(`^${sd.code}\\b`, 'i').test(task.title.trim()),
+    );
+    const department = matchedSubDept
+      ? `${matchedSubDept.code} — ${matchedSubDept.name}`
+      : task.labels?.[0];
+
     setActiveSession(
       startCronosSession({
         id: crypto.randomUUID(),
         title: task.title,
         sourceKind: 'task',
         taskId: task.id,
-        project: task.labels?.[0] || task.category,
+        project: linkedProject?.name || task.labels?.[0] || task.category,
+        goalName: linkedGoal?.name,
+        department,
         tags: task.labels,
       }),
     );
@@ -143,10 +201,34 @@ export function CronosModule({
 
   const handleDeleteEntry = (id: string) => {
     const now = Date.now();
+    const target = entries.find((e) => e.id === id);
     setEntries((prev) =>
       prev.map((e) => (e.id === id ? { ...e, deletedAt: now, updatedAt: now } : e)),
     );
-    onShowToast?.('Sessão removida.');
+
+    // If linked to a Ratio task, uncheck it so it can be completed again
+    if (target?.sourceKind === 'task' && target.taskId && setTasks) {
+      const nowIso = new Date().toISOString();
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === target.taskId
+            ? { ...t, completed: false, completedAt: undefined, updatedAt: nowIso }
+            : t,
+        ),
+      );
+    }
+
+    // Delete mirrored event from Google Calendar as well
+    const mirrorAccount = dataAccount || googleAccounts[0] || null;
+    if (target?.calendarEventId && mirrorAccount && ratioCalendarId) {
+      void deleteCronosCalendarEvent(
+        mirrorAccount,
+        ratioCalendarId,
+        target.calendarEventId,
+      ).catch(() => undefined);
+    }
+
+    onShowToast?.('Sessão removida (calendário e tarefa atualizados).');
   };
 
   return (
@@ -195,6 +277,8 @@ export function CronosModule({
           entries={entries}
           tasks={tasks}
           categories={categories}
+          labels={labels}
+          projectsGoals={projectsGoals}
           googleAccounts={googleAccounts}
           ratioCalendarId={ratioCalendarId}
           onStartManual={handleStartManual}
@@ -213,6 +297,40 @@ export function CronosModule({
             setActiveSession(null);
             onShowToast?.('Sessão descartada.');
           }}
+          onUpdateActiveStartTime={(newStartedAt) => {
+            setActiveSession((prev) => {
+              if (!prev) return null;
+              const deltaSec = Math.round((prev.startedAt - newStartedAt) / 1000);
+              return {
+                ...prev,
+                startedAt: newStartedAt,
+                accumulatedSec: Math.max(0, prev.accumulatedSec + deltaSec),
+              };
+            });
+            onShowToast?.('Horário de início atualizado.');
+          }}
+          onUpdateEntryTimes={(id, startedAt, endedAt) => {
+            const safeEnd = Math.max(startedAt + 60_000, endedAt);
+            const durationSec = Math.max(60, Math.round((safeEnd - startedAt) / 1000));
+            const target = entries.find((e) => e.id === id);
+            setEntries((prev) =>
+              prev.map((e) =>
+                e.id === id
+                  ? { ...e, startedAt, endedAt: safeEnd, durationSec, updatedAt: Date.now() }
+                  : e,
+              ),
+            );
+            onShowToast?.('Horários da sessão atualizados.');
+            if (target) {
+              void mirrorExistingEntry({
+                ...target,
+                startedAt,
+                endedAt: safeEnd,
+                durationSec,
+              });
+            }
+          }}
+          onSyncEntryToCalendar={(entry) => void mirrorExistingEntry(entry)}
           onDeleteEntry={handleDeleteEntry}
         />
       )}

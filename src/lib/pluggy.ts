@@ -168,6 +168,19 @@ const PLUGGY_CONNECT_SRI =
 
 const apiKeyCache = new Map<string, { apiKey: string; expiresAt: number }>();
 
+function hashCacheKey(input: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+export function clearPluggyMemoryCache(): void {
+  apiKeyCache.clear();
+}
+
 async function pluggyFetch<T>(
   path: string,
   init: RequestInit = {},
@@ -214,7 +227,7 @@ export async function authenticatePluggy(
     );
   }
 
-  const cacheKey = `${cleanId}:${cleanSecret}`;
+  const cacheKey = hashCacheKey(`${cleanId}:${cleanSecret}`);
   const cached = apiKeyCache.get(cacheKey);
   if (!forceRefresh && cached && cached.expiresAt > Date.now() + 60_000) {
     return cached.apiKey;

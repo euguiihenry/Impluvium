@@ -104,7 +104,11 @@ export function sanitizeEmailHtml(
 
     // Block remote images by default; allow cid: and safe inline data:image/*
     if (tag === 'IMG') {
-      const src = (node.getAttribute('src') || '').trim();
+      let src = (node.getAttribute('src') || '').trim();
+      if (allowRemoteImages && src.startsWith('//')) {
+        src = `https:${src}`;
+        node.setAttribute('src', src);
+      }
       const isInline = INLINE_IMG_PROTOCOLS.test(src);
       const isHttps = /^https:\/\//i.test(src);
 

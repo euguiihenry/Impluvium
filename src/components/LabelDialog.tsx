@@ -51,7 +51,7 @@ export function LabelDialog({
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      title={editingLabel ? 'Editar Etiqueta' : 'Nova Etiqueta (Label)'}
+      title={editingLabel ? 'Editar Departamento' : 'Novo Departamento'}
       size="md"
       footer={
         <div className="flex w-full justify-end gap-2">
@@ -64,14 +64,14 @@ export function LabelDialog({
             variant="primary"
             className="rounded-xl font-semibold"
           >
-            Salvar Etiqueta
+            Salvar Departamento
           </Button>
         </div>
       }
     >
       <form id="label-dialog-form" onSubmit={handleSubmit} className="space-y-5">
         <TextField isRequired value={name} onChange={setName}>
-          <Label htmlFor="label-name-input">Nome da etiqueta (@etiqueta)</Label>
+          <Label htmlFor="label-name-input">Nome do departamento (@departamento)</Label>
           <Input
             id="label-name-input"
             placeholder="Ex: fiscal, urgente, cliente_x"
@@ -81,13 +81,13 @@ export function LabelDialog({
             className="w-full"
           />
           <Description>
-            Dica: você também pode digitar <code>@etiqueta</code> direto no campo da tarefa.
+            Dica: você também pode digitar <code>@departamento</code> direto no campo da tarefa.
           </Description>
         </TextField>
 
         <div className="space-y-2">
-          <span className="text-xs font-medium text-muted">Cor da etiqueta</span>
-          <div role="radiogroup" aria-label="Cor da etiqueta" className="flex flex-wrap gap-2">
+          <span className="text-xs font-medium text-muted">Cor do departamento</span>
+          <div role="radiogroup" aria-label="Cor do departamento" className="flex flex-wrap gap-2">
             {(Object.keys(TAG_COLORS) as TagColorKey[]).map((key) => {
               const selected = color === key;
               return (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -6,10 +6,13 @@ import {
   Eye,
   EyeOff,
   Landmark,
+  Layers,
   PieChart,
   Plus,
+  Repeat,
   Search,
   Settings,
+  Sparkles,
   Trash2,
   TrendingUp,
   Wallet,
@@ -28,6 +31,10 @@ import {
   type PluggyTransaction,
 } from '../../lib/pluggy';
 
+import type { FinanceLedgerState } from '../../lib/financeLedger';
+import type { GoalItem } from '../../lib/projectsGoals';
+import { FinanceLedgerView, type LedgerSubTab } from './FinanceLedgerView';
+
 interface FinanceModuleProps {
   pluggyClientId: string;
   pluggyClientSecret: string;
@@ -36,9 +43,13 @@ interface FinanceModuleProps {
   onUpdateConnection: (conn: OpenFinanceConnection) => void;
   onRemoveConnection: (id: string) => void;
   onOpenSettings: () => void;
+  ledger?: FinanceLedgerState;
+  setLedger?: Dispatch<SetStateAction<FinanceLedgerState>>;
+  goals?: GoalItem[];
+  onShowToast?: (text: string, isError?: boolean) => void;
 }
 
-type FinanceTab = 'accounts' | 'bills' | 'investments';
+type FinanceTab = 'accounts' | 'bills' | 'investments' | 'planning';
 type AccountsSubmenu = 'all' | 'transfers' | 'yields' | 'fixed';
 type BillsSubmenu = 'all' | 'open' | 'closed' | 'future';
 function formatCompactBRL(value: number): string {
@@ -582,6 +593,10 @@ export function FinanceModule({
   onUpdateConnection,
   onRemoveConnection,
   onOpenSettings,
+  ledger,
+  setLedger,
+  goals,
+  onShowToast,
 }: FinanceModuleProps) {
   const [serverConfigured, setServerConfigured] = useState(false);
   const hasCredentials =
@@ -597,7 +612,8 @@ export function FinanceModule({
     };
   }, [pluggyClientId, pluggyClientSecret]);
 
-  const [activeTab, setActiveTab] = useState<FinanceTab>('accounts');
+  const [activeTab, setActiveTab] = useState<FinanceTab>('planning');
+  const [ledgerSubTab, setLedgerSubTab] = useState<LedgerSubTab>('summary');
   const [accountsSubmenu, setAccountsSubmenu] = useState<AccountsSubmenu>('all');
   const [billsSubmenu, setBillsSubmenu] = useState<BillsSubmenu>('all');
   const [selectedBillCategory, setSelectedBillCategory] = useState<string>('all');
@@ -621,6 +637,18 @@ export function FinanceModule({
   // Filters
   const [daysWindow, setDaysWindow] = useState<30 | 60 | 90>(90);
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
+  const structuredTotals = useMemo(() => {
+    if (!ledger) return null;
+    const matchMonth = (iso: string) =>
+      selectedMonth === 'all' || (iso || '').slice(0, 7) === selectedMonth;
+    const inflow = ledger.incomes
+      .filter((i) => matchMonth(i.date))
+      .reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
+    const outflow = ledger.expenses
+      .filter((e) => matchMonth(e.date))
+      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    return { inflow, outflow };
+  }, [ledger, selectedMonth]);
   const [selectedBankAccountId, setSelectedBankAccountId] = useState<string>('all');
   const [txTypeFilter, setTxTypeFilter] = useState<TxTypeFilter>('all');
   const [ignoreInternalTransfers, setIgnoreInternalTransfers] = useState(false);
@@ -1555,12 +1583,14 @@ export function FinanceModule({
                 Entradas ({selectedMonth === 'all' ? `${daysWindow}d` : formatMonthKeyLabel(selectedMonth, true)})
               </span>
               <strong className="finance-kpi-value is-in">
-                +{formatBRL(cashflowTotals.inflow)}
+                +{formatBRL(structuredTotals ? structuredTotals.inflow : cashflowTotals.inflow)}
               </strong>
               <span className="hint-text">
-                {cashflowTotals.ignoredCount > 0
-                  ? `${cashflowTotals.ignoredCount} lançamento(s) ignorado(s)`
-                  : 'Créditos em conta no período'}
+                {structuredTotals
+                  ? 'Receitas no Estruturado'
+                  : cashflowTotals.ignoredCount > 0
+                    ? `${cashflowTotals.ignoredCount} lançamento(s) ignorado(s)`
+                    : 'Créditos em conta no período'}
               </span>
             </div>
 
@@ -1583,12 +1613,14 @@ export function FinanceModule({
                 Saídas ({selectedMonth === 'all' ? `${daysWindow}d` : formatMonthKeyLabel(selectedMonth, true)})
               </span>
               <strong className="finance-kpi-value is-out">
-                -{formatBRL(cashflowTotals.outflow)}
+                -{formatBRL(structuredTotals ? structuredTotals.outflow : cashflowTotals.outflow)}
               </strong>
               <span className="hint-text">
-                {ignoreInternalTransfers && cashflowTotals.ignoredCount > 0
-                  ? 'Excluindo transferências próprias'
-                  : 'Débitos em conta no período'}
+                {structuredTotals
+                  ? 'Despesas no Estruturado'
+                  : ignoreInternalTransfers && cashflowTotals.ignoredCount > 0
+                    ? 'Excluindo transferências próprias'
+                    : 'Débitos em conta no período'}
               </span>
             </div>
 
@@ -1613,36 +1645,91 @@ export function FinanceModule({
             </div>
           </section>
 
-          {/* Module Tabs */}
-          <div className="finance-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'accounts'}
-              className={`finance-tab-btn ${activeTab === 'accounts' ? 'is-active' : ''}`}
-              onClick={() => setActiveTab('accounts')}
+          {/* Clean 2-column layout with semantic <aside> navigation */}
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+            <aside
+              aria-label="Navegação de Finanças"
+              className="w-full shrink-0 rounded-xl bg-surface p-3 lg:sticky lg:top-4 lg:w-60"
             >
-              <Landmark size={15} /> Contas &amp; Extrato
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'bills'}
-              className={`finance-tab-btn ${activeTab === 'bills' ? 'is-active' : ''}`}
-              onClick={() => setActiveTab('bills')}
-            >
-              <CreditCard size={15} /> Faturas do Cartão
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'investments'}
-              className={`finance-tab-btn ${activeTab === 'investments' ? 'is-active' : ''}`}
-              onClick={() => setActiveTab('investments')}
-            >
-              <TrendingUp size={15} /> Investimentos
-            </button>
-          </div>
+              {ledger && setLedger && (
+                <div className="mb-3">
+                  <p className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    Estruturado
+                  </p>
+                  <nav className="flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
+                    {(
+                      [
+                        ['summary', 'Resumo (Ciclo & Ano)', PieChart, null],
+                        ['income', 'Receitas', ArrowDownLeft, ledger.incomes.length],
+                        ['expenses', 'Despesas', ArrowUpRight, ledger.expenses.length],
+                        ['custeios', 'Custeios', Repeat, ledger.custeios.length],
+                        ['cost-centers', 'Centros de Custo', Layers, ledger.costCenters.length],
+                        ['pluggy', 'Importar Pluggy', Sparkles, null],
+                      ] as const
+                    ).map(([id, label, Icon, count]) => {
+                      const isActive = activeTab === 'planning' && ledgerSubTab === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('planning');
+                            setLedgerSubTab(id);
+                          }}
+                          className={`flex min-h-[38px] shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                            isActive
+                              ? 'bg-accent/15 font-semibold text-foreground'
+                              : 'text-muted hover:bg-surface-secondary hover:text-foreground'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <Icon size={14} className={isActive ? 'text-accent' : undefined} />
+                            <span>{label}</span>
+                          </span>
+                          {count !== null && (
+                            <span className="text-[11px] opacity-70 tabular-nums">{count}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                </div>
+              )}
+
+              <div>
+                <p className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Open Finance (Pluggy)
+                </p>
+                <nav className="flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
+                  {(
+                    [
+                      ['accounts', 'Contas & Extrato', Landmark],
+                      ['bills', 'Faturas do Cartão', CreditCard],
+                      ['investments', 'Investimentos', TrendingUp],
+                    ] as const
+                  ).map(([id, label, Icon]) => {
+                    const isActive = activeTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setActiveTab(id)}
+                        className={`flex min-h-[38px] shrink-0 items-center gap-2 rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                          isActive
+                            ? 'bg-accent/15 font-semibold text-foreground'
+                            : 'text-muted hover:bg-surface-secondary hover:text-foreground'
+                        }`}
+                      >
+                        <Icon size={14} className={isActive ? 'text-accent' : undefined} />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
+            </aside>
+
+            <div className="min-w-0 flex-1 space-y-4">
 
           {/* TAB 1: Accounts & Cashflow */}
           {activeTab === 'accounts' && (
@@ -2300,6 +2387,19 @@ export function FinanceModule({
               )}
             </div>
           )}
+          {/* TAB 4: Estruturado (Income, Expenses, Custeios, Centros de Custo + Pluggy) */}
+          {activeTab === 'planning' && ledger && setLedger && (
+            <FinanceLedgerView
+              ledger={ledger}
+              setLedger={setLedger}
+              goals={goals ?? []}
+              pluggyTransactions={bankTransactions}
+              activeSubTab={ledgerSubTab}
+              onChangeSubTab={setLedgerSubTab}
+              onShowToast={onShowToast}
+            />
+          )}
+
           {/* TAB 3: Investments */}
           {activeTab === 'investments' && (
             <section className="finance-panel">
@@ -2433,6 +2533,8 @@ export function FinanceModule({
               )}
             </section>
           )}
+            </div>
+          </div>
         </>
       )}
     </div>

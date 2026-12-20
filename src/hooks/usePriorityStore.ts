@@ -64,11 +64,7 @@ export function usePriorityStore() {
   );
 
   const [labels, setLabels] = useState<TaskLabel[]>(() =>
-    loadJson<TaskLabel[]>(LABELS_STORAGE_KEY, [
-      { id: 'lbl-urgente', name: 'urgente', color: 'red' },
-      { id: 'lbl-cliente', name: 'cliente', color: 'blue' },
-      { id: 'lbl-lote', name: 'lote', color: 'teal' },
-    ])
+    loadJson<TaskLabel[]>(LABELS_STORAGE_KEY, [])
   );
 
   const [categories, setCategories] = useState<UserCategory[]>(() =>

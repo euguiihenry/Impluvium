@@ -21,9 +21,13 @@ export type CloudDomainName =
   | `gravitus-shard-${string}.json`
   | 'focus.json'
   | 'time-entries.json'
+  | 'cronos-active.json'
   | 'alarms.json'
   | 'finance.json'
+  | 'finance-ledger.json'
   | 'mood.json'
+  | 'cycles.json'
+  | 'projects-goals.json'
   | 'settings.json';
 
 export interface DriveManifest {

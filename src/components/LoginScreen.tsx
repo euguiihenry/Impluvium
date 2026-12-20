@@ -65,18 +65,18 @@ function GoogleLogoSvg() {
 const BENEFITS = [
   {
     icon: ListChecks,
-    title: 'Prioridades no Ratio',
-    description: 'Fila inteligente com cálculo 1–10, filtros e espelho no calendário RA - Ratio.',
+    title: 'Foco e clareza diária',
+    description: 'Priorize o que realmente importa hoje e acompanhe suas metas a cada ciclo.',
   },
   {
     icon: Calendar,
-    title: 'Agenda e E-mail integrados',
-    description: 'Múltiplas contas Google Calendar, bloqueio automático e caixa de entrada.',
+    title: 'Agenda, e-mails e tempo',
+    description: 'Seus compromissos, caixa de entrada e blocos de trabalho em perfeita sintonia.',
   },
   {
     icon: Landmark,
-    title: 'Finanças e Bem-estar',
-    description: 'Open Finance, notas rápidas, foco Pomodoro e diário de humor em um só lugar.',
+    title: 'Conhecimento e finanças',
+    description: 'Notas conectadas, flashcards e controle financeiro estruturado em um só lugar.',
   },
 ];
 
@@ -149,50 +149,48 @@ export function LoginScreen({
     <div className="min-h-dvh w-full bg-background text-foreground px-4 py-6 sm:px-6 lg:px-10 flex items-center justify-center">
       <div className="mx-auto grid w-full max-w-5xl grid-cols-1 items-center gap-6 lg:grid-cols-[55fr_45fr] lg:gap-12">
         {/* Left: Brand & Value Proposition */}
-        <section className="flex flex-col items-center text-center lg:items-start lg:text-left space-y-5">
+        <section className="flex flex-col items-center text-center lg:items-start lg:text-left space-y-6">
           <div className="flex items-center gap-3">
-            <ImpluviumLogo size={36} className="rounded-xl" />
-            <span className="text-xl font-bold tracking-tight text-foreground">
+            <ImpluviumLogo size={40} className="rounded-xl" />
+            <span className="text-2xl font-bold tracking-tight text-foreground">
               Impluvium
             </span>
           </div>
 
-          <div className="space-y-2.5 max-w-md">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-              Seu workspace pessoal, unificado e sem ruído.
+          <div className="space-y-3 max-w-lg">
+            <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl lg:text-[42px] lg:leading-[1.12]">
+              Sua vida inteira, em um só ritmo.
             </h1>
-            <p className="text-sm text-muted">
-              Organize tarefas, agenda, e-mails, finanças, notas e humor em um ambiente único pensado para foco diário.
+            <p className="text-sm leading-relaxed text-muted sm:text-base">
+              Reúna tarefas, agenda, projetos, finanças e conhecimento em um espaço calmo, rápido e feito para você produzir sem distrações.
             </p>
           </div>
 
-          <ul className="hidden lg:flex flex-col gap-3 pt-1 max-w-md">
+          <ul className="hidden lg:flex flex-col gap-3.5 pt-1 max-w-md">
             {BENEFITS.map((item) => {
               const Icon = item.icon;
               return (
                 <li key={item.title} className="flex items-start gap-3">
-                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-secondary text-accent">
-                    <Icon size={16} />
+                  <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-surface text-accent shadow-xs">
+                    <Icon size={17} />
                   </span>
                   <div>
                     <p className="text-sm font-semibold text-foreground">{item.title}</p>
-                    <p className="text-xs text-muted">{item.description}</p>
+                    <p className="text-xs leading-relaxed text-muted">{item.description}</p>
                   </div>
                 </li>
               );
             })}
           </ul>
-          <div className="w-full max-w-md rounded-xl bg-surface-secondary p-4 text-left space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-              <ShieldCheck size={15} className="shrink-0 text-accent" />
-              <span>Seus dados ficam na sua conta Google</span>
-            </div>
-            <p className="text-xs leading-relaxed text-muted">
-              O Impluvium guarda notas, preferências, humor, finanças e tarefas numa pasta oculta (<code>appDataFolder</code>) do seu Google Drive. Só este app acessa essa pasta; ela não aparece nos seus arquivos. Tarefas agendadas aparecem no calendário &apos;RA - Ratio&apos; do seu Google Calendar. Usamos um servidor apenas para autenticação e para renovar o acesso à sua conta Google.{' '}
+
+          <div className="flex items-center gap-2 text-xs text-muted max-w-md">
+            <ShieldCheck size={15} className="shrink-0 text-accent" />
+            <span>
+              Privacidade real: seus dados ficam salvos na sua própria conta Google.{' '}
               <Link href="/privacidade" className="text-accent underline">
                 Saiba mais
               </Link>
-            </p>
+            </span>
           </div>
         </section>
 
@@ -350,9 +348,6 @@ export function LoginScreen({
           <Separator className="my-5" />
 
           <Card.Footer className="flex flex-col items-center gap-2 text-center">
-            <p className="text-xs text-muted">
-              Organizador pessoal com tarefas, Google Calendar, finanças, notas e diário de humor.
-            </p>
             <div className="flex items-center gap-2 text-xs">
               <Link href="/privacidade" className="text-muted hover:text-foreground">
                 Política de Privacidade

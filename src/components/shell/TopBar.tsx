@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { Button, Kbd, Tooltip } from '@heroui/react';
-import { Menu, Search } from 'lucide-react';
+import { Kbd, Tooltip } from '@heroui/react';
+import { Search } from 'lucide-react';
 import type { HubModuleMeta } from '../../modules/registry';
 import { useCloudStatus } from '../../lib/cloud/useCloudStatus';
 import type { ThemePreference } from '../SettingsDialog';
@@ -9,7 +9,6 @@ import { cn } from '../../lib/utils';
 
 interface TopBarProps {
   activeModuleMeta: HubModuleMeta;
-  onOpenMobileMenu: () => void;
   onOpenCommandPalette: () => void;
   cloudStatus: 'idle' | 'syncing' | 'synced' | 'error' | 'setup-needed' | string;
   googleReconnectRequired: boolean;
@@ -23,7 +22,6 @@ interface TopBarProps {
 
 export function TopBar({
   activeModuleMeta,
-  onOpenMobileMenu,
   onOpenCommandPalette,
   cloudStatus,
   googleReconnectRequired,
@@ -61,21 +59,10 @@ export function TopBar({
   return (
     <header
       aria-label="Barra superior do Impluvium"
-      className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-separator bg-surface px-4 sm:px-5 lg:px-6 pt-[env(safe-area-inset-top)]"
+      className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-separator bg-surface px-3 sm:px-5 lg:px-6 pt-[env(safe-area-inset-top)]"
     >
-      {/* Left: Mobile Drawer Trigger + Active Module Title */}
+      {/* Left: Active Module Title */}
       <div className="flex min-w-0 items-center gap-2.5">
-        <Button
-          isIconOnly
-          size="sm"
-          variant="ghost"
-          aria-label="Abrir menu de navegação"
-          onPress={onOpenMobileMenu}
-          className="rounded-lg text-foreground lg:hidden min-h-[44px] min-w-[44px]"
-        >
-          <Menu size={20} />
-        </Button>
-
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-secondary text-accent">
             <ActiveIcon size={16} />
@@ -91,14 +78,14 @@ export function TopBar({
       </div>
 
       {/* Right: Command Palette + Sync Dot + Theme + Clock */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1 sm:gap-2">
         <button
           type="button"
           onClick={onOpenCommandPalette}
           aria-label="Buscar ou ir para módulo (Ctrl/Cmd + K)"
-          className="flex h-8 items-center gap-2 rounded-lg border border-border bg-surface-secondary px-2.5 text-xs text-muted transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-focus"
+          className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-lg border border-transparent bg-transparent text-xs text-muted transition-colors hover:bg-surface-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-focus sm:h-8 sm:min-h-0 sm:min-w-0 sm:border-border sm:bg-surface-secondary sm:px-2.5"
         >
-          <Search size={14} className="shrink-0" />
+          <Search size={18} className="shrink-0 sm:size-3.5" />
           <span className="hidden sm:inline">Buscar ou ir para…</span>
           <Kbd className="hidden md:inline-flex text-[10px]">⌘K</Kbd>
         </button>
@@ -110,9 +97,9 @@ export function TopBar({
             onClick={() => {
               if (isNeedsReauth && onReconnectGoogle) onReconnectGoogle();
             }}
-            className="flex size-7 items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-focus"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-focus sm:size-7 sm:min-h-0 sm:min-w-0"
           >
-            <span className={cn('size-2 rounded-full', syncTone)} />
+            <span className={cn('size-2.5 rounded-full sm:size-2', syncTone)} />
           </button>
           <Tooltip.Content placement="bottom">
             <p>{syncLabel}</p>

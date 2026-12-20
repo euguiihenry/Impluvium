@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Chip, Input, ScrollShadow } from '@heroui/react';
+import { Button, Card, Chip, ScrollShadow } from '@heroui/react';
 import {
   Calendar,
   Check,
+  Edit3,
   ListChecks,
   Pause,
   Play,
@@ -11,6 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ResponsiveModal } from '../../components/dialogs/ResponsiveModal';
 import {
   formatDurationHms,
   formatDurationHuman,
@@ -24,7 +26,8 @@ import {
   type GoogleCalendarEventItem,
 } from '../../lib/googleCalendar';
 import { isRatioMirrorEvent } from '../../lib/ratioCalendarMirror';
-import { sortTasksByPriority, type PriorityTask, type UserCategory } from '../../lib/priority';
+import { sortTasksByPriority, type PriorityTask, type TaskLabel, type UserCategory } from '../../lib/priority';
+import type { ProjectsGoalsState } from '../../lib/projectsGoals';
 import { cn } from '../../lib/utils';
 
 interface CronosTimerViewProps {
@@ -32,16 +35,33 @@ interface CronosTimerViewProps {
   entries: CronosTimeEntry[];
   tasks: PriorityTask[];
   categories?: UserCategory[];
+  labels?: TaskLabel[];
+  projectsGoals?: ProjectsGoalsState;
   googleAccounts: GoogleAccountConnection[];
   ratioCalendarId?: string | null;
-  onStartManual: (title: string, project?: string) => void;
+  onStartManual: (title: string, project?: string, goalName?: string, department?: string) => void;
   onStartFromTask: (task: PriorityTask) => void;
   onStartFromEvent: (event: GoogleCalendarEventItem, calendarName?: string) => void;
   onPause: () => void;
   onResume: () => void;
   onStopAndSave: () => void;
   onDiscard: () => void;
+  onUpdateActiveStartTime?: (newStartedAt: number) => void;
+  onUpdateEntryTimes?: (id: string, startedAt: number, endedAt: number) => void;
+  onSyncEntryToCalendar?: (entry: CronosTimeEntry) => void;
   onDeleteEntry: (id: string) => void;
+}
+
+function toDatetimeLocalValue(epochMs: number): string {
+  const d = new Date(epochMs);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function toTimeValue(epochMs: number): string {
+  const d = new Date(epochMs);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function CronosTimerView({
@@ -49,6 +69,8 @@ export function CronosTimerView({
   entries,
   tasks,
   categories,
+  labels = [],
+  projectsGoals,
   googleAccounts,
   ratioCalendarId,
   onStartManual,
@@ -58,10 +80,22 @@ export function CronosTimerView({
   onResume,
   onStopAndSave,
   onDiscard,
+  onUpdateActiveStartTime,
+  onUpdateEntryTimes,
+  onSyncEntryToCalendar,
   onDeleteEntry,
 }: CronosTimerViewProps) {
+  const [editingEntry, setEditingEntry] = useState<{
+    id: string;
+    title: string;
+    startLocal: string;
+    endLocal: string;
+  } | null>(null);
   const [manualTitle, setManualTitle] = useState('');
-  const [manualProject, setManualProject] = useState('');
+  const [selectedProject, setSelectedProject] = useState('');
+  const [selectedGoal, setSelectedGoal] = useState('');
+  const [selectedDept, setSelectedDept] = useState('');
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [tickNow, setTickNow] = useState(() => Date.now());
   const [todayEvents, setTodayEvents] = useState<Array<{ ev: GoogleCalendarEventItem; calName: string }>>([]);
 
@@ -111,10 +145,37 @@ export function CronosTimerView({
     };
   }, [googleAccounts, ratioCalendarId]);
 
+  const todayIso = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, []);
+
+  // Card "Iniciar de uma tarefa": apenas tarefas de hoje OU tarefas sem data
   const openTasks = useMemo(
-    () => sortTasksByPriority(tasks.filter((t) => !t.completed), categories).slice(0, 12),
-    [tasks, categories],
+    () =>
+      sortTasksByPriority(
+        tasks.filter((t) => {
+          if (t.completed) return false;
+          if (!t.scheduledAt) return true;
+          return t.scheduledAt.slice(0, 10) === todayIso;
+        }),
+        categories,
+      ).slice(0, 20),
+    [tasks, categories, todayIso],
   );
+
+  // Busca ao vivo no campo do nome do cronômetro (todas tarefas pendentes + eventos de hoje)
+  const searchMatches = useMemo(() => {
+    const q = manualTitle.trim().toLowerCase();
+    if (!q) return { tasks: [] as PriorityTask[], events: [] as Array<{ ev: GoogleCalendarEventItem; calName: string }> };
+    const matchedTasks = tasks
+      .filter((t) => !t.completed && t.title.toLowerCase().includes(q))
+      .slice(0, 6);
+    const matchedEvents = todayEvents
+      .filter(({ ev }) => (ev.summary || '').toLowerCase().includes(q))
+      .slice(0, 6);
+    return { tasks: matchedTasks, events: matchedEvents };
+  }, [manualTitle, tasks, todayEvents]);
 
   const recentEntries = useMemo(
     () => entries.filter((e) => !e.deletedAt).slice(0, 12),
@@ -126,10 +187,89 @@ export function CronosTimerView({
 
   const handleManualSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
-    onStartManual(manualTitle.trim() || 'Sessão livre', manualProject.trim() || undefined);
+    onStartManual(
+      manualTitle.trim() || 'Sessão livre',
+      selectedProject.trim() || undefined,
+      selectedGoal.trim() || undefined,
+      selectedDept.trim() || undefined,
+    );
     setManualTitle('');
-    setManualProject('');
+    setSelectedProject('');
+    setSelectedGoal('');
+    setSelectedDept('');
+    setSuggestionsOpen(false);
   };
+
+  // Detect inline Toggl-style triggers: @ (Projeto), !! (Meta), # (Departamento)
+  const activeTrigger = useMemo(() => {
+    const projectMatch = manualTitle.match(/(?:^|\s)@([^\s@#!]*)$/);
+    if (projectMatch) {
+      return {
+        kind: 'project' as const,
+        query: projectMatch[1].toLowerCase(),
+        raw: `@${projectMatch[1]}`,
+      };
+    }
+    const goalMatch = manualTitle.match(/(?:^|\s)!!([^\s@#!]*)$/);
+    if (goalMatch) {
+      return {
+        kind: 'goal' as const,
+        query: goalMatch[1].toLowerCase(),
+        raw: `!!${goalMatch[1]}`,
+      };
+    }
+    const deptMatch = manualTitle.match(/(?:^|\s)#([^\s@#!]*)$/);
+    if (deptMatch) {
+      return {
+        kind: 'dept' as const,
+        query: deptMatch[1].toLowerCase(),
+        raw: `#${deptMatch[1]}`,
+      };
+    }
+    return null;
+  }, [manualTitle]);
+
+  const stripTriggerFromTitle = (rawToken: string) => {
+    setManualTitle((prev) =>
+      prev
+        .replace(new RegExp(`(?:^|\\s)${rawToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), '')
+        .trimStart(),
+    );
+  };
+
+  const projectSuggestions = useMemo(() => {
+    if (activeTrigger?.kind !== 'project') return [];
+    const q = activeTrigger.query;
+    return (projectsGoals?.projects ?? [])
+      .filter((p) => !q || p.name.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [projectsGoals?.projects, activeTrigger]);
+
+  const goalSuggestions = useMemo(() => {
+    if (activeTrigger?.kind !== 'goal') return [];
+    const q = activeTrigger.query;
+    return (projectsGoals?.goals ?? [])
+      .filter((g) => !q || g.name.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [projectsGoals?.goals, activeTrigger]);
+
+  const deptSuggestions = useMemo(() => {
+    if (activeTrigger?.kind !== 'dept') return [];
+    const q = activeTrigger.query;
+    const list: Array<{ key: string; label: string; kind: string }> = [
+      ...(projectsGoals?.subDepartments ?? []).map((sd) => ({
+        key: `sd:${sd.id}`,
+        label: `${sd.code} — ${sd.name}`,
+        kind: sd.parentLabelName,
+      })),
+      ...labels.map((l) => ({
+        key: `lbl:${l.id}`,
+        label: l.name,
+        kind: 'Grande Depto.',
+      })),
+    ];
+    return list.filter((d) => !q || d.label.toLowerCase().includes(q)).slice(0, 10);
+  }, [projectsGoals?.subDepartments, labels, activeTrigger]);
 
   return (
     <div className="space-y-4">
@@ -151,21 +291,55 @@ export function CronosTimerView({
                 >
                   {isRunning ? 'Em execução' : 'Pausado'}
                 </Chip>
-                <span className="text-xs text-muted">
+                <Chip size="sm" variant="soft" className="h-5 rounded-full bg-surface-secondary px-2 text-[11px] text-muted">
                   {activeSession.sourceKind === 'task'
-                    ? 'Tarefa (Ratio)'
+                    ? 'Ratio'
                     : activeSession.sourceKind === 'event'
-                      ? 'Evento (Calendário)'
-                      : 'Sessão livre'}
-                  {activeSession.project ? ` · ${activeSession.project}` : ''}
-                </span>
+                      ? 'Calendário'
+                      : 'Livre'}
+                </Chip>
+                {activeSession.project && (
+                  <Chip size="sm" variant="soft" className="h-5 rounded-full bg-surface-secondary px-2 text-[11px] text-foreground">
+                    {activeSession.project}
+                  </Chip>
+                )}
+                {activeSession.goalName && (
+                  <Chip size="sm" variant="soft" className="h-5 rounded-full bg-accent/15 px-2 text-[11px] text-foreground">
+                    {activeSession.goalName}
+                  </Chip>
+                )}
+                {activeSession.department && (
+                  <Chip size="sm" variant="soft" className="h-5 rounded-full bg-surface-secondary px-2 text-[11px] text-muted">
+                    {activeSession.department}
+                  </Chip>
+                )}
               </div>
               <h3 className="truncate text-lg font-semibold text-foreground">
                 {activeSession.title}
               </h3>
-              <p className="text-xs text-muted">
-                Ao concluir, o bloco real será salvo no calendário <strong>Impluvium</strong>.
-              </p>
+              <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+                <span>
+                  Ao concluir, o bloco real será salvo no calendário <strong>Impluvium</strong>.
+                </span>
+                {onUpdateActiveStartTime && (
+                  <label className="inline-flex items-center gap-1.5">
+                    <span>Início:</span>
+                    <input
+                      type="time"
+                      aria-label="Editar horário de início do cronômetro"
+                      value={toTimeValue(activeSession.startedAt)}
+                      onChange={(e) => {
+                        const [hh, mm] = e.target.value.split(':').map(Number);
+                        if (!Number.isFinite(hh) || !Number.isFinite(mm)) return;
+                        const d = new Date(activeSession.startedAt);
+                        d.setHours(hh, mm, 0, 0);
+                        onUpdateActiveStartTime(d.getTime());
+                      }}
+                      className="h-7 rounded-md border border-field-border bg-field px-1.5 text-xs text-foreground tabular-nums"
+                    />
+                  </label>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -220,31 +394,213 @@ export function CronosTimerView({
             </div>
           </div>
         ) : (
-          <form onSubmit={handleManualSubmit} className="flex flex-col gap-3 md:flex-row md:items-center">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
+          <form onSubmit={handleManualSubmit} className="space-y-2">
+            <div className="relative flex flex-wrap items-center gap-2 rounded-xl border border-field-border bg-field px-3 py-1.5 focus-within:ring-2 focus-within:ring-accent">
               <Timer size={18} className="shrink-0 text-accent" />
-              <Input
+
+              <input
+                type="text"
                 value={manualTitle}
-                onChange={(e) => setManualTitle(e.target.value)}
+                onFocus={() => setSuggestionsOpen(true)}
+                onBlur={() => setTimeout(() => setSuggestionsOpen(false), 150)}
+                onChange={(e) => {
+                  setManualTitle(e.target.value);
+                  setSuggestionsOpen(true);
+                }}
                 placeholder="No que você está trabalhando agora?"
-                className="w-full rounded-lg"
+                className="min-w-[180px] flex-1 bg-transparent py-1.5 text-sm text-foreground placeholder:text-muted focus:outline-none"
               />
+
+              {/* Selected inline pills (Toggl Track style) */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectedProject && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-medium text-foreground">
+                    @{selectedProject}
+                    <button
+                      type="button"
+                      aria-label="Remover projeto"
+                      onClick={() => setSelectedProject('')}
+                      className="text-muted hover:text-foreground"
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                )}
+                {selectedGoal && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-0.5 text-xs font-medium text-foreground">
+                    !! {selectedGoal}
+                    <button
+                      type="button"
+                      aria-label="Remover meta"
+                      onClick={() => setSelectedGoal('')}
+                      className="text-muted hover:text-foreground"
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                )}
+                {selectedDept && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-0.5 text-xs font-medium text-foreground">
+                    #{selectedDept}
+                    <button
+                      type="button"
+                      aria-label="Remover departamento"
+                      onClick={() => setSelectedDept('')}
+                      className="text-muted hover:text-foreground"
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                )}
+              </div>
+
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                className="h-9 shrink-0 gap-1.5 rounded-lg px-4 font-semibold"
+              >
+                <Play size={15} />
+                <span>Iniciar</span>
+              </Button>
+
+              {/* Unified floating dropdown: @Projeto | !!Meta | #Departamento | Tarefas & Eventos */}
+              {suggestionsOpen &&
+                (activeTrigger
+                  ? projectSuggestions.length > 0 ||
+                    goalSuggestions.length > 0 ||
+                    deptSuggestions.length > 0
+                  : searchMatches.tasks.length > 0 || searchMatches.events.length > 0) && (
+                  <div className="absolute left-0 right-0 top-full z-40 mt-1.5 max-h-64 overflow-y-auto rounded-xl bg-overlay p-1.5 shadow-xl">
+                    {activeTrigger?.kind === 'project' && (
+                      <div>
+                        <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                          Projetos (@)
+                        </p>
+                        {projectSuggestions.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onMouseDown={(ev) => {
+                              ev.preventDefault();
+                              setSelectedProject(p.name);
+                              stripTriggerFromTitle(activeTrigger.raw);
+                            }}
+                            className="block w-full truncate rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-surface-secondary"
+                          >
+                            @{p.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {activeTrigger?.kind === 'goal' && (
+                      <div>
+                        <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                          Metas (!!)
+                        </p>
+                        {goalSuggestions.map((g) => (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onMouseDown={(ev) => {
+                              ev.preventDefault();
+                              setSelectedGoal(g.name);
+                              stripTriggerFromTitle(activeTrigger.raw);
+                            }}
+                            className="block w-full truncate rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-surface-secondary"
+                          >
+                            !! {g.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {activeTrigger?.kind === 'dept' && (
+                      <div>
+                        <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                          Departamentos (#)
+                        </p>
+                        {deptSuggestions.map((d) => (
+                          <button
+                            key={d.key}
+                            type="button"
+                            onMouseDown={(ev) => {
+                              ev.preventDefault();
+                              setSelectedDept(d.label);
+                              stripTriggerFromTitle(activeTrigger.raw);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-surface-secondary"
+                          >
+                            <span className="truncate">#{d.label}</span>
+                            <span className="shrink-0 text-[10px] text-muted">{d.kind}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {!activeTrigger && searchMatches.tasks.length > 0 && (
+                      <div className="mb-1">
+                        <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                          Tarefas (Ratio)
+                        </p>
+                        {searchMatches.tasks.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onMouseDown={(ev) => {
+                              ev.preventDefault();
+                              onStartFromTask(t);
+                              setManualTitle('');
+                              setSuggestionsOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-surface-secondary"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5 truncate">
+                              <ListChecks size={13} className="shrink-0 text-accent" />
+                              <span className="truncate">{t.title}</span>
+                            </span>
+                            <Play size={12} className="shrink-0 text-muted" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {!activeTrigger && searchMatches.events.length > 0 && (
+                      <div>
+                        <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                          Eventos de hoje
+                        </p>
+                        {searchMatches.events.map(({ ev, calName }) => (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onMouseDown={(evClick) => {
+                              evClick.preventDefault();
+                              onStartFromEvent(ev, calName);
+                              setManualTitle('');
+                              setSuggestionsOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-surface-secondary"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5 truncate">
+                              <Calendar size={13} className="shrink-0 text-accent" />
+                              <span className="truncate">{ev.summary || '(Sem título)'}</span>
+                            </span>
+                            <Play size={12} className="shrink-0 text-muted" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
             </div>
-            <Input
-              value={manualProject}
-              onChange={(e) => setManualProject(e.target.value)}
-              placeholder="Projeto / categoria (opcional)"
-              className="w-full rounded-lg md:w-52"
-            />
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              className="h-9 shrink-0 gap-1.5 rounded-lg px-4 font-semibold"
-            >
-              <Play size={15} />
-              <span>Iniciar</span>
-            </Button>
+
+            <p className="px-1 text-[11px] text-muted">
+              Atalhos no campo: digite <code className="rounded bg-surface-secondary px-1">@</code> para Projeto,{' '}
+              <code className="rounded bg-surface-secondary px-1">!!</code> para Meta e{' '}
+              <code className="rounded bg-surface-secondary px-1">#</code> para Departamento (ou digite o nome de uma tarefa/evento).
+            </p>
           </form>
         )}
       </Card>
@@ -425,10 +781,43 @@ export function CronosTimerView({
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
                       {formatDurationHuman(entry.durationSec)}
                     </span>
+                    {!entry.calendarEventId && onSyncEntryToCalendar && (
+                      <Button
+                        isIconOnly
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Anexar ${entry.title} ao calendário Impluvium`}
+                        onPress={() => onSyncEntryToCalendar(entry)}
+                        className="h-7 w-7 rounded-lg text-muted hover:text-accent"
+                      >
+                        <Calendar size={13} />
+                      </Button>
+                    )}
+                    {onUpdateEntryTimes && (
+                      <Button
+                        isIconOnly
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Editar horários de ${entry.title}`}
+                        onPress={() =>
+                          setEditingEntry({
+                            id: entry.id,
+                            title: entry.title,
+                            startLocal: toDatetimeLocalValue(entry.startedAt),
+                            endLocal: toDatetimeLocalValue(
+                              entry.endedAt ?? entry.startedAt + entry.durationSec * 1000,
+                            ),
+                          })
+                        }
+                        className="h-7 w-7 rounded-lg text-muted hover:text-foreground"
+                      >
+                        <Edit3 size={13} />
+                      </Button>
+                    )}
                     <Button
                       isIconOnly
                       size="sm"
@@ -446,6 +835,73 @@ export function CronosTimerView({
           )}
         </Card.Content>
       </Card>
+
+      <ResponsiveModal
+        isOpen={Boolean(editingEntry)}
+        onOpenChange={(open) => {
+          if (!open) setEditingEntry(null);
+        }}
+        title={editingEntry ? `Editar horários — ${editingEntry.title}` : 'Editar horários'}
+        size="sm"
+        footer={
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => setEditingEntry(null)}
+              className="rounded-lg"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onPress={() => {
+                if (!editingEntry || !onUpdateEntryTimes) return;
+                const s = new Date(editingEntry.startLocal).getTime();
+                const e = new Date(editingEntry.endLocal).getTime();
+                if (!Number.isFinite(s) || !Number.isFinite(e)) return;
+                onUpdateEntryTimes(editingEntry.id, s, e);
+                setEditingEntry(null);
+              }}
+              className="rounded-lg font-semibold"
+            >
+              Salvar horários
+            </Button>
+          </div>
+        }
+      >
+        {editingEntry && (
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-muted">
+                Início
+              </label>
+              <input
+                type="datetime-local"
+                value={editingEntry.startLocal}
+                onChange={(e) =>
+                  setEditingEntry({ ...editingEntry, startLocal: e.target.value })
+                }
+                className="h-10 w-full rounded-lg border border-field-border bg-field px-3 text-sm text-foreground"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-muted">
+                Fim
+              </label>
+              <input
+                type="datetime-local"
+                value={editingEntry.endLocal}
+                onChange={(e) =>
+                  setEditingEntry({ ...editingEntry, endLocal: e.target.value })
+                }
+                className="h-10 w-full rounded-lg border border-field-border bg-field px-3 text-sm text-foreground"
+              />
+            </div>
+          </div>
+        )}
+      </ResponsiveModal>
     </div>
   );
 }
