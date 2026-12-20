@@ -1,5 +1,25 @@
 import { useState } from 'react';
-import { ArrowRight, KeyRound, Mail } from 'lucide-react';
+import {
+  Alert,
+  Button,
+  Card,
+  Description,
+  Input,
+  Label,
+  Link,
+  Separator,
+  Spinner,
+  TextField,
+} from '@heroui/react';
+import {
+  ArrowRight,
+  Calendar,
+  KeyRound,
+  Landmark,
+  ListChecks,
+  Mail,
+  ShieldCheck,
+} from 'lucide-react';
 import {
   checkBetaEmailAccess,
   isSupabaseConfigured,
@@ -20,7 +40,7 @@ function GoogleLogoSvg() {
       height="18"
       viewBox="0 0 18 18"
       aria-hidden="true"
-      style={{ display: 'block', flexShrink: 0 }}
+      className="block shrink-0"
     >
       <path
         fill="#4285F4"
@@ -41,6 +61,24 @@ function GoogleLogoSvg() {
     </svg>
   );
 }
+
+const BENEFITS = [
+  {
+    icon: ListChecks,
+    title: 'Prioridades no Ratio',
+    description: 'Fila inteligente com cálculo 1–10, filtros e espelho no calendário RA - Ratio.',
+  },
+  {
+    icon: Calendar,
+    title: 'Agenda e E-mail integrados',
+    description: 'Múltiplas contas Google Calendar, bloqueio automático e caixa de entrada.',
+  },
+  {
+    icon: Landmark,
+    title: 'Finanças e Bem-estar',
+    description: 'Open Finance, notas rápidas, foco Pomodoro e diário de humor em um só lugar.',
+  },
+];
 
 export function LoginScreen({
   configHint,
@@ -108,134 +146,224 @@ export function LoginScreen({
   };
 
   return (
-    <div className="login-page">
-      <div className="login-card">
-        <div className="login-brand">
-          <div className="login-logo-badge" style={{ background: 'transparent', padding: 0, boxShadow: 'none' }}>
-            <ImpluviumLogo size={52} />
+    <div className="min-h-dvh w-full bg-background text-foreground px-4 py-6 sm:px-6 lg:px-10 flex items-center justify-center">
+      <div className="mx-auto grid w-full max-w-5xl grid-cols-1 items-center gap-6 lg:grid-cols-[55fr_45fr] lg:gap-12">
+        {/* Left: Brand & Value Proposition */}
+        <section className="flex flex-col items-center text-center lg:items-start lg:text-left space-y-5">
+          <div className="flex items-center gap-3">
+            <ImpluviumLogo size={36} className="rounded-xl" />
+            <span className="text-xl font-bold tracking-tight text-foreground">
+              Impluvium
+            </span>
           </div>
-          <h1 className="login-title">Impluvium</h1>
-          <p className="login-subtitle">
-            {!showFields
-              ? 'Entre com sua conta Google para acessar o workspace.'
-              : 'Acesso restrito ao Beta. Informe seu e-mail Google para continuar.'}
-          </p>
-        </div>
 
-        <form className="login-form" onSubmit={handleContinueSubmit}>
-          {configHint && (
-            <div className="login-setup-box">
-              <span className="hint-text">{configHint}</span>
+          <div className="space-y-2.5 max-w-md">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+              Seu workspace pessoal, unificado e sem ruído.
+            </h1>
+            <p className="text-sm text-muted">
+              Organize tarefas, agenda, e-mails, finanças, notas e humor em um ambiente único pensado para foco diário.
+            </p>
+          </div>
+
+          <ul className="hidden lg:flex flex-col gap-3 pt-1 max-w-md">
+            {BENEFITS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <li key={item.title} className="flex items-start gap-3">
+                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-secondary text-accent">
+                    <Icon size={16} />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">{item.title}</p>
+                    <p className="text-xs text-muted">{item.description}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="w-full max-w-md rounded-xl bg-surface-secondary p-4 text-left space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+              <ShieldCheck size={15} className="shrink-0 text-accent" />
+              <span>Seus dados ficam na sua conta Google</span>
             </div>
-          )}
-
-          {!showFields ? (
-            <>
-              {visibleError && (
-                <div className="login-error" role="alert">
-                  {visibleError}
-                </div>
-              )}
-
-              <button
-                type="button"
-                className="google-gsi-btn"
-                disabled={loading || !isSupabaseConfigured}
-                onClick={handleStartGoogleClick}
-              >
-                <GoogleLogoSvg />
-                <span>
-                  {loading ? 'Redirecionando...' : 'Continuar com Google'}
-                </span>
-              </button>
-            </>
-          ) : (
-            <>
-              <div className="field">
-                <label htmlFor="login-beta-email">E-mail Google</label>
-                <div className="login-input-wrap">
-                  <Mail size={15} className="login-input-icon" aria-hidden="true" />
-                  <input
-                    id="login-beta-email"
-                    type="email"
-                    className="text-input login-input"
-                    placeholder="seu@email.com"
-                    autoComplete="email"
-                    autoFocus
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="field">
-                <label htmlFor="login-beta-code">Código de acesso Beta</label>
-                <div className="login-input-wrap">
-                  <KeyRound size={15} className="login-input-icon" aria-hidden="true" />
-                  <input
-                    id="login-beta-code"
-                    type="text"
-                    className="text-input login-input"
-                    placeholder="Digite seu código Beta"
-                    autoComplete="one-time-code"
-                    value={betaCode}
-                    onChange={(e) => {
-                      setBetaCode(e.target.value);
-                      if (error) setError(null);
-                    }}
-                  />
-                </div>
-                <span className="hint-text">
-                  Caso já tenha feito o primeiro login com o código, não precisa digitá-lo novamente.
-                </span>
-              </div>
-
-              {visibleError && (
-                <div className="login-error" role="alert">
-                  {visibleError}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                className="btn btn-primary login-google-btn"
-                disabled={loading}
-              >
-                <span>{loading ? 'Verificando...' : 'Continuar'}</span>
-                <ArrowRight size={16} />
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                style={{ alignSelf: 'center' }}
-                disabled={loading}
-                onClick={() => {
-                  setShowFields(false);
-                  setBetaCode('');
-                  setError(null);
-                }}
-              >
-                Voltar
-              </button>
-            </>
-          )}
-        </form>
-
-        <div className="login-legal-links">
-          <p className="login-legal-summary">
-            Organizador pessoal com tarefas, Google Calendar, finanças, notas e diário de humor.
-          </p>
-          <div className="login-legal-row">
-            <a href="/privacidade">Política de Privacidade</a>
-            <span aria-hidden="true">·</span>
-            <a href="/termos">Termos de Serviço</a>
+            <p className="text-xs leading-relaxed text-muted">
+              O Impluvium guarda notas, preferências, humor, finanças e tarefas numa pasta oculta (<code>appDataFolder</code>) do seu Google Drive. Só este app acessa essa pasta; ela não aparece nos seus arquivos. Tarefas agendadas aparecem no calendário &apos;RA - Ratio&apos; do seu Google Calendar. Usamos um servidor apenas para autenticação e para renovar o acesso à sua conta Google.{' '}
+              <Link href="/privacidade" className="text-accent underline">
+                Saiba mais
+              </Link>
+            </p>
           </div>
-        </div>
+        </section>
+
+        {/* Right: Login Card */}
+        <Card className="w-full max-w-md mx-auto rounded-xl bg-surface p-5 sm:p-6 shadow-xs">
+          <Card.Header className="space-y-1.5 pb-4">
+            <Card.Title className="text-xl font-semibold text-foreground">
+              {!showFields ? 'Entrar no Impluvium' : 'Acesso Beta'}
+            </Card.Title>
+            <Card.Description className="text-sm text-muted">
+              {!showFields
+                ? 'Entre com sua conta Google para acessar o workspace.'
+                : 'Informe seu e-mail Google e, se for o primeiro acesso, o código Beta.'}
+            </Card.Description>
+          </Card.Header>
+
+          <Card.Content className="space-y-4">
+            <form className="space-y-4" onSubmit={handleContinueSubmit}>
+              {configHint && (
+                <Alert status="default" className="rounded-lg">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Description className="text-xs">{configHint}</Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              )}
+
+              {!showFields ? (
+                <>
+                  {visibleError && (
+                    <Alert status="danger" role="alert" className="rounded-lg">
+                      <Alert.Indicator />
+                      <Alert.Content>
+                        <Alert.Description>{visibleError}</Alert.Description>
+                      </Alert.Content>
+                    </Alert>
+                  )}
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    isDisabled={loading || !isSupabaseConfigured}
+                    onPress={handleStartGoogleClick}
+                    className="w-full h-10 justify-center gap-2.5 rounded-lg border border-border bg-surface font-medium text-foreground hover:bg-surface-secondary"
+                  >
+                    <GoogleLogoSvg />
+                    <span>{loading ? 'Redirecionando…' : 'Continuar com Google'}</span>
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <TextField
+                    isRequired
+                    type="email"
+                    value={email}
+                    onChange={(val) => {
+                      setEmail(val);
+                      if (error) setError(null);
+                    }}
+                  >
+                    <Label htmlFor="login-beta-email">E-mail Google</Label>
+                    <div className="relative flex items-center">
+                      <Mail
+                        size={16}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-3 text-muted"
+                      />
+                      <Input
+                        id="login-beta-email"
+                        autoFocus
+                        autoComplete="email"
+                        placeholder="seu@email.com"
+                        className="w-full pl-9"
+                      />
+                    </div>
+                  </TextField>
+
+                  <TextField
+                    type="text"
+                    value={betaCode}
+                    onChange={(val) => {
+                      setBetaCode(val);
+                      if (error) setError(null);
+                    }}
+                  >
+                    <Label htmlFor="login-beta-code">Código de acesso Beta</Label>
+                    <div className="relative flex items-center">
+                      <KeyRound
+                        size={16}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-3 text-muted"
+                      />
+                      <Input
+                        id="login-beta-code"
+                        autoComplete="one-time-code"
+                        placeholder="Digite seu código Beta"
+                        className="w-full pl-9"
+                      />
+                    </div>
+                    <Description>
+                      Caso já tenha feito o primeiro login com o código, não precisa digitá-lo novamente.
+                    </Description>
+                  </TextField>
+
+                  {visibleError && (
+                    <Alert status="danger" role="alert" className="rounded-lg">
+                      <Alert.Indicator />
+                      <Alert.Content>
+                        <Alert.Description>{visibleError}</Alert.Description>
+                      </Alert.Content>
+                    </Alert>
+                  )}
+
+                  <div className="flex flex-col gap-2 pt-1">
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      isPending={loading}
+                      isDisabled={loading}
+                      className="w-full h-10 justify-center gap-2 rounded-lg font-semibold"
+                    >
+                      {loading ? (
+                        <>
+                          <Spinner size="sm" />
+                          <span>Verificando…</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Continuar</span>
+                          <ArrowRight size={16} />
+                        </>
+                      )}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      isDisabled={loading}
+                      onPress={() => {
+                        setShowFields(false);
+                        setBetaCode('');
+                        setError(null);
+                      }}
+                      className="self-center rounded-lg text-muted"
+                    >
+                      Voltar
+                    </Button>
+                  </div>
+                </>
+              )}
+            </form>
+          </Card.Content>
+
+          <Separator className="my-5" />
+
+          <Card.Footer className="flex flex-col items-center gap-2 text-center">
+            <p className="text-xs text-muted">
+              Organizador pessoal com tarefas, Google Calendar, finanças, notas e diário de humor.
+            </p>
+            <div className="flex items-center gap-2 text-xs">
+              <Link href="/privacidade" className="text-muted hover:text-foreground">
+                Política de Privacidade
+              </Link>
+              <span aria-hidden="true" className="text-muted">·</span>
+              <Link href="/termos" className="text-muted hover:text-foreground">
+                Termos de Serviço
+              </Link>
+            </div>
+          </Card.Footer>
+        </Card>
       </div>
     </div>
   );

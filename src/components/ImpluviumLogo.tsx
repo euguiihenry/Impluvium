@@ -1,3 +1,5 @@
+import { cn } from '../lib/utils';
+
 interface ImpluviumLogoProps {
   size?: number;
   className?: string;
@@ -14,14 +16,7 @@ export function ImpluviumLogo({ size = 24, className }: ImpluviumLogoProps) {
       height={size}
       alt=""
       aria-hidden="true"
-      className={className}
-      style={{
-        display: 'block',
-        width: size,
-        height: size,
-        objectFit: 'contain',
-        borderRadius: '24%',
-      }}
+      className={cn('block shrink-0 object-contain rounded-[24%]', className)}
     />
   );
 }

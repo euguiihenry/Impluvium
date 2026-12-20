@@ -9,7 +9,10 @@ const CALENDAR_SCOPES = [
   'https://www.googleapis.com/auth/contacts.readonly',
   'https://www.googleapis.com/auth/contacts.other.readonly',
   'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.appdata',
   'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/tasks',
 ].join(' ');
 
 export interface GoogleCalendarItem {
@@ -282,6 +285,53 @@ export async function buildGoogleAccountFromToken(
   };
 }
 
+export class GoogleReconnectRequiredError extends Error {
+  constructor(message = 'Sessão Google expirada. Clique em "Reconectar Google".') {
+    super(message);
+    this.name = 'GoogleReconnectRequiredError';
+  }
+}
+
+export class GoogleApiDisabledError extends Error {
+  apiName: string;
+  constructor(apiName: string, message?: string) {
+    super(
+      message ||
+        `A API "${apiName}" está desativada no projeto Google Cloud. Ative-a no Console do Google Cloud e tente novamente.`
+    );
+    this.name = 'GoogleApiDisabledError';
+    this.apiName = apiName;
+  }
+}
+
+function detectDisabledApiName(bodyText: string, input: RequestInfo | URL): string {
+  const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  if (urlStr.includes('drive')) return 'Google Drive API';
+  if (urlStr.includes('tasks')) return 'Google Tasks API';
+  if (urlStr.includes('gmail')) return 'Gmail API';
+  if (urlStr.includes('calendar')) return 'Google Calendar API';
+  if (bodyText.toLowerCase().includes('drive')) return 'Google Drive API';
+  if (bodyText.toLowerCase().includes('tasks')) return 'Google Tasks API';
+  return 'Google API';
+}
+
+export class GoogleInsufficientScopeError extends Error {
+  constructor(
+    message = 'Precisamos de uma nova permissão para salvar seus dados na sua conta Google.'
+  ) {
+    super(message);
+    this.name = 'GoogleInsufficientScopeError';
+  }
+}
+
+function notifyGoogleReconnectRequired(reason: 'expired' | 'scope' = 'expired'): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('impluvium:google-reconnect-required', { detail: { reason } })
+    );
+  }
+}
+
 async function callGoogleAuthApi<T>(payload: Record<string, unknown>): Promise<T | null> {
   if (!supabase) return null;
   const { data } = await supabase.auth.getSession();
@@ -297,35 +347,206 @@ async function callGoogleAuthApi<T>(payload: Record<string, unknown>): Promise<T
     body: JSON.stringify(payload),
   });
 
-  if (res.status === 404 || res.status === 501) {
+  if (res.status === 501) {
     return null;
   }
 
   const text = await res.text();
-  const parsed = text
-    ? (JSON.parse(text) as T & { error?: string })
-    : ({} as T & { error?: string });
+  let parsed: (T & { error?: string }) | null = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as T & { error?: string };
+    } catch {
+      parsed = null;
+    }
+  }
+
+  // Local Vite dev server returns HTML 404 (not JSON) for /api/*
+  if (res.status === 404 && !parsed?.error) {
+    return null;
+  }
+
   if (!res.ok) {
-    throw new Error(parsed.error || `Erro Google Auth (${res.status})`);
+    const msg = parsed?.error || `Erro Google Auth (${res.status})`;
+    const lower = msg.toLowerCase();
+    if (
+      res.status === 404 ||
+      lower.includes('invalid_grant') ||
+      lower.includes('refresh token') ||
+      lower.includes('revoked')
+    ) {
+      notifyGoogleReconnectRequired();
+      throw new GoogleReconnectRequiredError(msg);
+    }
+    throw new Error(msg);
   }
   return parsed;
 }
 
+const inFlightRefreshes = new Map<
+  string,
+  Promise<{ accessToken: string; expiresAt: number; refreshToken?: string } | null>
+>();
+const failedRefreshCooldownUntil = new Map<string, number>();
+const latestTokenByAccount = new Map<string, { accessToken: string; expiresAt: number }>();
+const REFRESH_FAILURE_COOLDOWN_MS = 60_000;
+
 export async function refreshGoogleTokenSilentServer(
   accountId: string,
-  refreshToken?: string,
+  _refreshToken?: string,
   email?: string
 ): Promise<{ accessToken: string; expiresAt: number; refreshToken?: string } | null> {
-  return callGoogleAuthApi<{
+  const key = accountId || email || 'default';
+  const cooldownUntil = failedRefreshCooldownUntil.get(key) ?? 0;
+  if (Date.now() < cooldownUntil) {
+    return null;
+  }
+
+  const existing = inFlightRefreshes.get(key);
+  if (existing) return existing;
+
+  const promise = callGoogleAuthApi<{
     accessToken: string;
     expiresAt: number;
     refreshToken?: string;
   }>({
     action: 'refresh',
     accountId,
-    ...(email ? { email } : {}),
-    ...(refreshToken ? { refreshToken } : {}),
+    ...(email ? { email: email.trim().toLowerCase() } : {}),
+  })
+    .then((res) => {
+      if (res?.accessToken) {
+        failedRefreshCooldownUntil.delete(key);
+        if (accountId) {
+          latestTokenByAccount.set(accountId, {
+            accessToken: res.accessToken,
+            expiresAt: res.expiresAt,
+          });
+        }
+        if (typeof window !== 'undefined' && accountId) {
+          window.dispatchEvent(
+            new CustomEvent('impluvium:google-token-refreshed', {
+              detail: {
+                accountId,
+                accessToken: res.accessToken,
+                expiresAt: res.expiresAt,
+                refreshToken: res.refreshToken,
+              },
+            })
+          );
+        }
+      } else {
+        failedRefreshCooldownUntil.set(key, Date.now() + REFRESH_FAILURE_COOLDOWN_MS);
+      }
+      return res;
+    })
+    .catch((err) => {
+      failedRefreshCooldownUntil.set(key, Date.now() + REFRESH_FAILURE_COOLDOWN_MS);
+      throw err;
+    })
+    .finally(() => {
+      inFlightRefreshes.delete(key);
+    });
+
+  inFlightRefreshes.set(key, promise);
+  return promise;
+}
+
+export async function getValidGoogleAccessToken(
+  account: GoogleAccountConnection
+): Promise<string> {
+  const cached = account.id ? latestTokenByAccount.get(account.id) : undefined;
+  if (
+    cached?.accessToken &&
+    typeof cached.expiresAt === 'number' &&
+    cached.expiresAt - Date.now() > 60_000
+  ) {
+    return cached.accessToken;
+  }
+  if (
+    account.accessToken &&
+    typeof account.expiresAt === 'number' &&
+    account.expiresAt > 0 &&
+    account.expiresAt - Date.now() > 60_000
+  ) {
+    return account.accessToken;
+  }
+  const refreshed = await refreshGoogleTokenSilentServer(
+    account.id,
+    account.refreshToken,
+    account.email
+  );
+  if (!refreshed?.accessToken) {
+    throw new Error('Token Google indisponível no momento.');
+  }
+  return refreshed.accessToken;
+}
+
+export async function fetchGoogleWithAuth(
+  account: GoogleAccountConnection,
+  input: RequestInfo | URL,
+  init?: RequestInit
+): Promise<Response> {
+  const token = await getValidGoogleAccessToken(account);
+  const res = await fetch(input, {
+    ...init,
+    headers: {
+      ...(init?.headers ?? {}),
+      Authorization: `Bearer ${token}`,
+    },
   });
+  if (res.status === 403) {
+    const bodyText = await res.clone().text().catch(() => '');
+    if (
+      bodyText.includes('accessNotConfigured') ||
+      bodyText.includes('SERVICE_DISABLED')
+    ) {
+      throw new GoogleApiDisabledError(detectDisabledApiName(bodyText, input));
+    }
+    if (
+      bodyText.includes('insufficientPermissions') ||
+      bodyText.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT')
+    ) {
+      notifyGoogleReconnectRequired('scope');
+      throw new GoogleInsufficientScopeError();
+    }
+  }
+  if (res.status !== 401) return res;
+
+  // If another concurrent request already refreshed this account's token, retry with it directly.
+  const cached = account.id ? latestTokenByAccount.get(account.id) : undefined;
+  let retryToken: string | undefined =
+    cached?.accessToken && cached.accessToken !== token && cached.expiresAt - Date.now() > 30_000
+      ? cached.accessToken
+      : undefined;
+
+  if (!retryToken) {
+    // Retry once after silent server refresh; never open a popup on failure.
+    const refreshed = await refreshGoogleTokenSilentServer(
+      account.id,
+      account.refreshToken,
+      account.email
+    );
+    retryToken = refreshed?.accessToken;
+  }
+
+  if (!retryToken) {
+    // Do NOT emit reconnect banner for transient/cooldown/offline/null refresh results.
+    // callGoogleAuthApi already emits it on real invalid_grant / revoked / missing refresh token.
+    throw new Error('Não foi possível renovar o token do Google agora.');
+  }
+  const retryRes = await fetch(input, {
+    ...init,
+    headers: {
+      ...(init?.headers ?? {}),
+      Authorization: `Bearer ${retryToken}`,
+    },
+  });
+  if (retryRes.status === 401) {
+    notifyGoogleReconnectRequired('expired');
+    throw new GoogleReconnectRequiredError();
+  }
+  return retryRes;
 }
 
 async function requestGoogleAuthCode(
@@ -347,7 +568,7 @@ async function requestGoogleAuthCode(
       ux_mode: 'popup',
       redirect_uri: 'postmessage',
       access_type: 'offline',
-      prompt: 'consent',
+      prompt: loginHint ? '' : 'consent',
       select_account: !loginHint,
       ...(loginHint ? { login_hint: loginHint } : {}),
       callback: (resp: GoogleCodeResponse) => {
@@ -388,30 +609,20 @@ export async function connectGoogleAccount(
 
   // Prefer Authorization Code flow via /api/google-auth to obtain a long-lived refresh_token (zero future popups)
   // Never invoke requestGoogleAuthCode when prompt === '' (silent mode) because initCodeClient uses a popup.
+  // Never fall back silently to implicit flow on code exchange failure (IMP-14).
   if (options.prompt !== '' && window.google?.accounts?.oauth2?.initCodeClient && supabase) {
-    try {
-      const code = await requestGoogleAuthCode(clientId, options.loginHint);
-      const exchanged = await callGoogleAuthApi<{
-        accessToken: string;
-        expiresAt: number;
-        refreshToken?: string;
-      }>({ action: 'exchange', code });
-      if (exchanged?.accessToken) {
-        auth = exchanged;
-      } else {
-        auth = await requestGoogleAccessToken(
-          clientId,
-          options.prompt ?? 'select_account',
-          options.loginHint
-        );
-      }
-    } catch {
-      auth = await requestGoogleAccessToken(
-        clientId,
-        options.prompt ?? 'select_account',
-        options.loginHint
+    const code = await requestGoogleAuthCode(clientId, options.loginHint);
+    const exchanged = await callGoogleAuthApi<{
+      accessToken: string;
+      expiresAt: number;
+      refreshToken?: string;
+    }>({ action: 'exchange', code });
+    if (!exchanged?.accessToken) {
+      throw new Error(
+        'Não foi possível concluir a autenticação segura com o Google. Tente fazer login novamente.'
       );
     }
+    auth = exchanged;
   } else {
     auth = await requestGoogleAccessToken(
       clientId,

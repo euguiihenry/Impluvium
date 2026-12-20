@@ -35,7 +35,8 @@ import {
   type TaskSortMode,
   type UserCategory,
 } from '../../lib/priority';
-import { toLocalScheduleString } from '../../lib/todoist';
+import { toLocalScheduleString } from '../../lib/legacyGoogleTasksImport';
+import { Button } from '@/components/ui/button';
 
 function formatFilterPriorityFlag(flt: PriorityFilter): string | null {
   const sorted = [...new Set(flt.scores)].sort((a, b) => b - a);
@@ -90,6 +91,7 @@ export interface PriorityModuleProps {
   onDeleteFilter: (filterId: string) => void;
   onOpenLabelDialog: (editing: TaskLabel | null) => void;
   onDeleteLabel: (lbl: TaskLabel) => void;
+  onSyncRatioCalendar?: () => Promise<void>;
   prefs?: { activeNav?: ActiveNav; showMatrix?: boolean; sortPrefs?: Record<string, TaskSortMode> };
   onPrefsChange?: (next: {
     activeNav: ActiveNav;
@@ -114,6 +116,7 @@ export function PriorityModule({
   onDeleteFilter,
   onOpenLabelDialog,
   onDeleteLabel,
+  onSyncRatioCalendar,
   prefs,
   onPrefsChange,
 }: PriorityModuleProps) {
@@ -498,15 +501,17 @@ export function PriorityModule({
         <section aria-label="Etiquetas">
           <div className="sidebar-section-header">
             <span className="sidebar-section-title">Etiquetas (Labels)</span>
-            <button
+            <Button
               type="button"
-              className="icon-btn"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 rounded-full"
               title="Nova etiqueta"
               aria-label="Nova etiqueta"
               onClick={() => onOpenLabelDialog(null)}
             >
               <Plus size={15} />
-            </button>
+            </Button>
           </div>
           <ul className="sidebar-nav-list">
             {labels.map((lbl) => {
@@ -533,17 +538,21 @@ export function PriorityModule({
                     <span className="sidebar-count">{matchCount}</span>
                   </button>
                   <div className="sidebar-row-actions">
-                    <button
+                    <Button
                       type="button"
-                      className="icon-btn"
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6 rounded-full"
                       aria-label={`Editar etiqueta ${lbl.name}`}
                       onClick={() => onOpenLabelDialog(lbl)}
                     >
                       <Edit3 size={13} />
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      className="icon-btn"
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6 rounded-full"
                       aria-label={`Excluir etiqueta ${lbl.name}`}
                       onClick={() => {
                         onDeleteLabel(lbl);
@@ -551,7 +560,7 @@ export function PriorityModule({
                       }}
                     >
                       <Trash2 size={13} />
-                    </button>
+                    </Button>
                   </div>
                 </li>
               );
@@ -626,6 +635,16 @@ export function PriorityModule({
                   onClick={onClearCompleted}
                 >
                   Limpar concluídas ({counts.done})
+                </button>
+              )}
+              {onSyncRatioCalendar && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void onSyncRatioCalendar()}
+                  title="Ressincronizar tarefas agendadas com o calendário RA - Ratio no Google Calendar"
+                >
+                  Sincronizar RA - Ratio
                 </button>
               )}
               <button

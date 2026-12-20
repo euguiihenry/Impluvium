@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { Check, Tag, X } from 'lucide-react';
-import { useModalDialog } from '../hooks/useModalDialog';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { Button, Description, Input, Label, TextField } from '@heroui/react';
+import { Check } from 'lucide-react';
 import { TAG_COLORS, type TagColorKey, type TaskLabel } from '../lib/priority';
+import { ResponsiveModal } from './dialogs/ResponsiveModal';
+import { cn } from '../lib/utils';
 
 interface LabelDialogProps {
   open: boolean;
@@ -16,7 +18,6 @@ export function LabelDialog({
   onClose,
   onSave,
 }: LabelDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState('');
   const [color, setColor] = useState<TagColorKey>('blue');
 
@@ -31,8 +32,6 @@ export function LabelDialog({
     }
   }, [open, editingLabel]);
 
-  useModalDialog(dialogRef, open, onClose);
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = name.trim().replace(/^@+/, '').replace(/\s{2,}/g, ' ');
@@ -43,78 +42,75 @@ export function LabelDialog({
       name: cleanName,
       color,
     });
-    dialogRef.current?.close();
+    onClose();
   };
 
   return (
-    <dialog ref={dialogRef} closedby="any" aria-labelledby="label-dialog-title">
-      <form className="dialog-inner" onSubmit={handleSubmit}>
-        <div className="dialog-header">
-          <h1 id="label-dialog-title">
-            <Tag size={17} style={{ verticalAlign: 'text-bottom', marginInlineEnd: '0.35rem' }} />
-            {editingLabel ? 'Editar Etiqueta' : 'Nova Etiqueta (Label)'}
-          </h1>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => dialogRef.current?.close()}
-            aria-label="Fechar"
+    <ResponsiveModal
+      isOpen={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title={editingLabel ? 'Editar Etiqueta' : 'Nova Etiqueta (Label)'}
+      size="md"
+      footer={
+        <div className="flex w-full justify-end gap-2">
+          <Button type="button" variant="secondary" onPress={onClose} className="rounded-xl">
+            Cancelar
+          </Button>
+          <Button
+            type="submit"
+            form="label-dialog-form"
+            variant="primary"
+            className="rounded-xl font-semibold"
           >
-            <X size={18} />
-          </button>
+            Salvar Etiqueta
+          </Button>
         </div>
-
-        <div className="field">
-          <label htmlFor="label-name-input">Nome da etiqueta (estilo Todoist @etiqueta)</label>
-          <input
+      }
+    >
+      <form id="label-dialog-form" onSubmit={handleSubmit} className="space-y-5">
+        <TextField isRequired value={name} onChange={setName}>
+          <Label htmlFor="label-name-input">Nome da etiqueta (@etiqueta)</Label>
+          <Input
             id="label-name-input"
-            type="text"
-            className="text-input"
             placeholder="Ex: fiscal, urgente, cliente_x"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
-            required
+            className="w-full"
           />
-          <span className="hint-text">
+          <Description>
             Dica: você também pode digitar <code>@etiqueta</code> direto no campo da tarefa.
-          </span>
-        </div>
+          </Description>
+        </TextField>
 
-        <div className="field">
-          <span className="fieldset-legend">Cor da etiqueta</span>
-          <div className="swatch-grid">
-            {(Object.keys(TAG_COLORS) as TagColorKey[]).map((key) => (
-              <button
-                key={key}
-                type="button"
-                className="swatch-btn"
-                style={{ backgroundColor: TAG_COLORS[key].dot }}
-                aria-label={TAG_COLORS[key].label}
-                aria-pressed={color === key}
-                onClick={() => setColor(key)}
-              >
-                {color === key && <Check size={13} color="#fff" strokeWidth={3} />}
-              </button>
-            ))}
+        <div className="space-y-2">
+          <span className="text-xs font-medium text-muted">Cor da etiqueta</span>
+          <div role="radiogroup" aria-label="Cor da etiqueta" className="flex flex-wrap gap-2">
+            {(Object.keys(TAG_COLORS) as TagColorKey[]).map((key) => {
+              const selected = color === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={TAG_COLORS[key].label}
+                  style={{ '--c': TAG_COLORS[key].dot } as CSSProperties}
+                  onClick={() => setColor(key)}
+                  className={cn(
+                    'flex size-8 items-center justify-center rounded-full bg-(--c) transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                    selected ? 'scale-110 ring-2 ring-foreground ring-offset-2 ring-offset-overlay' : 'hover:scale-105'
+                  )}
+                >
+                  {selected && <Check size={14} className="text-white" strokeWidth={3} />}
+                </button>
+              );
+            })}
           </div>
         </div>
-
-        <div className="dialog-footer">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => dialogRef.current?.close()}
-          >
-            Cancelar
-          </button>
-          <button type="submit" className="btn btn-primary">
-            Salvar Etiqueta
-          </button>
-        </div>
       </form>
-    </dialog>
+    </ResponsiveModal>
   );
 }

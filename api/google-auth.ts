@@ -1,3 +1,5 @@
+import { decryptSecret, encryptSecret } from './_crypto.js';
+
 declare const process: { env: Record<string, string | undefined> };
 
 interface ApiRequest {
@@ -15,6 +17,14 @@ interface ApiResponse {
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const MAX_BODY_BYTES = 32 * 1024;
+
+function encryptRefreshToken(plaintext: string): string {
+  return encryptSecret(plaintext);
+}
+
+function decryptRefreshToken(stored: string): string {
+  return decryptSecret(stored);
+}
 
 function readHeader(req: ApiRequest, name: string): string {
   const raw = req.headers[name.toLowerCase()];
@@ -114,15 +124,16 @@ async function loadAccountRefreshToken(
     if (res.ok) {
       const rows = (await res.json()) as Array<{ refresh_token?: string | null }>;
       const tok = (rows[0]?.refresh_token || '').trim();
-      if (tok) return tok;
+      if (tok) return decryptRefreshToken(tok);
     }
   }
 
   if (email) {
+    const normalizedEmail = email.trim().toLowerCase();
     const resByEmail = await fetch(
       `${cfg.url}/rest/v1/google_calendar_accounts?user_id=eq.${encodeURIComponent(
         userId
-      )}&email=ilike.${encodeURIComponent(email.trim())}&select=refresh_token`,
+      )}&email=eq.${encodeURIComponent(normalizedEmail)}&select=refresh_token`,
       {
         headers: {
           apikey: cfg.key,
@@ -133,11 +144,42 @@ async function loadAccountRefreshToken(
     if (resByEmail.ok) {
       const rows = (await resByEmail.json()) as Array<{ refresh_token?: string | null }>;
       const tok = (rows[0]?.refresh_token || '').trim();
-      if (tok) return tok;
+      if (tok) return decryptRefreshToken(tok);
     }
   }
 
   return null;
+}
+
+async function saveAccountRefreshToken(
+  userId: string,
+  accountId: string,
+  jwt: string,
+  refreshToken: string,
+  email?: string
+): Promise<boolean> {
+  const cfg = getSupabaseServerConfig();
+  if (!cfg || !jwt || !refreshToken) return false;
+
+  const encrypted = encryptRefreshToken(refreshToken);
+  const query = accountId
+    ? `user_id=eq.${encodeURIComponent(userId)}&id=eq.${encodeURIComponent(accountId)}`
+    : email
+      ? `user_id=eq.${encodeURIComponent(userId)}&email=eq.${encodeURIComponent(email.trim().toLowerCase())}`
+      : '';
+  if (!query) return false;
+
+  const res = await fetch(`${cfg.url}/rest/v1/google_calendar_accounts?${query}`, {
+    method: 'PATCH',
+    headers: {
+      apikey: cfg.key,
+      Authorization: `Bearer ${jwt}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    },
+    body: JSON.stringify({ refresh_token: encrypted }),
+  });
+  return res.ok;
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
@@ -202,11 +244,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         error_description?: string;
       };
       if (!tokRes.ok || !tokData.access_token) {
+        console.error('[google-auth] exchange failed', { status: tokRes.status, error: tokData.error });
         return res.status(400).json({
-          error:
-            tokData.error_description ||
-            tokData.error ||
-            'Falha ao trocar código OAuth no Google.',
+          code: 'OAUTH_EXCHANGE_FAILED',
+          error: 'Falha ao autenticar com o Google. Tente novamente.',
         });
       }
 
@@ -219,17 +260,24 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     if (action === 'refresh') {
       const accountId = String(body.accountId || '').trim();
-      const accountEmail = String(body.email || '').trim();
-      const bodyRefresh = String(body.refreshToken || '').trim();
-      const savedRefresh =
-        accountId || accountEmail
-          ? await loadAccountRefreshToken(user.id, accountId, jwt, accountEmail)
-          : null;
-      const refreshToken = savedRefresh || bodyRefresh;
+      const accountEmail = String(body.email || '').trim().toLowerCase();
+      if (!accountId && !accountEmail) {
+        return res.status(400).json({
+          code: 'ACCOUNT_REQUIRED',
+          error: 'Informe a conta para renovar a sessão.',
+        });
+      }
+      const refreshToken = await loadAccountRefreshToken(
+        user.id,
+        accountId,
+        jwt,
+        accountEmail
+      );
 
       if (!refreshToken) {
-        return res.status(404).json({
-          error: 'Refresh token não encontrado para esta conta.',
+        return res.status(401).json({
+          code: 'REAUTH_REQUIRED',
+          error: 'Sessão expirada. Faça login novamente na conta Google.',
         });
       }
 
@@ -253,25 +301,74 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         error_description?: string;
       };
       if (!tokRes.ok || !tokData.access_token) {
-        return res.status(400).json({
-          error:
-            tokData.error_description ||
-            tokData.error ||
-            'Falha ao renovar token do Google.',
+        console.error('[google-auth] refresh failed', { status: tokRes.status, error: tokData.error });
+        return res.status(401).json({
+          code: 'OAUTH_REFRESH_FAILED',
+          error: 'Sessão Google expirada. Faça login novamente.',
+        });
+      }
+
+      const nextExpiresAt = Date.now() + Number(tokData.expires_in || 3600) * 1000;
+      const cfg = getSupabaseServerConfig();
+      if (cfg && (accountId || accountEmail)) {
+        const query = accountId
+          ? `user_id=eq.${encodeURIComponent(user.id)}&id=eq.${encodeURIComponent(accountId)}`
+          : `user_id=eq.${encodeURIComponent(user.id)}&email=eq.${encodeURIComponent(accountEmail)}`;
+        await fetch(`${cfg.url}/rest/v1/google_calendar_accounts?${query}`, {
+          method: 'PATCH',
+          headers: {
+            apikey: cfg.key,
+            Authorization: `Bearer ${jwt}`,
+            'Content-Type': 'application/json',
+            Prefer: 'return=minimal',
+          },
+          body: JSON.stringify({
+            // Never persist short-lived access_token in the database; reissue on demand from encrypted refresh_token.
+            access_token: null,
+            expires_at: nextExpiresAt,
+            ...(tokData.refresh_token
+              ? { refresh_token: encryptRefreshToken(tokData.refresh_token) }
+              : {}),
+          }),
         });
       }
 
       return res.status(200).json({
         accessToken: tokData.access_token,
-        expiresAt: Date.now() + Number(tokData.expires_in || 3600) * 1000,
-        ...(tokData.refresh_token ? { refreshToken: tokData.refresh_token } : {}),
+        expiresAt: nextExpiresAt,
       });
+    }
+
+    if (action === 'store-refresh') {
+      const accountId = String(body.accountId || '').trim();
+      const accountEmail = String(body.email || '').trim();
+      const refreshToken = String(body.refreshToken || '').trim();
+      if (!refreshToken || (!accountId && !accountEmail)) {
+        return res.status(400).json({
+          error: 'accountId/email e refreshToken são obrigatórios.',
+        });
+      }
+      const saved = await saveAccountRefreshToken(
+        user.id,
+        accountId,
+        jwt,
+        refreshToken,
+        accountEmail
+      );
+      if (!saved) {
+        return res.status(500).json({
+          error: 'Falha ao salvar refresh token criptografado.',
+        });
+      }
+      return res.status(200).json({ ok: true });
     }
 
     return res.status(400).json({ error: 'Ação inválida.' });
   } catch (err) {
+    console.error('[google-auth] unexpected error', err);
     return res.status(500).json({
-      error: err instanceof Error ? err.message : 'Erro interno no servidor.',
+      code: 'INTERNAL_ERROR',
+      error: 'Erro interno no servidor.',
     });
   }
 }

@@ -114,10 +114,9 @@ export function EventDetailCard({
     <div
       ref={drawerRef}
       className={[
-        'schedule-detail-drawer',
-        'is-notion-popover',
+        'z-40 w-full max-w-[380px] max-h-[82dvh] overflow-y-auto rounded-xl bg-overlay text-overlay-foreground shadow-lg',
         className,
-        isDragging ? 'is-dragging' : '',
+        isDragging ? 'cursor-grabbing select-none' : '',
       ]
         .filter(Boolean)
         .join(' ')}

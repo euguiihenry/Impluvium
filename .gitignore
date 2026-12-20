@@ -1,4 +1,12 @@
 node_modules
 dist
+.vercel
 .env
-.env.local
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.log
+*.map
+security-audit/

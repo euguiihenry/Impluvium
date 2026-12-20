@@ -1,3 +1,5 @@
+import { decryptSecret, encryptSecret, isEncryptedV1 } from './_crypto.js';
+
 declare const process: { env: Record<string, string | undefined> };
 
 interface ApiRequest {
@@ -154,8 +156,14 @@ async function loadUserPluggyPrefs(
   }>;
   const row = rows[0];
   const clientId = (row?.pluggy_client_id || '').trim();
-  const clientSecret = (row?.pluggy_client_secret || '').trim();
-  if (!clientId || !clientSecret) return null;
+  const rawSecret = (row?.pluggy_client_secret || '').trim();
+  if (!clientId || !rawSecret) return null;
+  if (!isEncryptedV1(rawSecret)) {
+    // Reject legacy plaintext secrets once migrated; fail closed until rotated/re-saved.
+    console.error('[finance] pluggy_client_secret legado em texto claro detectado; exige migração/rotação.');
+    return null;
+  }
+  const clientSecret = decryptSecret(rawSecret);
   return { clientId, clientSecret };
 }
 
@@ -317,6 +325,66 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       });
     }
 
+    if (action === 'save-credentials') {
+      const clientId = String(body.clientId || '').trim();
+      const clientSecret = String(body.clientSecret || '').trim();
+      if (!clientId || !clientSecret) {
+        return res.status(400).json({
+          code: 'CREDENTIALS_REQUIRED',
+          error: 'Informe Pluggy Client ID e Client Secret.',
+        });
+      }
+      // Verify credentials against Pluggy before persisting encrypted secret
+      await getPluggyApiKey(clientId, clientSecret, true);
+      const encryptedSecret = encryptSecret(clientSecret);
+
+      const supabaseUrl = (
+        process.env.SUPABASE_URL ||
+        process.env.VITE_SUPABASE_URL ||
+        ''
+      )
+        .trim()
+        .replace(/\/+$/, '');
+      const supabaseKey = (
+        process.env.SUPABASE_ANON_KEY ||
+        process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+        ''
+      ).trim();
+      if (!supabaseUrl || !supabaseKey) {
+        return res.status(500).json({
+          code: 'SERVER_CONFIG_ERROR',
+          error: 'Configuração do servidor incompleta.',
+        });
+      }
+
+      const upsertRes = await fetch(
+        `${supabaseUrl}/rest/v1/user_preferences?on_conflict=user_id`,
+        {
+          method: 'POST',
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${jwt}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates,return=minimal',
+          },
+          body: JSON.stringify({
+            user_id: user.id,
+            pluggy_client_id: clientId,
+            pluggy_client_secret: encryptedSecret,
+            updated_at: new Date().toISOString(),
+          }),
+        }
+      );
+      if (!upsertRes.ok) {
+        console.error('[finance] save-credentials upsert failed', { status: upsertRes.status });
+        return res.status(500).json({
+          code: 'CREDENTIALS_SAVE_FAILED',
+          error: 'Não foi possível salvar as credenciais.',
+        });
+      }
+      return res.status(200).json({ ok: true, hasPluggySecret: true });
+    }
+
     const creds = userPrefs;
     if (!creds) {
       return res.status(400).json({
@@ -349,9 +417,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       });
       if (!tokenRes.ok) {
         const errText = await tokenRes.text().catch(() => '');
+        console.error('[finance] connect_token failed', { status: tokenRes.status, detail: errText.slice(0, 500) });
         return res
-          .status(tokenRes.status)
-          .json({ error: errText || 'Erro ao gerar connect_token' });
+          .status(tokenRes.status >= 400 && tokenRes.status < 600 ? tokenRes.status : 502)
+          .json({
+            code: 'PLUGGY_CONNECT_TOKEN_FAILED',
+            error: 'Erro ao iniciar conexão com o Open Finance. Tente novamente.',
+          });
       }
       const tokenData = (await tokenRes.json()) as { accessToken?: string };
       return res.status(200).json({ accessToken: tokenData.accessToken });
@@ -499,8 +571,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     return res.status(400).json({ error: 'Ação inválida.' });
   } catch (err) {
+    console.error('[finance] unexpected error', err);
     return res.status(500).json({
-      error: err instanceof Error ? err.message : 'Erro interno no servidor.',
+      code: 'INTERNAL_ERROR',
+      error: 'Erro interno no servidor.',
     });
   }
 }

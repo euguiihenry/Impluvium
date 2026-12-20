@@ -1,3 +1,12 @@
+import {
+  assertValidDriveId,
+  driveQ,
+  escapeDriveQueryLiteral,
+  sanitizeHeaderValue,
+  sanitizeMimeFilename,
+  sanitizeRecipientList,
+} from './securityHelpers';
+
 export interface EmotionRing2Item {
   id: string;
   label: string;
@@ -211,9 +220,14 @@ export function loadMoodEntries(): MoodEntry[] {
   }
 }
 
-export function saveMoodEntries(entries: MoodEntry[]): void {
+export function saveMoodEntries(entries: MoodEntry[], emitEvent = true): void {
   try {
     localStorage.setItem(MOOD_ENTRIES_KEY, JSON.stringify(entries));
+    if (emitEvent && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('impluvium:local-data-changed', { detail: { domain: 'mood.json' } })
+      );
+    }
   } catch {
     // ignore
   }
@@ -247,9 +261,14 @@ export function loadMoodReportConfig(): MoodReportConfig {
   };
 }
 
-export function saveMoodReportConfig(cfg: MoodReportConfig): void {
+export function saveMoodReportConfig(cfg: MoodReportConfig, emitEvent = true): void {
   try {
     localStorage.setItem(MOOD_CONFIG_KEY, JSON.stringify(cfg));
+    if (emitEvent && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('impluvium:local-data-changed', { detail: { domain: 'mood.json' } })
+      );
+    }
   } catch {
     // ignore
   }
@@ -408,8 +427,9 @@ export async function syncMoodEntryToGoogleDriveDoc(
 
   const docTitle = buildWeeklyReportBaseName(new Date(entry.createdAt));
   let docId = '';
-  const qDoc = encodeURIComponent(
-    `name = '${docTitle}' and '${folderId}' in parents and mimeType = 'application/vnd.google-apps.document' and trashed = false`
+  const safeFolderId = assertValidDriveId(folderId);
+  const qDoc = driveQ(
+    `name = '${escapeDriveQueryLiteral(docTitle)}' and '${safeFolderId}' in parents and mimeType = 'application/vnd.google-apps.document' and trashed = false`
   );
   const listDocRes = await fetch(
     `https://www.googleapis.com/drive/v3/files?q=${qDoc}&fields=files(id,name)`,
@@ -693,8 +713,9 @@ export async function fetchMoodEntriesFromGoogleDrive(
     folderId = listData.files[0].id;
   }
 
-  const qFiles = encodeURIComponent(
-    `'${folderId}' in parents and mimeType = 'application/vnd.google-apps.document' and trashed = false`
+  const safeFolderId = assertValidDriveId(folderId);
+  const qFiles = driveQ(
+    `'${safeFolderId}' in parents and mimeType = 'application/vnd.google-apps.document' and trashed = false`
   );
   const filesRes = await fetch(
     `https://www.googleapis.com/drive/v3/files?q=${qFiles}&orderBy=modifiedTime desc&pageSize=30&fields=files(id,name,modifiedTime)`,
@@ -1234,9 +1255,12 @@ export async function sendMoodReportEmailWithPdf(params: {
 }): Promise<void> {
   const boundary = `imp_mail_${Date.now()}`;
   const pdfBase64 = uint8ToBase64(params.pdfBytes);
+  const safeTo = sanitizeRecipientList(params.toEmails).join(', ');
+  const safeSubject = sanitizeHeaderValue(params.subject);
+  const safeFile = sanitizeMimeFilename(params.fileName, 'relatorio-humor.pdf');
   const mime = [
-    `To: ${params.toEmails.join(', ')}`,
-    `Subject: =?UTF-8?B?${btoa(unescape(encodeURIComponent(params.subject)))}?=`,
+    `To: ${safeTo}`,
+    `Subject: =?UTF-8?B?${btoa(unescape(encodeURIComponent(safeSubject)))}?=`,
     'MIME-Version: 1.0',
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
     '',
@@ -1246,9 +1270,9 @@ export async function sendMoodReportEmailWithPdf(params: {
     params.bodyText,
     '',
     `--${boundary}`,
-    `Content-Type: application/pdf; name="${params.fileName}"`,
+    `Content-Type: application/pdf; name="${safeFile.ascii}"`,
     'Content-Transfer-Encoding: base64',
-    `Content-Disposition: attachment; filename="${params.fileName}"`,
+    `Content-Disposition: attachment; filename="${safeFile.ascii}"; filename*=UTF-8''${safeFile.encoded}`,
     '',
     pdfBase64,
     `--${boundary}--`,

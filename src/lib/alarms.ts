@@ -1,4 +1,5 @@
 import type { GoogleCalendarEventItem } from './googleCalendar';
+import { isRatioMirrorEvent } from './ratioCalendarMirror';
 import type { PriorityTask } from './priority';
 
 export type AlarmSound = 'radar' | 'chime' | 'beacon';
@@ -21,6 +22,7 @@ export interface AlarmItem {
   offsetMinutes?: number;
   snoozeUntil?: number;
   lastTriggeredKey?: string;
+  updatedAt?: string | number;
 }
 
 const ALARMS_STORAGE_KEY = 'impluvium-alarms-v1';
@@ -138,9 +140,10 @@ export function syncRatioTaskAlarms(
 
 export function upsertCalendarEventAlarm(
   alarms: AlarmItem[],
-  event: Pick<GoogleCalendarEventItem, 'id' | 'accountId' | 'calendarId' | 'summary' | 'start'>,
+  event: Pick<GoogleCalendarEventItem, 'id' | 'accountId' | 'calendarId' | 'summary' | 'start' | 'extendedProperties'>,
   offsetMinutes: number
 ): AlarmItem[] {
+  if (isRatioMirrorEvent(event)) return alarms;
   const rawStart = event.start?.dateTime || (event.start?.date ? `${event.start.date}T09:00` : '');
   const baseDate = rawStart ? new Date(rawStart) : null;
   if (!baseDate || Number.isNaN(baseDate.getTime())) return alarms;

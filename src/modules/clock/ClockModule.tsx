@@ -40,6 +40,7 @@ interface ClockModuleProps {
   setAlarms: React.Dispatch<React.SetStateAction<AlarmItem[]>>;
   googleAccounts: GoogleAccountConnection[];
   tasks?: PriorityTask[];
+  forcedTab?: ClockViewTab;
 }
 
 type ClockViewTab = 'alarms' | 'world';
@@ -58,8 +59,10 @@ export function ClockModule({
   setAlarms,
   googleAccounts,
   tasks = [],
+  forcedTab,
 }: ClockModuleProps) {
-  const [tab, setTab] = useState<ClockViewTab>('alarms');
+  const [internalTab, setTab] = useState<ClockViewTab>('alarms');
+  const tab = forcedTab ?? internalTab;
   const [sourceFilter, setSourceFilter] = useState<AlarmSourceFilter>('all');
   const [now, setNow] = useState<Date>(() => new Date());
 

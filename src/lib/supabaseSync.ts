@@ -40,6 +40,7 @@ export interface CloudWorkspaceSnapshot {
     todoistProjectId: string;
     pluggyClientId: string;
     pluggyClientSecret: string;
+    hasPluggySecret?: boolean;
     theme: ThemePreference;
     modulePrefs: ModulePreferences;
   } | null;
@@ -56,7 +57,10 @@ export async function loadWorkspaceFromCloud(
     supabase.from('ratio_filters').select('*').eq('user_id', userId),
     supabase.from('quick_notes').select('*').eq('user_id', userId),
     supabase.from('user_preferences').select('*').eq('user_id', userId).maybeSingle(),
-    supabase.from('google_calendar_accounts').select('*').eq('user_id', userId),
+    supabase
+      .from('google_calendar_accounts')
+      .select('id, email, name, picture, access_token, expires_at, calendars, visible_calendar_ids, updated_at')
+      .eq('user_id', userId),
     supabase.from('open_finance_connections').select('*').eq('user_id', userId),
   ]);
 
@@ -66,16 +70,16 @@ export async function loadWorkspaceFromCloud(
   if (accountsRes.error) throw accountsRes.error;
   if (openFinanceRes.error) throw openFinanceRes.error;
   const googleAccounts: GoogleAccountConnection[] = (accountsRes.data ?? []).map((r) => {
-    const rt = typeof r.refresh_token === 'string' ? r.refresh_token.trim() : '';
+    const accessToken = typeof r.access_token === 'string' ? r.access_token : '';
+    const expiresAt = typeof r.expires_at === 'number' ? r.expires_at : Number(r.expires_at || 0);
     return {
       id: r.id,
       email: r.email,
       name: r.name,
       picture: r.picture ?? undefined,
-      accessToken: '',
-      expiresAt: 0,
-      hasRefreshToken: Boolean(rt),
-      ...(rt ? { refreshToken: rt } : {}),
+      accessToken,
+      expiresAt,
+      hasRefreshToken: true,
       calendars: Array.isArray(r.calendars) ? (r.calendars as GoogleCalendarItem[]) : [],
       visibleCalendarIds: Array.isArray(r.visible_calendar_ids) ? r.visible_calendar_ids : [],
     };
@@ -116,7 +120,9 @@ export async function loadWorkspaceFromCloud(
         todoistToken: prefsRes.data.todoist_token || '',
         todoistProjectId: prefsRes.data.todoist_project_id || '',
         pluggyClientId: prefsRes.data.pluggy_client_id || '',
-        pluggyClientSecret: prefsRes.data.pluggy_client_secret || '',
+        // Write-only secret: never return pluggy_client_secret to the client
+        pluggyClientSecret: '',
+        hasPluggySecret: Boolean(prefsRes.data.pluggy_client_secret),
         theme: (prefsRes.data.theme as ThemePreference) || 'system',
         modulePrefs: (prefsRes.data.module_prefs as ModulePreferences) || {},
       }
@@ -190,23 +196,45 @@ export async function syncGoogleAccountsToCloud(
 ): Promise<void> {
   await syncTableByIds('google_calendar_accounts', userId, accounts, (a) => ({
     id: a.id,
-    email: a.email,
+    email: a.email.trim().toLowerCase(),
     name: a.name,
     picture: a.picture ?? null,
+    access_token: a.accessToken || null,
+    expires_at: a.expiresAt || 0,
     calendars: a.calendars,
     visible_calendar_ids: a.visibleCalendarIds,
     updated_at: new Date().toISOString(),
   }));
 
   if (!supabase) return;
+  const { data: sessionData } = await supabase.auth.getSession();
+  const jwt = sessionData?.session?.access_token;
+  if (!jwt) return;
+
   for (const acc of accounts) {
     if (acc.refreshToken) {
-      const { error } = await supabase
-        .from('google_calendar_accounts')
-        .update({ refresh_token: acc.refreshToken })
-        .eq('user_id', userId)
-        .eq('id', acc.id);
-      if (error) throw error;
+      const res = await fetch('/api/google-auth', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${jwt}`,
+        },
+        body: JSON.stringify({
+          action: 'store-refresh',
+          accountId: acc.id,
+          email: acc.email.trim().toLowerCase(),
+          refreshToken: acc.refreshToken,
+        }),
+      });
+      if (!res.ok) {
+        // In local Vite dev (without `vercel dev`), /api/google-auth is not served (404).
+        if (res.status === 404 || res.status === 501) {
+          console.warn('Endpoint /api/google-auth indisponível neste ambiente; refresh_token não foi salvo no servidor.');
+          continue;
+        }
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || 'Falha ao salvar refresh token no servidor.');
+      }
     }
   }
 }
@@ -233,6 +261,7 @@ export async function syncPreferencesToCloud(
     todoistProjectId: string;
     pluggyClientId: string;
     pluggyClientSecret: string;
+    hasPluggySecret?: boolean;
     theme: ThemePreference;
     modulePrefs: ModulePreferences;
   }
@@ -244,7 +273,7 @@ export async function syncPreferencesToCloud(
       todoist_token: prefs.todoistToken,
       todoist_project_id: prefs.todoistProjectId,
       pluggy_client_id: prefs.pluggyClientId,
-      pluggy_client_secret: prefs.pluggyClientSecret,
+      // Never write plaintext pluggy_client_secret from the client; use /api/finance save-credentials instead.
       theme: prefs.theme,
       module_prefs: prefs.modulePrefs,
       updated_at: new Date().toISOString(),
@@ -252,4 +281,18 @@ export async function syncPreferencesToCloud(
     { onConflict: 'user_id' }
   );
   if (error) throw error;
+}
+
+export async function deleteUserContentFromSupabase(userId: string): Promise<void> {
+  if (!supabase || !userId) return;
+  const tables = [
+    'ratio_filters',
+    'quick_notes',
+    'user_preferences',
+    'open_finance_connections',
+  ] as const;
+  for (const table of tables) {
+    const { error } = await supabase.from(table).delete().eq('user_id', userId);
+    if (error) throw error;
+  }
 }

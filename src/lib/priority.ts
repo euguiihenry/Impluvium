@@ -37,6 +37,7 @@ export interface TaskLabel {
   id: string;
   name: string;
   color: TagColorKey;
+  updatedAt?: string | number;
 }
 
 export interface PriorityFilter {
@@ -48,6 +49,7 @@ export interface PriorityFilter {
   categories: string[]; // Empty = all categories / scales (bases)
   labelNames: string[]; // Empty = any labels
   isPreset?: boolean;
+  updatedAt?: string | number;
 }
 
 export const DEFAULT_PRIORITY_FILTERS: PriorityFilter[] = [
@@ -167,6 +169,7 @@ export interface UserCategory {
   defaultLabel: string; // Default Todoist label name, e.g. "WO - Work" or ""
   isDefaultPersonal?: boolean; // "Pessoal" default category
   scales: CategoryScale[];
+  updatedAt?: string | number;
 }
 
 export const DEFAULT_USER_CATEGORIES: UserCategory[] = [
@@ -578,7 +581,6 @@ export interface SubtaskItem {
   id: string;
   title: string;
   completed: boolean;
-  todoistId?: string;
 }
 
 export function buildSubtasksForCount(
@@ -612,12 +614,14 @@ export interface PriorityTask {
   completed: boolean;
   createdAt: string;
   completedAt?: string;
+  updatedAt?: string | number;
   scheduledAt?: string;
   durationMinutes?: number;
   isRecurring?: boolean;
   dueString?: string;
-  todoistId?: string;
-  todoistProjectId?: string;
+  calendarEventId?: string;
+  calendarSyncedHash?: string;
+  calendarHtmlLink?: string;
   googleEventId?: string;
   notes?: string;
 }

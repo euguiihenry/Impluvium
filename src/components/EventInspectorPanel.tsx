@@ -27,6 +27,7 @@ import {
   GOOGLE_EVENT_COLOR_MAP,
   fetchMasterRecurrence,
   formatRruleLabel,
+  getValidGoogleAccessToken,
   resolveEventColor,
   type CalendarEventPayload,
   type GoogleAccountConnection,
@@ -262,13 +263,17 @@ export function EventInspectorPanel({
       // Fetch master recurrence rule if this is an expanded instance of a recurring series!
       if (!directRule && editingEvent.recurringEventId) {
         const acc = accounts.find((a) => a.id === editingEvent.accountId);
-        if (acc?.accessToken) {
+        if (acc) {
           let cancelled = false;
-          void fetchMasterRecurrence(
-            acc.accessToken,
-            editingEvent.calendarId,
-            editingEvent.recurringEventId
-          ).then((rules) => {
+          void getValidGoogleAccessToken(acc)
+            .then((token) =>
+              fetchMasterRecurrence(
+                token,
+                editingEvent.calendarId,
+                editingEvent.recurringEventId!
+              )
+            )
+            .then((rules) => {
             if (cancelled) return;
             const rrule = rules.find((r) => r.toUpperCase().startsWith('RRULE:')) ?? '';
             if (rrule) {
@@ -877,7 +882,7 @@ export function EventInspectorPanel({
                       <a
                         href={safeExternalUrl(editingEvent.htmlLink)}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="cal-more-item"
                         role="menuitem"
                         onClick={() => setMoreMenuOpen(false)}
@@ -1130,7 +1135,7 @@ export function EventInspectorPanel({
                 <a
                   href={safeExternalUrl(editingEvent?.hangoutLink)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="btn btn-sm"
                   style={{ textDecoration: 'none' }}
                 >

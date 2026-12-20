@@ -1,17 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AlignLeft,
   Check,
   ChevronDown,
-  ChevronRight,
   Flag,
-  Paperclip,
   Plus,
-  SendHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
-import { useModalDialog } from '../hooks/useModalDialog';
+import { Button, Checkbox, Chip, Input, TextArea } from '@heroui/react';
+import { ResponsiveModal } from './dialogs/ResponsiveModal';
+import { ConfirmDialog } from './dialogs/ConfirmDialog';
+import { FormSection } from './dialogs/FormSection';
+import { cn } from '../lib/utils';
 import {
   TAG_COLORS,
   buildSubtasksForCount,
@@ -23,50 +24,28 @@ import {
   type TaskLabel,
   type UserCategory,
 } from '../lib/priority';
-import { AvatarImg } from './AvatarImg';
-import { safeExternalUrl } from '../lib/safeUrl';
 import { SchedulePicker } from './SchedulePicker';
-import {
-  createTodoistComment,
-  deleteTodoistComment,
-  fetchTodoistComments,
-  toLocalScheduleString,
-  type TodoistComment,
-} from '../lib/todoist';
+import { toLocalScheduleString } from '../lib/legacyGoogleTasksImport';
 
 interface TaskDetailDialogProps {
   task: PriorityTask | null;
   labels: TaskLabel[];
   categories: UserCategory[];
-  todoistToken?: string;
-  userName?: string;
-  userAvatarUrl?: string | null;
   onClose: () => void;
   onSave: (updated: PriorityTask) => Promise<void> | void;
   onDelete: (id: string) => void;
-}
-
-function getTierClass(score: number | null): string {
-  if (score === null) return 'tier-fixed';
-  if (score >= 9) return 'tier-critical';
-  if (score >= 7) return 'tier-high';
-  if (score >= 4) return 'tier-medium';
-  return 'tier-low';
 }
 
 export function TaskDetailDialog({
   task,
   labels,
   categories,
-  todoistToken,
-  userName = 'Você',
-  userAvatarUrl,
   onClose,
   onSave,
   onDelete,
 }: TaskDetailDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -81,15 +60,8 @@ export function TaskDetailDialog({
   const [categoryId, setCategoryId] = useState<string | undefined>(undefined);
   const [scaleId, setScaleId] = useState<string | undefined>(undefined);
   const [legacyCategory, setLegacyCategory] = useState<TaskCategory>('pessoal');
-  const [comments, setComments] = useState<TodoistComment[]>([]);
-  const [commentsLoading, setCommentsLoading] = useState(false);
-  const [commentsError, setCommentsError] = useState<string | null>(null);
-  const [commentsOpen, setCommentsOpen] = useState(true);
-  const [newComment, setNewComment] = useState('');
-  const [commentSubmitting, setCommentSubmitting] = useState(false);
-  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
 
-  useModalDialog(dialogRef, Boolean(task), onClose);
+  // Modal lifecycle managed by ResponsiveModal
 
   useEffect(() => {
     if (!task) return;
@@ -111,8 +83,6 @@ export function TaskDetailDialog({
     setCategoryId(resolved.categoryId);
     setScaleId(resolved.scaleId);
     setLegacyCategory(task.category);
-    setNewComment('');
-    setCommentsError(null);
   }, [task, categories]);
 
   useEffect(() => {
@@ -121,40 +91,6 @@ export function TaskDetailDialog({
     el.style.height = 'auto';
     el.style.height = `${Math.max(28, el.scrollHeight)}px`;
   }, [notes, task]);
-
-  useEffect(() => {
-    const cleanToken = todoistToken?.trim() ?? '';
-    const todoistId = task?.todoistId;
-    if (!todoistId || !cleanToken) {
-      setComments([]);
-      setCommentsLoading(false);
-      setCommentsError(null);
-      return;
-    }
-
-    let cancelled = false;
-    setCommentsLoading(true);
-    setCommentsError(null);
-
-    fetchTodoistComments(cleanToken, todoistId)
-      .then((list) => {
-        if (cancelled) return;
-        setComments(list);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setCommentsError(
-          err instanceof Error ? err.message : 'Não foi possível carregar comentários.'
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setCommentsLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [task?.todoistId, todoistToken]);
 
   const activeSelection = useMemo(() => {
     if (categoryId) {
@@ -183,7 +119,7 @@ export function TaskDetailDialog({
   );
 
   if (!task) {
-    return <dialog ref={dialogRef} closedby="any" />;
+    return null;
   }
 
   const handleCountChange = (nextCount: number) => {
@@ -249,124 +185,104 @@ export function TaskDetailDialog({
       dueString,
     };
 
-    dialogRef.current?.close();
+    onClose();
     await onSave(updated);
   };
 
-  const handleAddComment = async () => {
-    const cleanToken = todoistToken?.trim() ?? '';
-    const todoistId = task.todoistId;
-    const content = newComment.trim();
-    if (!cleanToken || !todoistId || !content || commentSubmitting) return;
-
-    setCommentSubmitting(true);
-    setCommentsError(null);
-    try {
-      const created = await createTodoistComment(cleanToken, todoistId, content);
-      setComments((prev) => [...prev, created]);
-      setNewComment('');
-      setCommentsOpen(true);
-    } catch (err) {
-      setCommentsError(
-        err instanceof Error ? err.message : 'Erro ao enviar comentário.'
-      );
-    } finally {
-      setCommentSubmitting(false);
-    }
-  };
-
-  const handleDeleteComment = async (commentId: string) => {
-    const cleanToken = todoistToken?.trim() ?? '';
-    if (!cleanToken || deletingCommentId) return;
-
-    setDeletingCommentId(commentId);
-    setCommentsError(null);
-    try {
-      await deleteTodoistComment(cleanToken, commentId);
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
-    } catch (err) {
-      setCommentsError(
-        err instanceof Error ? err.message : 'Erro ao excluir comentário.'
-      );
-    } finally {
-      setDeletingCommentId(null);
-    }
-  };
-
-  const formatCommentDate = (raw?: string) => {
-    if (!raw) return '';
-    const d = new Date(raw);
-    if (Number.isNaN(d.getTime())) return '';
-    return new Intl.DateTimeFormat('pt-BR', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-      .format(d)
-      .replace(/\./g, '');
-  };
-
-  const tierClass = getTierClass(livePriority.score);
+  const priorityChipTone =
+    livePriority.score === null
+      ? 'bg-surface-tertiary text-foreground'
+      : livePriority.score >= 7
+        ? 'bg-danger/15 text-danger'
+        : livePriority.score >= 4
+          ? 'bg-warning/15 text-warning'
+          : 'bg-success/15 text-success';
 
   return (
-    <dialog
-      ref={dialogRef}
-      closedby="any"
-      className="task-detail-dialog"
-      aria-labelledby="task-detail-title"
-    >
-      <form className="task-detail-form" onSubmit={handleSubmit}>
-        <div className="task-detail-topbar">
-          <span className="hint-text" style={{ fontWeight: 600 }}>
-            {scheduledAt ? 'Agendadas' : activeSelection?.category.name ?? 'Tarefa'}
-          </span>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => dialogRef.current?.close()}
-            aria-label="Fechar"
-          >
-            <X size={17} />
-          </button>
-        </div>
-
-        <div className="task-detail-grid">
-          {/* Left Main Content */}
-          <div className="task-detail-main">
-            <div className="task-detail-title-row">
-              <button
+    <>
+      <ResponsiveModal
+        isOpen={Boolean(task)}
+        onOpenChange={(next) => {
+          if (!next) onClose();
+        }}
+        title={scheduledAt ? 'Agendadas' : activeSelection?.category.name ?? 'Detalhes da tarefa'}
+        size="lg"
+        mobileVariant="full"
+        footer={
+          <div className="flex w-full items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onPress={() => setConfirmDeleteOpen(true)}
+              className="gap-1.5 rounded-xl text-danger hover:bg-danger/10"
+            >
+              <Trash2 size={14} />
+              <span>Excluir</span>
+            </Button>
+            <div className="flex items-center gap-2">
+              <Button
                 type="button"
-                className="todoist-check"
-                aria-pressed={completed}
-                aria-label={completed ? 'Reabrir tarefa' : 'Concluir tarefa'}
-                onClick={() => setCompleted((c) => !c)}
+                variant="secondary"
+                onPress={onClose}
+                className="rounded-xl"
               >
-                {completed && <Check size={12} strokeWidth={3} />}
-              </button>
-              <input
-                id="task-detail-title"
-                type="text"
-                className="task-detail-title-input"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Nome da tarefa"
-                required
-              />
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                form="task-detail-form"
+                variant="primary"
+                className="rounded-xl font-semibold"
+              >
+                Salvar alterações
+              </Button>
             </div>
+          </div>
+        }
+      >
+        <form id="task-detail-form" onSubmit={handleSubmit} className="space-y-5">
+          {/* Header: Complete Checkbox + Inline Editable Title */}
+          <div className="flex items-start gap-3">
+            <Checkbox
+              isSelected={completed}
+              onChange={setCompleted}
+              aria-label={completed ? 'Reabrir tarefa' : 'Concluir tarefa'}
+              className="mt-1.5"
+            />
+            <Input
+              id="task-detail-title"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Nome da tarefa"
+              required
+              className={cn(
+                'w-full text-lg font-semibold',
+                completed && 'line-through text-muted'
+              )}
+            />
+          </div>
 
-            <div className="task-detail-notes-row">
-              <AlignLeft size={15} className="task-detail-notes-icon" aria-hidden="true" />
-              <textarea
-                ref={notesRef}
-                className="task-detail-notes"
-                rows={1}
-                placeholder="Descrição"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-              />
-            </div>
+          {/* Notes */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="task-detail-notes"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted"
+            >
+              <AlignLeft size={13} />
+              <span>Notas e descrição</span>
+            </label>
+            <TextArea
+              id="task-detail-notes"
+              ref={notesRef}
+              rows={3}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Adicionar descrição ou anotações…"
+              className="w-full"
+            />
+          </div>
 
             {/* Subtasks Section */}
             <div className="task-detail-subtasks">
@@ -427,257 +343,147 @@ export function TaskDetailDialog({
               )}
             </div>
 
-            {/* Comments Section (Todoist) */}
-            {(task.todoistId && todoistToken?.trim()) ? (
-              <div className="task-detail-comments">
-                <button
-                  type="button"
-                  className="task-detail-comments-toggle"
-                  onClick={() => setCommentsOpen((o) => !o)}
-                  aria-expanded={commentsOpen}
-                >
-                  {commentsOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                  <span className="task-detail-label">Comentários</span>
-                  <span className="task-detail-comments-count">{comments.length}</span>
-                </button>
-
-                {commentsOpen && (
-                  <div className="task-detail-comments-body">
-                    {commentsLoading ? (
-                      <p className="hint-text" style={{ margin: '0.2rem 0' }}>
-                        Carregando comentários do Todoist...
-                      </p>
-                    ) : comments.length === 0 ? (
-                      <p className="hint-text" style={{ margin: '0.2rem 0' }}>
-                        Nenhum comentário ainda.
-                      </p>
-                    ) : (
-                      <ul className="task-detail-comment-list">
-                        {comments.map((comment) => {
-                          const dateStr = formatCommentDate(comment.posted_at);
-                          return (
-                            <li key={comment.id} className="task-detail-comment-item">
-                              <AvatarImg src={userAvatarUrl} name={userName} size={24} />
-                              <div className="task-detail-comment-content">
-                                <div className="task-detail-comment-meta">
-                                  <span className="task-detail-comment-author">{userName}</span>
-                                  {dateStr && (
-                                    <span className="task-detail-comment-date">{dateStr}</span>
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="icon-btn task-detail-comment-del"
-                                    aria-label="Excluir comentário"
-                                    title="Excluir comentário"
-                                    disabled={deletingCommentId === comment.id}
-                                    onClick={() => void handleDeleteComment(comment.id)}
-                                  >
-                                    <Trash2 size={12} />
-                                  </button>
-                                </div>
-                                {comment.content && (
-                                  <p className="task-detail-comment-text">{comment.content}</p>
-                                )}
-                                {safeExternalUrl(comment.attachment?.file_url) && (
-                                  <a
-                                    href={safeExternalUrl(comment.attachment?.file_url)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="task-detail-comment-attachment"
-                                  >
-                                    <Paperclip size={12} />
-                                    <span>
-                                      {comment.attachment?.file_name || 'Anexo'}
-                                    </span>
-                                  </a>
-                                )}
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-
-                    {commentsError && (
-                      <p className="hint-text" style={{ color: 'var(--tier-critical)', margin: 0 }}>
-                        {commentsError}
-                      </p>
-                    )}
-
-                    <div className="task-detail-comment-composer">
-                      <AvatarImg src={userAvatarUrl} name={userName} size={24} />
-                      <div className="task-detail-comment-input-wrap">
-                        <input
-                          type="text"
-                          className="task-detail-comment-input"
-                          placeholder="Comentar..."
-                          value={newComment}
-                          disabled={commentSubmitting}
-                          onChange={(e) => setNewComment(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey) {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              void handleAddComment();
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="icon-btn task-detail-comment-send"
-                          disabled={!newComment.trim() || commentSubmitting}
-                          onClick={() => void handleAddComment()}
-                          aria-label="Enviar comentário"
-                          title="Enviar comentário"
-                        >
-                          <SendHorizontal size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : todoistToken?.trim() ? (
-              <p className="hint-text" style={{ margin: '0.25rem 0 0', fontSize: '0.76rem' }}>
-                Comentários são sincronizados quando a tarefa está vinculada ao Todoist.
-              </p>
-            ) : null}
-          </div>
-
-          {/* Right Sidebar */}
-          <aside className="task-detail-side">
-            <div className="task-detail-side-block">
-              <span className="task-detail-side-title">Data e Horário</span>
-              <SchedulePicker
-                value={scheduledAt}
-                durationMinutes={durationMinutes}
-                isRecurring={isRecurring}
-                dueString={dueString}
-                onChange={(nextVal, nextDur, nextRec) => {
-                  setScheduledAt(nextVal);
-                  setDurationMinutes(nextDur);
-                  if (nextRec) {
-                    setIsRecurring(nextRec.isRecurring);
-                    setDueString(nextRec.dueString);
-                  }
-                }}
-              />
-            </div>
-
-            <div className="task-detail-side-block">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span className="task-detail-side-title">Prioridade</span>
-                <span className={`priority-pill ${tierClass}`}>
-                  {livePriority.score !== null ? `P${livePriority.score}` : 'AGEND'}
-                </span>
-              </div>
-              <div className="task-detail-select-wrap">
-                <Flag size={13} className="task-detail-select-icon" aria-hidden="true" />
-                <select
-                  aria-label="Categoria e Base"
-                  className="task-detail-select"
-                  value={
-                    activeSelection
-                      ? `${activeSelection.category.id}::${activeSelection.scale.id}`
-                      : ''
-                  }
-                  onChange={(e) => handleSelectScale(e.target.value)}
-                >
-                  {categories.map((cat) => (
-                    <optgroup key={cat.id} label={cat.name}>
-                      {cat.scales.map((sc) => (
-                        <option key={sc.id} value={`${cat.id}::${sc.id}`}>
-                          {cat.name} — {sc.name} (Base {sc.baseScore ?? 'Fixo'})
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <ChevronDown
-                  size={14}
-                  className="task-detail-select-chevron"
-                  aria-hidden="true"
+          {/* Properties (Notion-style) */}
+          <FormSection title="Propriedades" className="rounded-xl bg-surface-secondary p-3.5">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-muted">Data e Horário</span>
+                <SchedulePicker
+                  value={scheduledAt}
+                  durationMinutes={durationMinutes}
+                  isRecurring={isRecurring}
+                  dueString={dueString}
+                  onChange={(nextVal, nextDur, nextRec) => {
+                    setScheduledAt(nextVal);
+                    setDurationMinutes(nextDur);
+                    if (nextRec) {
+                      setIsRecurring(nextRec.isRecurring);
+                      setDueString(nextRec.dueString);
+                    }
+                  }}
                 />
               </div>
-            </div>
 
-            <div className="task-detail-side-block">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span className="task-detail-side-title">Subtarefas (ST)</span>
-                <div className="stepper stepper-compact">
-                  <button
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-muted">
+                    <Flag size={12} /> Prioridade
+                  </span>
+                  <Chip size="sm" variant="soft" className={cn('font-semibold tabular-nums', priorityChipTone)}>
+                    {livePriority.score !== null ? `P${livePriority.score}` : 'AGEND'}
+                  </Chip>
+                </div>
+                <div className="relative">
+                  <select
+                    aria-label="Categoria e Base"
+                    className="h-9 w-full appearance-none rounded-lg border border-field-border bg-field px-3 pr-8 text-sm text-foreground"
+                    value={
+                      activeSelection
+                        ? `${activeSelection.category.id}::${activeSelection.scale.id}`
+                        : ''
+                    }
+                    onChange={(e) => handleSelectScale(e.target.value)}
+                  >
+                    {categories.map((cat) => (
+                      <optgroup key={cat.id} label={cat.name}>
+                        {cat.scales.map((sc) => (
+                          <option key={sc.id} value={`${cat.id}::${sc.id}`}>
+                            {cat.name} — {sc.name} (Base {sc.baseScore ?? 'Fixo'})
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    size={14}
+                    className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted"
+                    aria-hidden="true"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-muted">Subtarefas (ST)</span>
+                <div className="flex items-center gap-2 rounded-lg border border-field-border bg-field px-2 py-1">
+                  <Button
                     type="button"
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
                     aria-label="Diminuir subtarefas"
-                    onClick={() => handleCountChange(taskCount - 1)}
+                    onPress={() => handleCountChange(taskCount - 1)}
+                    className="h-6 w-6 rounded-lg"
                   >
                     −
-                  </button>
-                  <span className="stepper-val">{taskCount}</span>
-                  <button
+                  </Button>
+                  <span className="min-w-5 text-center text-xs font-semibold tabular-nums">
+                    {taskCount}
+                  </span>
+                  <Button
                     type="button"
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
                     aria-label="Aumentar subtarefas"
-                    onClick={() => handleCountChange(taskCount + 1)}
+                    onPress={() => handleCountChange(taskCount + 1)}
+                    className="h-6 w-6 rounded-lg"
                   >
                     +
-                  </button>
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-muted">Labels</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {labels.map((lbl) => {
+                    const active = selectedLabels.some(
+                      (n) => n.toLowerCase() === lbl.name.toLowerCase()
+                    );
+                    return (
+                      <button
+                        key={lbl.id}
+                        type="button"
+                        onClick={() => handleToggleLabel(lbl.name)}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+                          active
+                            ? 'border-accent bg-accent/15 text-foreground'
+                            : 'bg-surface text-muted hover:text-foreground'
+                        )}
+                      >
+                        <span
+                          style={
+                            {
+                              '--dot': TAG_COLORS[lbl.color]?.dot ?? '#787774',
+                            } as CSSProperties
+                          }
+                          className="size-2 rounded-full bg-(--dot)"
+                        />
+                        <span>{lbl.name}</span>
+                        {active && <Check size={11} />}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
+          </FormSection>
+        </form>
+      </ResponsiveModal>
 
-            <div className="task-detail-side-block">
-              <span className="task-detail-side-title">Labels</span>
-              <div className="pill-group">
-                {labels.map((lbl) => {
-                  const active = selectedLabels.some(
-                    (n) => n.toLowerCase() === lbl.name.toLowerCase()
-                  );
-                  return (
-                    <button
-                      key={lbl.id}
-                      type="button"
-                      className={`label-chip ${active ? 'is-selected' : ''}`}
-                      onClick={() => handleToggleLabel(lbl.name)}
-                    >
-                      <span
-                        className="color-dot"
-                        style={{ backgroundColor: TAG_COLORS[lbl.color]?.dot ?? '#787774' }}
-                      />
-                      {lbl.name}
-                      {active && <Check size={11} />}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </aside>
-        </div>
-
-        <div className="task-detail-footer">
-          <button
-            type="button"
-            className="btn btn-sm"
-            style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
-            onClick={() => {
-              dialogRef.current?.close();
-              onDelete(task.id);
-            }}
-          >
-            <Trash2 size={14} /> Excluir
-          </button>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => dialogRef.current?.close()}
-            >
-              Cancelar
-            </button>
-            <button type="submit" className="btn btn-primary">
-              Salvar alterações
-            </button>
-          </div>
-        </div>
-      </form>
-    </dialog>
+      <ConfirmDialog
+        isOpen={confirmDeleteOpen}
+        onOpenChange={setConfirmDeleteOpen}
+        title="Excluir tarefa?"
+        message="Esta tarefa será removida permanentemente."
+        confirmLabel="Excluir"
+        variant="danger"
+        onConfirm={() => {
+          onClose();
+          onDelete(task.id);
+        }}
+      />
+    </>
   );
 }

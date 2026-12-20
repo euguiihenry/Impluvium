@@ -635,13 +635,40 @@ export function FinanceModule({
   });
   const [txSearch, setTxSearch] = useState('');
 
+  const skipIgnoredTxEmitRef = useRef(true);
   useEffect(() => {
     try {
       localStorage.setItem('impluvium-finance-ignored-tx-v1', JSON.stringify(ignoredTxIds));
+      if (skipIgnoredTxEmitRef.current) {
+        skipIgnoredTxEmitRef.current = false;
+        return;
+      }
+      window.dispatchEvent(
+        new CustomEvent('impluvium:local-data-changed', { detail: { domain: 'finance.json' } })
+      );
     } catch {
       // Ignore storage errors
     }
   }, [ignoredTxIds]);
+
+  useEffect(() => {
+    const onRemote = (evt: Event) => {
+      const domain = (evt as CustomEvent<{ domain?: string }>).detail?.domain;
+      if (domain !== 'finance.json') return;
+      try {
+        const raw = localStorage.getItem('impluvium-finance-ignored-tx-v1');
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) {
+          skipIgnoredTxEmitRef.current = true;
+          setIgnoredTxIds(parsed as string[]);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('impluvium:remote-data-applied', onRemote);
+    return () => window.removeEventListener('impluvium:remote-data-applied', onRemote);
+  }, []);
 
   const ignoredTxSet = useMemo(() => new Set(ignoredTxIds), [ignoredTxIds]);
 

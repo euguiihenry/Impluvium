@@ -30,8 +30,6 @@ const THEME_STORAGE_KEY = 'calc-prioridade-color-scheme';
 
 const DEFAULT_SETTINGS: AppSettings = {
   googleClientId: import.meta.env.VITE_GOOGLE_CLIENT_ID || '',
-  todoistToken: '',
-  todoistProjectId: '',
   pluggyClientId: '',
   pluggyClientSecret: '',
 };
@@ -158,7 +156,7 @@ export function usePriorityStore() {
 
   useEffect(() => {
     try {
-      // Never persist user API secrets (Todoist / Pluggy) in localStorage;
+      // Never persist user API secrets (Pluggy) in localStorage;
       // they live only in Supabase (RLS per user) and in memory while logged in.
       localStorage.setItem(
         SETTINGS_STORAGE_KEY,
@@ -185,18 +183,41 @@ export function usePriorityStore() {
   }, [googleAccounts]);
 
   useEffect(() => {
-    const scheme = theme === 'system' ? 'light dark' : theme;
-    document.documentElement.style.colorScheme = scheme;
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
-    if (meta) {
-      meta.content = scheme;
-    }
+    const applyTheme = () => {
+      const prefersDark =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const resolved: 'light' | 'dark' =
+        theme === 'system' ? (prefersDark ? 'dark' : 'light') : theme;
+      const isDark = resolved === 'dark';
+      const root = document.documentElement;
+      root.classList.toggle('dark', isDark);
+      root.classList.toggle('light', !isDark);
+      root.setAttribute('data-theme', resolved);
+      root.style.colorScheme = resolved;
+
+      const metaScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+      if (metaScheme) {
+        metaScheme.content = resolved;
+      }
+      const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (metaTheme) {
+        metaTheme.content = isDark ? '#171411' : '#e4ad1c';
+      }
+    };
+
+    applyTheme();
     try {
       if (theme === 'system') localStorage.removeItem(THEME_STORAGE_KEY);
       else localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
       // Ignore storage restrictions
     }
+
+    if (theme !== 'system' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', applyTheme);
+    return () => mq.removeEventListener('change', applyTheme);
   }, [theme]);
 
   const ensureLabelsExist = (names: string[]) => {

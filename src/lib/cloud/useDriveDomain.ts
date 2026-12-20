@@ -1,0 +1,235 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  GoogleApiDisabledError,
+  GoogleInsufficientScopeError,
+  GoogleReconnectRequiredError,
+  type GoogleAccountConnection,
+} from '../googleCalendar';
+import {
+  invalidateDriveIndexCache,
+  readDomainFile,
+  writeDomainFile,
+  type CloudDomainName,
+} from './driveStore';
+import { useCloudStatus } from './useCloudStatus';
+
+interface UseDriveDomainOptions<T> {
+  domain: CloudDomainName;
+  account: GoogleAccountConnection | null;
+  enabled: boolean;
+  state: T;
+  setState: (next: T) => void;
+  merge: (local: T, remote: T, remoteUpdatedAt: number) => T;
+}
+
+export function canPushDomain(params: {
+  enabled: boolean;
+  hasAccount: boolean;
+  readyForAccount: string | null;
+  currentAccountId: string | null;
+  hash: string;
+  lastPushedHash: string;
+  pendingPush: boolean;
+}): boolean {
+  if (!params.enabled || !params.hasAccount || !params.currentAccountId) return false;
+  if (params.readyForAccount !== params.currentAccountId) return false;
+  return params.hash !== params.lastPushedHash || params.pendingPush;
+}
+
+export function useDriveDomain<T>({
+  domain,
+  account,
+  enabled,
+  state,
+  setState,
+  merge,
+}: UseDriveDomainOptions<T>): { ready: boolean; pullNow: () => Promise<void> } {
+  const { setGlobalStatus, markDomainSynced, syncNonce } = useCloudStatus();
+  const [ready, setReady] = useState(false);
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const setStateRef = useRef(setState);
+  setStateRef.current = setState;
+  const mergeRef = useRef(merge);
+  mergeRef.current = merge;
+
+  const readyForAccountRef = useRef<string | null>(null);
+  const lastPushedHashRef = useRef<string>('');
+  const pendingPushRef = useRef<boolean>(false);
+
+  const pullNow = useCallback(async () => {
+    if (!enabled || !account) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setGlobalStatus('offline');
+      return;
+    }
+
+    setGlobalStatus('syncing');
+    try {
+      invalidateDriveIndexCache(account.id);
+      const remoteEnv = await readDomainFile<T>(account, domain, true);
+      if (remoteEnv) {
+        const merged = mergeRef.current(
+          stateRef.current,
+          remoteEnv.data,
+          remoteEnv.updatedAt
+        );
+        lastPushedHashRef.current = JSON.stringify(merged);
+        setStateRef.current(merged);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('impluvium:remote-data-applied', { detail: { domain } })
+          );
+        }
+      } else {
+        lastPushedHashRef.current = JSON.stringify(stateRef.current);
+        await writeDomainFile(account, domain, stateRef.current);
+      }
+      readyForAccountRef.current = account.id;
+      setReady(true);
+      markDomainSynced(domain);
+      setGlobalStatus('synced');
+    } catch (err) {
+      if (err instanceof GoogleApiDisabledError) {
+        setGlobalStatus('error', err.message);
+      } else if (
+        err instanceof GoogleInsufficientScopeError ||
+        err instanceof GoogleReconnectRequiredError
+      ) {
+        setGlobalStatus('needs-reauth', err.message);
+      } else {
+        setGlobalStatus(
+          'error',
+          err instanceof Error ? err.message : `Erro ao sincronizar ${domain}.`
+        );
+      }
+    }
+  }, [account, domain, enabled, markDomainSynced, setGlobalStatus]);
+
+  // Initial pull on login / account switch
+  useEffect(() => {
+    if (!enabled || !account) {
+      readyForAccountRef.current = null;
+      setReady(false);
+      return;
+    }
+    if (readyForAccountRef.current === account.id) return;
+    void pullNow();
+  }, [account, enabled, pullNow]);
+
+  // Manual sync trigger
+  useEffect(() => {
+    if (syncNonce === 0) return;
+    void pullNow();
+  }, [syncNonce, pullNow]);
+
+  const pushState = useCallback(
+    async (payload: T) => {
+      if (!enabled || !account || readyForAccountRef.current !== account.id) return;
+      const hash = JSON.stringify(payload);
+      if (hash === lastPushedHashRef.current) return;
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        pendingPushRef.current = true;
+        setGlobalStatus('offline');
+        return;
+      }
+
+      setGlobalStatus('syncing');
+      try {
+        await writeDomainFile(account, domain, payload);
+        lastPushedHashRef.current = hash;
+        pendingPushRef.current = false;
+        markDomainSynced(domain);
+        setGlobalStatus('synced');
+      } catch (err) {
+        pendingPushRef.current = true;
+        if (err instanceof GoogleApiDisabledError) {
+          setGlobalStatus('error', err.message);
+        } else if (
+          err instanceof GoogleInsufficientScopeError ||
+          err instanceof GoogleReconnectRequiredError
+        ) {
+          setGlobalStatus('needs-reauth', err.message);
+        } else {
+          setGlobalStatus(
+            'error',
+            err instanceof Error ? err.message : `Erro ao salvar ${domain}.`
+          );
+        }
+      }
+    },
+    [account, domain, enabled, markDomainSynced, setGlobalStatus]
+  );
+
+  // Debounced push (2s) only after ready
+  useEffect(() => {
+    const hash = JSON.stringify(state);
+    if (
+      !canPushDomain({
+        enabled,
+        hasAccount: Boolean(account),
+        readyForAccount: readyForAccountRef.current,
+        currentAccountId: account?.id ?? null,
+        hash,
+        lastPushedHash: lastPushedHashRef.current,
+        pendingPush: pendingPushRef.current,
+      })
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void pushState(stateRef.current);
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [account, enabled, pushState, state]);
+
+  // Flush on visibilitychange=hidden / pagehide; pull on focus/online/60s interval
+  useEffect(() => {
+    if (!enabled || !account) return;
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        void pushState(stateRef.current);
+      } else if (document.visibilityState === 'visible') {
+        void pullNow();
+      }
+    };
+    const onPageHide = () => {
+      void pushState(stateRef.current);
+    };
+    const onFocus = () => {
+      void pullNow();
+    };
+    const onOnline = () => {
+      if (pendingPushRef.current) {
+        void pushState(stateRef.current);
+      } else {
+        void pullNow();
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pullNow();
+      }
+    }, 60_000);
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [account, enabled, pullNow, pushState]);
+
+  return { ready, pullNow };
+}

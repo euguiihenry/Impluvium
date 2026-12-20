@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Button, Drawer, Input, Separator } from '@heroui/react';
 import {
   Ban,
   Calendar,
@@ -10,6 +11,8 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { cn } from '../lib/utils';
 
 interface SchedulePickerProps {
   value: string; // '' | 'YYYY-MM-DD' | 'YYYY-MM-DDTHH:mm'
@@ -88,7 +91,41 @@ export function SchedulePicker({
   onChange,
 }: SchedulePickerProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
+  const [popoverCoords, setPopoverCoords] = useState<{ top: number; left: number } | null>(null);
+
+  useEffect(() => {
+    if (!open || isMobile) {
+      setPopoverCoords(null);
+      return;
+    }
+    const updatePosition = () => {
+      const el = wrapRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const width = 300;
+      const margin = 12;
+      const estimatedHeight = 460;
+      const left = Math.max(
+        margin,
+        Math.min(rect.left, window.innerWidth - width - margin),
+      );
+      const spaceBelow = window.innerHeight - rect.bottom - margin;
+      const top =
+        spaceBelow >= 280 || spaceBelow >= rect.top - margin
+          ? Math.max(margin, rect.bottom + 8)
+          : Math.max(margin, rect.top - Math.min(estimatedHeight, rect.top - margin) - 8);
+      setPopoverCoords({ top, left });
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [open, isMobile]);
 
   const { datePart, timePart } = useMemo(() => parseScheduleValue(value), [value]);
   const [showTimeInput, setShowTimeInput] = useState(Boolean(timePart));
@@ -221,14 +258,356 @@ export function SchedulePicker({
       : '';
   const chipLabel = baseChipLabel ? `${baseChipLabel}${durSuffix}` : '';
 
+  const pickerContent = (
+    <div className="space-y-3">
+      {/* Header Preview */}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-foreground">
+          {chipLabel || 'Definir data e horário'}
+        </span>
+        {value && (
+          <button
+            type="button"
+            className="text-xs font-medium text-danger hover:underline"
+            onClick={handleClearAll}
+          >
+            Limpar
+          </button>
+        )}
+      </div>
+
+      {/* 1-Click Presets */}
+      <div className="space-y-1">
+        {presets.map((p) => {
+          const Icon = p.icon;
+          const isSelected = datePart === p.ymd;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => applyDate(p.ymd, !showTimeInput)}
+              className={cn(
+                'flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors',
+                isSelected
+                  ? 'bg-accent/15 font-semibold text-foreground'
+                  : 'text-foreground hover:bg-surface-secondary'
+              )}
+            >
+              <span className="flex items-center gap-2">
+                <Icon
+                  size={15}
+                  style={{ '--p-color': p.color } as CSSProperties}
+                  className="text-(--p-color)"
+                />
+                <span>{p.label}</span>
+              </span>
+              <span className="text-[11px] text-muted">{p.hint}</span>
+            </button>
+          );
+        })}
+        {value && (
+          <button
+            type="button"
+            onClick={handleClearAll}
+            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-muted hover:bg-surface-secondary hover:text-foreground"
+          >
+            <Ban size={15} />
+            <span>Sem data</span>
+          </button>
+        )}
+      </div>
+
+      <Separator />
+
+      {/* Mini Calendar */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold capitalize text-foreground">
+            {monthTitle}
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              isIconOnly
+              size="sm"
+              variant="ghost"
+              aria-label="Mês anterior"
+              onPress={() =>
+                setViewMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))
+              }
+              className="h-7 w-7 rounded-full"
+            >
+              <ChevronLeft size={14} />
+            </Button>
+            <Button
+              type="button"
+              isIconOnly
+              size="sm"
+              variant="ghost"
+              aria-label="Ir para hoje"
+              onPress={() =>
+                setViewMonth(new Date(today.getFullYear(), today.getMonth(), 1))
+              }
+              className="h-7 w-7 rounded-full"
+            >
+              <span className="size-2 rounded-full bg-accent" />
+            </Button>
+            <Button
+              type="button"
+              isIconOnly
+              size="sm"
+              variant="ghost"
+              aria-label="Próximo mês"
+              onPress={() =>
+                setViewMonth((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1))
+              }
+              className="h-7 w-7 rounded-full"
+            >
+              <ChevronRight size={14} />
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-7 gap-1 text-center">
+          {WEEKDAY_INITIALS.map((w, i) => (
+            <span key={i} className="py-1 text-[10px] font-semibold text-muted">
+              {w}
+            </span>
+          ))}
+          {calendarCells.map((cell, idx) =>
+            cell ? (
+              <button
+                key={cell.ymd}
+                type="button"
+                onClick={() => applyDate(cell.ymd)}
+                className={cn(
+                  'flex h-7 w-full items-center justify-center rounded-lg text-xs tabular-nums transition-colors',
+                  cell.ymd === datePart
+                    ? 'bg-accent font-semibold text-accent-foreground'
+                    : cell.ymd === todayYmd
+                      ? 'border border-accent/60 font-semibold text-accent'
+                      : cell.ymd < todayYmd
+                        ? 'text-muted/60 hover:bg-surface-secondary'
+                        : 'text-foreground hover:bg-surface-secondary'
+                )}
+              >
+                {cell.day}
+              </button>
+            ) : (
+              <span key={`empty-${idx}`} />
+            )
+          )}
+        </div>
+      </div>
+
+      <Separator />
+
+      {/* Time & Duration Section */}
+      <div className="space-y-2.5">
+        {!showTimeInput ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onPress={() => {
+              setShowTimeInput(true);
+              if (!timePart) {
+                const nextHour = String((new Date().getHours() + 1) % 24).padStart(2, '0');
+                applyTime(`${nextHour}:00`);
+              }
+            }}
+            className="w-full justify-center gap-1.5 rounded-xl"
+          >
+            <Clock size={14} />
+            <span>Adicionar horário</span>
+          </Button>
+        ) : (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <label htmlFor="sched-time-input" className="inline-flex items-center gap-1 text-xs font-medium text-muted w-16 shrink-0">
+                <Clock size={13} /> Horário
+              </label>
+              <Input
+                id="sched-time-input"
+                type="time"
+                value={timePart}
+                onChange={(e) => applyTime(e.target.value)}
+                className="flex-1 h-8 text-xs"
+              />
+              <Button
+                type="button"
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                aria-label="Remover horário"
+                onPress={() => applyTime('')}
+                className="h-7 w-7 rounded-full"
+              >
+                <X size={13} />
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap gap-1">
+              {QUICK_TIMES.map((qt) => (
+                <button
+                  key={qt}
+                  type="button"
+                  onClick={() => applyTime(qt)}
+                  className={cn(
+                    'rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors',
+                    timePart === qt
+                      ? 'border-accent bg-accent text-accent-foreground'
+                      : 'bg-surface-secondary text-foreground hover:bg-surface-tertiary'
+                  )}
+                >
+                  {qt}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label htmlFor="sched-duration-input" className="text-xs font-medium text-muted w-16 shrink-0">
+                Duração
+              </label>
+              <Input
+                id="sched-duration-input"
+                type="number"
+                min={1}
+                max={1440}
+                step={1}
+                placeholder="min (ex: 40)"
+                value={durationMinutes ? String(durationMinutes) : ''}
+                onChange={(e) => {
+                  const raw = e.target.value.trim();
+                  const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+                  onChange(
+                    value || todayYmd,
+                    Number.isFinite(parsed) && parsed > 0 ? Math.min(1440, parsed) : undefined,
+                    currentRec
+                  );
+                }}
+                className="flex-1 h-8 text-xs"
+              />
+              <span className="text-xs text-muted">min</span>
+              {durationMinutes && durationMinutes > 0 && (
+                <Button
+                  type="button"
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Limpar duração"
+                  onPress={() => onChange(value || todayYmd, undefined, currentRec)}
+                  className="h-7 w-7 rounded-full"
+                >
+                  <X size={13} />
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Recurrence row */}
+        <div className="flex items-center gap-2">
+          <label htmlFor="sched-recurrence-select" className="inline-flex items-center gap-1 text-xs font-medium text-muted w-16 shrink-0">
+            <Repeat size={13} /> Repetir
+          </label>
+          <select
+            id="sched-recurrence-select"
+            className="h-8 flex-1 rounded-lg border border-field-border bg-field px-2 text-xs text-foreground"
+            value={
+              customMode ||
+              (isRecurring &&
+                dueString &&
+                !RECURRENCE_PRESETS.some((p) => p.value === dueString))
+                ? '__custom__'
+                : isRecurring
+                  ? dueString || 'every day'
+                  : ''
+            }
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === '__custom__') {
+                setCustomMode(true);
+                onChange(value || todayYmd, durationMinutes, {
+                  isRecurring: true,
+                  dueString: dueString || 'every 2 weeks',
+                });
+                return;
+              }
+              setCustomMode(false);
+              if (!val) {
+                onChange(value, durationMinutes, {
+                  isRecurring: false,
+                  dueString: undefined,
+                });
+              } else {
+                onChange(value || todayYmd, durationMinutes, {
+                  isRecurring: true,
+                  dueString: val,
+                });
+              }
+            }}
+          >
+            {RECURRENCE_PRESETS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+            <option value="__custom__">Personalizado…</option>
+          </select>
+        </div>
+
+        {(customMode ||
+          (isRecurring &&
+            Boolean(dueString) &&
+            !RECURRENCE_PRESETS.some((p) => p.value === dueString))) && (
+          <div className="flex items-center gap-2">
+            <span className="w-16 shrink-0" />
+            <Input
+              type="text"
+              placeholder="ex: every 2 weeks, every Mon"
+              value={dueString}
+              onChange={(e) =>
+                onChange(value || todayYmd, durationMinutes, {
+                  isRecurring: true,
+                  dueString: e.target.value,
+                })
+              }
+              className="flex-1 h-8 text-xs"
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="flex justify-end pt-1">
+        <Button
+          type="button"
+          variant="primary"
+          size="sm"
+          onPress={() => setOpen(false)}
+          className="rounded-xl font-semibold"
+        >
+          Confirmar
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
-    <div ref={wrapRef} className="sched-picker-wrap">
-      <div className={`qa-chip-btn sched-chip ${value ? 'is-scheduled' : ''}`}>
+    <div ref={wrapRef} className="relative inline-flex">
+      <div
+        className={cn(
+          'inline-flex items-center rounded-full border text-xs font-medium transition-colors',
+          value
+            ? 'border-accent/50 bg-accent/15 text-foreground'
+            : 'bg-surface-secondary text-muted hover:text-foreground'
+        )}
+      >
         <button
           type="button"
-          className="sched-chip-trigger"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5"
         >
           <Calendar size={13} />
           <span>{chipLabel || 'Horário'}</span>
@@ -237,316 +616,48 @@ export function SchedulePicker({
         {value && (
           <button
             type="button"
-            className="sched-chip-clear"
             onClick={handleClearAll}
             aria-label="Limpar horário"
             title="Remover data/horário"
+            className="pr-2.5 pl-0.5 text-muted hover:text-danger"
           >
             <X size={12} />
           </button>
         )}
       </div>
 
-      {open && (
-        <div className="sched-popover" role="dialog" aria-label="Selecionar data e horário">
-          {/* Header Preview */}
-          <div className="sched-popover-header">
-            <span className="sched-popover-preview">
-              {chipLabel || 'Definir data e horário'}
-            </span>
-            {value && (
-              <button
-                type="button"
-                className="sched-clear-link"
-                onClick={handleClearAll}
-              >
-                Limpar
-              </button>
-            )}
-          </div>
-
-          {/* 1-Click Presets */}
-          <div className="sched-presets">
-            {presets.map((p) => {
-              const Icon = p.icon;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`sched-preset-row ${datePart === p.ymd ? 'is-selected' : ''}`}
-                  onClick={() => applyDate(p.ymd, !showTimeInput)}
-                >
-                  <span className="sched-preset-left">
-                    <Icon size={15} style={{ color: p.color }} />
-                    <span>{p.label}</span>
-                  </span>
-                  <span className="sched-preset-hint">{p.hint}</span>
-                </button>
-              );
-            })}
-            {value && (
-              <button
-                type="button"
-                className="sched-preset-row"
-                onClick={handleClearAll}
-              >
-                <span className="sched-preset-left">
-                  <Ban size={15} style={{ color: 'var(--text-muted)' }} />
-                  <span>Sem data</span>
-                </span>
-              </button>
-            )}
-          </div>
-
-          {/* Mini Calendar */}
-          <div className="sched-cal">
-            <div className="sched-cal-head">
-              <span className="sched-cal-title">{monthTitle}</span>
-              <div className="sched-cal-nav">
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Mês anterior"
-                  onClick={() =>
-                    setViewMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))
-                  }
-                >
-                  <ChevronLeft size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Ir para hoje"
-                  title="Hoje"
-                  onClick={() =>
-                    setViewMonth(new Date(today.getFullYear(), today.getMonth(), 1))
-                  }
-                >
-                  <span className="sched-today-dot" />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Próximo mês"
-                  onClick={() =>
-                    setViewMonth((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1))
-                  }
-                >
-                  <ChevronRight size={14} />
-                </button>
-              </div>
-            </div>
-
-            <div className="sched-cal-grid">
-              {WEEKDAY_INITIALS.map((w, i) => (
-                <span key={i} className="sched-cal-dow">
-                  {w}
-                </span>
-              ))}
-              {calendarCells.map((cell, idx) =>
-                cell ? (
-                  <button
-                    key={cell.ymd}
-                    type="button"
-                    className={`sched-cal-day ${
-                      cell.ymd === datePart ? 'is-selected' : ''
-                    } ${cell.ymd === todayYmd ? 'is-today' : ''} ${
-                      cell.ymd < todayYmd ? 'is-past' : ''
-                    }`}
-                    onClick={() => applyDate(cell.ymd)}
-                  >
-                    {cell.day}
-                  </button>
-                ) : (
-                  <span key={`empty-${idx}`} />
-                )
-              )}
-            </div>
-          </div>
-
-          {/* Time & Duration Section */}
-          <div className="sched-time-section">
-            {!showTimeInput ? (
-              <button
-                type="button"
-                className="sched-add-time-btn"
-                onClick={() => {
-                  setShowTimeInput(true);
-                  if (!timePart) {
-                    const nextHour = String((new Date().getHours() + 1) % 24).padStart(2, '0');
-                    applyTime(`${nextHour}:00`);
-                  }
-                }}
-              >
-                <Clock size={14} />
-                <span>Adicionar horário</span>
-              </button>
-            ) : (
-              <div className="sched-time-panel">
-                <div className="sched-time-row">
-                  <label htmlFor="sched-time-input" className="sched-time-label">
-                    <Clock size={13} /> Horário
-                  </label>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flex: 1 }}>
-                    <input
-                      id="sched-time-input"
-                      type="time"
-                      className="text-input sched-time-input"
-                      value={timePart}
-                      onChange={(e) => applyTime(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-label="Remover horário"
-                      title="Remover horário"
-                      onClick={() => applyTime('')}
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="sched-quick-times">
-                  {QUICK_TIMES.map((qt) => (
-                    <button
-                      key={qt}
-                      type="button"
-                      className={`qa-num-btn ${timePart === qt ? 'is-active' : ''}`}
-                      style={{ width: 'auto', paddingInline: '0.4rem' }}
-                      onClick={() => applyTime(qt)}
-                    >
-                      {qt}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="sched-time-row">
-                  <label htmlFor="sched-duration-input" className="sched-time-label">
-                    Duração
-                  </label>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flex: 1 }}>
-                    <input
-                      id="sched-duration-input"
-                      type="number"
-                      min={1}
-                      max={1440}
-                      step={1}
-                      className="text-input sched-duration-select"
-                      placeholder="min (ex: 40)"
-                      value={durationMinutes ? String(durationMinutes) : ''}
-                      onChange={(e) => {
-                        const raw = e.target.value.trim();
-                        const parsed = raw ? Number.parseInt(raw, 10) : NaN;
-                        onChange(
-                          value || todayYmd,
-                          Number.isFinite(parsed) && parsed > 0 ? Math.min(1440, parsed) : undefined,
-                          currentRec
-                        );
-                      }}
-                    />
-                    <span className="hint-text" style={{ fontSize: '0.74rem' }}>min</span>
-                    {durationMinutes && durationMinutes > 0 && (
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label="Limpar duração"
-                        title="Remover duração"
-                        onClick={() => onChange(value || todayYmd, undefined, currentRec)}
-                      >
-                        <X size={13} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Recurrence row */}
-            <div className="sched-time-row" style={{ marginTop: '0.45rem' }}>
-              <label htmlFor="sched-recurrence-select" className="sched-time-label">
-                <Repeat size={13} /> Repetir
-              </label>
-              <select
-                id="sched-recurrence-select"
-                className="select-input sched-duration-select"
-                style={{ flex: 1 }}
-                value={
-                  customMode ||
-                  (isRecurring &&
-                    dueString &&
-                    !RECURRENCE_PRESETS.some((p) => p.value === dueString))
-                    ? '__custom__'
-                    : isRecurring
-                      ? dueString || 'every day'
-                      : ''
-                }
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val === '__custom__') {
-                    setCustomMode(true);
-                    onChange(value || todayYmd, durationMinutes, {
-                      isRecurring: true,
-                      dueString: dueString || 'every 2 weeks',
-                    });
-                    return;
-                  }
-                  setCustomMode(false);
-                  if (!val) {
-                    onChange(value, durationMinutes, {
-                      isRecurring: false,
-                      dueString: undefined,
-                    });
-                  } else {
-                    onChange(value || todayYmd, durationMinutes, {
-                      isRecurring: true,
-                      dueString: val,
-                    });
-                  }
-                }}
-              >
-                {RECURRENCE_PRESETS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-                <option value="__custom__">Personalizado...</option>
-              </select>
-            </div>
-
-            {(customMode ||
-              (isRecurring &&
-                Boolean(dueString) &&
-                !RECURRENCE_PRESETS.some((p) => p.value === dueString))) && (
-              <div className="sched-time-row" style={{ marginTop: '0.35rem' }}>
-                <span className="sched-time-label" />
-                <input
-                  type="text"
-                  className="text-input sched-duration-select"
-                  style={{ flex: 1 }}
-                  placeholder="ex: every 2 weeks, every Mon"
-                  value={dueString}
-                  onChange={(e) =>
-                    onChange(value || todayYmd, durationMinutes, {
-                      isRecurring: true,
-                      dueString: e.target.value,
-                    })
-                  }
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="sched-popover-footer">
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => setOpen(false)}
-            >
-              Confirmar
-            </button>
-          </div>
+      {open && !isMobile && popoverCoords && (
+        <div
+          role="dialog"
+          aria-label="Selecionar data e horário"
+          style={
+            {
+              top: `${popoverCoords.top}px`,
+              left: `${popoverCoords.left}px`,
+            } as CSSProperties
+          }
+          className="fixed z-[120] max-h-[min(520px,calc(100dvh-24px))] w-[300px] overflow-y-auto rounded-xl bg-overlay p-3.5 text-overlay-foreground shadow-xl"
+        >
+          {pickerContent}
         </div>
+      )}
+
+      {isMobile && (
+        <Drawer isOpen={open} onOpenChange={setOpen}>
+          <Drawer.Backdrop>
+            <Drawer.Content placement="bottom">
+              <Drawer.Dialog className="rounded-t-2xl bg-overlay text-overlay-foreground pb-[env(safe-area-inset-bottom)]">
+                <Drawer.Handle />
+                <Drawer.Header className="border-b border-separator pb-2">
+                  <Drawer.Heading className="text-sm font-semibold">
+                    Data e horário
+                  </Drawer.Heading>
+                </Drawer.Header>
+                <Drawer.Body className="py-3">{pickerContent}</Drawer.Body>
+              </Drawer.Dialog>
+            </Drawer.Content>
+          </Drawer.Backdrop>
+        </Drawer>
       )}
     </div>
   );

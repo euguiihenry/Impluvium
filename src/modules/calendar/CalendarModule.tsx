@@ -9,9 +9,7 @@ import {
   EyeOff,
   PanelLeft,
   PanelRight,
-  Plus,
   RefreshCw,
-  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -22,11 +20,12 @@ import {
   resolveEventColor,
   setCachedCalendarEventsForRange,
   type CalendarEventPayload,
-  type GoogleAccountConnection,
   type GoogleCalendarEventItem,
 } from '../../lib/googleCalendar';
 import { layoutOverlappingEvents } from '../../lib/calendarLayout';
+import { isRatioMirrorEvent } from '../../lib/ratioCalendarMirror';
 import { AvatarImg } from '../../components/AvatarImg';
+import { Button } from '@/components/ui/button';
 import {
   getBlockedStripeColors,
   mergeBlockedEvents,
@@ -37,108 +36,33 @@ import {
   EventInspectorPanel,
   type InspectorMode,
 } from '../../components/EventInspectorPanel';
-
-type CalendarViewMode = 'week' | 'day' | 'month';
-
-interface CalendarModuleProps {
-  accounts: GoogleAccountConnection[];
-  hasGoogleClientId: boolean;
-  onConnectAccount: (loginHint?: string) => Promise<void>;
-  onRemoveAccount: (accountId: string) => void;
-  onToggleCalendarVisibility: (accountId: string, calendarId: string) => void;
-  onCreateOrUpdateEvent: (params: {
-    accountId: string;
-    calendarId: string;
-    eventId?: string;
-    sourceAccountId?: string;
-    sourceCalendarId?: string;
-    targetEventIdForRecurrence?: string;
-    payload: CalendarEventPayload;
-  }) => Promise<void | { hangoutLink?: string }>;
-  onDeleteEvent: (event: GoogleCalendarEventItem) => Promise<void>;
-  onOpenSettings: () => void;
-  onRefreshAccounts?: () => void;
-  focusEventRequest?: { event: DisplayCalendarEvent; nonce: number } | null;
-  getEventAlarmOffset?: (eventId: string) => number | null;
-  onChangeEventAlarm?: (event: DisplayCalendarEvent, offsetMinutes: number | null) => void;
-  prefs?: { viewMode?: CalendarViewMode; panelOpen?: boolean };
-  onPrefsChange?: (next: { viewMode: CalendarViewMode; panelOpen: boolean }) => void;
-}
-
-interface DragInteraction {
-  mode: 'move' | 'resize';
-  event: DisplayCalendarEvent;
-  originClientX: number;
-  originClientY: number;
-  grabOffsetMinutes: number;
-  origStartMinutes: number;
-  origDurationMinutes: number;
-  currentDayIndex: number;
-  currentStartMinutes: number;
-  currentDurationMinutes: number;
-  hasMoved: boolean;
-}
-
-const HOUR_HEIGHT = 48; // 48px/h => 8px per 10 minutes (crisp integer pixels!)
-const SNAP_MINUTES = 10;
-const HOURS = Array.from({ length: 24 }, (_, i) => i);
-const WEEKDAY_NAMES = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-const TIME_GUTTER_PX = 56;
-
-function startOfDay(d: Date): Date {
-  const copy = new Date(d);
-  copy.setHours(0, 0, 0, 0);
-  return copy;
-}
-
-function endOfDay(d: Date): Date {
-  const copy = new Date(d);
-  copy.setHours(23, 59, 59, 999);
-  return copy;
-}
-
-function startOfWeek(d: Date): Date {
-  const copy = startOfDay(d);
-  copy.setDate(copy.getDate() - copy.getDay());
-  return copy;
-}
-
-function addDays(d: Date, days: number): Date {
-  const copy = new Date(d);
-  copy.setDate(copy.getDate() + days);
-  return copy;
-}
-
-function isSameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
-}
-
-function toYmd(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function formatMinutesHm(totalMinutes: number): string {
-  const clamped = Math.max(0, Math.min(24 * 60, totalMinutes));
-  const h = Math.floor(clamped / 60) % 24;
-  const m = clamped % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-}
-
-function snapTo10Min(mins: number): number {
-  return Math.round(mins / SNAP_MINUTES) * SNAP_MINUTES;
-}
+import { MonthView } from './MonthView';
+import { QuickEventPopover } from './QuickEventPopover';
+import {
+  addDays,
+  endOfDay,
+  formatMinutesHm,
+  HOUR_HEIGHT,
+  HOURS,
+  isSameDay,
+  SNAP_MINUTES,
+  snapTo10Min,
+  startOfDay,
+  startOfWeek,
+  TIME_GUTTER_PX,
+  toYmd,
+  WEEKDAY_NAMES,
+} from './calendarDateUtils';
+import type {
+  CalendarModuleProps,
+  CalendarViewMode,
+  DragInteraction,
+  QuickAddDraft,
+} from './calendarTypes';
 
 export function CalendarModule({
   accounts,
   onConnectAccount,
-  onRemoveAccount,
   onToggleCalendarVisibility,
   onCreateOrUpdateEvent,
   onDeleteEvent,
@@ -170,7 +94,7 @@ export function CalendarModule({
   const [events, setEvents] = useState<GoogleCalendarEventItem[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
-  const [allDayExpanded, setAllDayExpanded] = useState(false);
+  const [allDayExpanded, setAllDayExpanded] = useState(true);
 
   const [panelOpen, setPanelOpen] = useState<boolean>(() => {
     if (typeof prefs?.panelOpen === 'boolean') return prefs.panelOpen;
@@ -262,7 +186,7 @@ export function CalendarModule({
 
     const cached = getCachedCalendarEventsForRange(accounts, rangeStart, rangeEnd);
     if (cached) {
-      setEvents(cached);
+      setEvents(cached.filter((ev) => !isRatioMirrorEvent(ev)));
     }
 
     let cancelled = false;
@@ -272,7 +196,7 @@ export function CalendarModule({
     )
       .then((chunks) => {
         if (cancelled) return;
-        const flat = chunks.flat();
+        const flat = chunks.flat().filter((ev) => !isRatioMirrorEvent(ev));
         setCachedCalendarEventsForRange(accounts, rangeStart, rangeEnd, flat);
         setEvents(flat);
       })
@@ -678,6 +602,142 @@ export function CalendarModule({
     }).format(anchorDate);
   }, [viewMode, anchorDate]);
 
+  const [quickAddDraft, setQuickAddDraft] = useState<QuickAddDraft | null>(null);
+
+  const defaultWritableTarget = useMemo(() => {
+    for (const acc of accounts) {
+      const primary = acc.calendars.find(
+        (c) => c.primary && (c.accessRole === 'owner' || c.accessRole === 'writer'),
+      );
+      if (primary) return { accountId: acc.id, calendarId: primary.id };
+      const firstWritable = acc.calendars.find(
+        (c) => c.accessRole === 'owner' || c.accessRole === 'writer',
+      );
+      if (firstWritable) return { accountId: acc.id, calendarId: firstWritable.id };
+    }
+    return { accountId: accounts[0]?.id || '', calendarId: 'primary' };
+  }, [accounts]);
+
+  const openQuickAddPopover = (
+    day: Date,
+    startMinutes = 9 * 60,
+    endMinutes = 10 * 60,
+    e?: React.MouseEvent,
+    isAllDay = false,
+  ) => {
+    if (!defaultWritableTarget.accountId) {
+      openNewEventAtMinutes(day, startMinutes, Math.max(30, endMinutes - startMinutes));
+      return;
+    }
+    const rect = e?.currentTarget
+      ? (e.currentTarget as HTMLElement).getBoundingClientRect()
+      : {
+          top: typeof window !== 'undefined' ? window.innerHeight * 0.25 : 200,
+          left: typeof window !== 'undefined' ? window.innerWidth * 0.35 : 400,
+          width: 120,
+          height: 36,
+        };
+    setQuickAddDraft({
+      date: day,
+      startMinutes,
+      endMinutes,
+      isAllDay,
+      anchorRect: {
+        top: rect.top,
+        left: rect.left,
+        width: rect.width,
+        height: rect.height,
+      },
+    });
+  };
+
+  const handleSaveQuickEvent = async (params: {
+    title: string;
+    accountId: string;
+    calendarId: string;
+    date: Date;
+    startMinutes: number;
+    endMinutes: number;
+    isAllDay: boolean;
+  }) => {
+    const ymd = toYmd(params.date);
+    const payload: CalendarEventPayload = params.isAllDay
+      ? {
+          summary: params.title,
+          allDay: true,
+          startLocal: ymd,
+          endLocal: toYmd(addDays(params.date, 1)),
+        }
+      : {
+          summary: params.title,
+          allDay: false,
+          startLocal: `${ymd}T${formatMinutesHm(params.startMinutes)}`,
+          endLocal: `${ymd}T${formatMinutesHm(params.endMinutes)}`,
+        };
+
+    await onCreateOrUpdateEvent({
+      accountId: params.accountId,
+      calendarId: params.calendarId,
+      payload,
+    });
+    invalidateCalendarEventsCache();
+    setRefreshNonce((n) => n + 1);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'c') {
+        e.preventDefault();
+        openQuickAddPopover(anchorDate, 9 * 60, 10 * 60);
+      } else if (key === 't') {
+        e.preventDefault();
+        setAnchorDate(new Date());
+      } else if (key === 'd') {
+        e.preventDefault();
+        setViewMode('day');
+      } else if (key === 'w') {
+        e.preventDefault();
+        setViewMode('week');
+      } else if (key === 'm') {
+        e.preventDefault();
+        setViewMode('month');
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setAnchorDate((prev) => {
+          if (viewMode === 'day') return addDays(prev, -1);
+          if (viewMode === 'week') return addDays(prev, -7);
+          const d = new Date(prev);
+          d.setMonth(d.getMonth() - 1);
+          return d;
+        });
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setAnchorDate((prev) => {
+          if (viewMode === 'day') return addDays(prev, 1);
+          if (viewMode === 'week') return addDays(prev, 7);
+          const d = new Date(prev);
+          d.setMonth(d.getMonth() + 1);
+          return d;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [anchorDate, viewMode, defaultWritableTarget.accountId]);
+
   const openNewEventAtMinutes = (day: Date, totalMinutes = 9 * 60, durationMinutes = 60) => {
     const clamped = Math.max(0, Math.min(23 * 60 + 50, snapTo10Min(totalMinutes)));
     const h = Math.floor(clamped / 60);
@@ -835,15 +895,6 @@ export function CalendarModule({
                         className={`cal-account-chevron ${collapsedAccounts[acc.id] ? 'is-collapsed' : ''}`}
                       />
                     </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => onRemoveAccount(acc.id)}
-                      title="Sair desta conta"
-                      aria-label={`Sair de ${acc.email}`}
-                    >
-                      <Trash2 size={13} />
-                    </button>
                   </div>
                   {expired && (
                     <button
@@ -960,9 +1011,11 @@ export function CalendarModule({
               </div>
 
               {accounts.length > 0 && (
-                <button
+                <Button
                   type="button"
-                  className={`icon-btn cal-sync-btn ${loadingEvents ? 'is-syncing' : ''}`}
+                  variant="ghost"
+                  size="icon"
+                  className={`h-8 w-8 rounded-full cal-sync-btn ${loadingEvents ? 'is-syncing' : ''}`}
                   onClick={() => {
                     invalidateCalendarEventsCache();
                     onRefreshAccounts?.();
@@ -972,8 +1025,7 @@ export function CalendarModule({
                   aria-label="Sincronizar eventos"
                 >
                   <RefreshCw size={15} className={loadingEvents ? 'spin' : ''} />
-                  {loadingEvents && <span className="cal-sync-text">Sincronizando</span>}
-                </button>
+                </Button>
               )}
 
               <button
@@ -1425,82 +1477,31 @@ export function CalendarModule({
           )}
 
           {viewMode === 'month' && (
-            <div className="cal-month-wrap">
-              <div className="cal-month-wd-row">
-                {WEEKDAY_NAMES.map((w) => (
-                  <div key={w} className="cal-month-wd">{w}</div>
-                ))}
-              </div>
-              <div className="cal-month-grid">
-                {visibleDays.map((day) => {
-                  const inMonth = day.getMonth() === anchorDate.getMonth();
-                  const isTod = isSameDay(day, today);
-                  const dayYmd = toYmd(day);
-
-                  const dayEvents = displayEvents.filter((ev) => {
-                    if (ev.start.dateTime) {
-                      return isSameDay(new Date(ev.start.dateTime), day);
-                    }
-                    if (ev.start.date) {
-                      const e = ev.end.date || ev.start.date;
-                      return dayYmd >= ev.start.date && dayYmd < e;
-                    }
-                    return false;
-                  });
-
-                  return (
-                    <div
-                      key={day.toISOString()}
-                      className={`cal-month-cell ${!inMonth ? 'is-outside' : ''} ${
-                        isTod ? 'is-today' : ''
-                      }`}
-                      onDoubleClick={() => openNewEventAtMinutes(day, 9 * 60)}
-                    >
-                      <div className="cal-month-cell-top">
-                        <span className="cal-month-day-num">{day.getDate()}</span>
-                        <button
-                          type="button"
-                          className="icon-btn cal-month-add-btn"
-                          aria-label={`Novo evento em ${dayYmd}`}
-                          onClick={() => openNewEventAtMinutes(day, 9 * 60)}
-                        >
-                          <Plus size={12} />
-                        </button>
-                      </div>
-
-                      <div className="cal-month-items">
-                        {dayEvents.slice(0, 4).map((ev) => {
-                          const itemColor = resolveEventColor(ev);
-                          const startStr = ev.start.dateTime
-                            ? new Date(ev.start.dateTime).toLocaleTimeString('pt-BR', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })
-                            : '';
-                          return (
-                            <button
-                              key={ev.id}
-                              type="button"
-                              className="cal-allday-chip"
-                              style={{
-                                borderColor: `color-mix(in srgb, ${itemColor} 38%, transparent)`,
-                                borderLeftColor: itemColor,
-                                backgroundColor: `color-mix(in srgb, ${itemColor} 22%, var(--bg-surface))`,
-                              }}
-                              onClick={() => selectEventForInspector(ev)}
-                            >
-                              {startStr ? `${startStr} ` : ''}{ev.summary}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            <MonthView
+              visibleDays={visibleDays}
+              anchorDate={anchorDate}
+              today={today}
+              displayEvents={displayEvents}
+              onQuickAddAtDay={(day, e) => openQuickAddPopover(day, 9 * 60, 10 * 60, e)}
+              onSelectEvent={selectEventForInspector}
+            />
           )}
         </div>
+
+        {quickAddDraft && (
+          <QuickEventPopover
+            draft={quickAddDraft}
+            accounts={accounts}
+            defaultAccountId={defaultWritableTarget.accountId}
+            defaultCalendarId={defaultWritableTarget.calendarId}
+            onClose={() => setQuickAddDraft(null)}
+            onSaveQuick={handleSaveQuickEvent}
+            onExpandToInspector={({ date, startMinutes, endMinutes }) => {
+              setQuickAddDraft(null);
+              openNewEventAtMinutes(date, startMinutes, Math.max(30, endMinutes - startMinutes));
+            }}
+          />
+        )}
 
         {panelOpen && (
           <EventInspectorPanel

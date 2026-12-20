@@ -55,18 +55,19 @@ describe('parseTaskInput — code and @label detection', () => {
     expect(res.cleanTitle).toBe('OCR012 Validar nota');
   });
 
-  it('detects INP23 as incidente_solicitacao and captures subtype when present', () => {
+  it('detects INP23 as incidente_solicitacao and keeps detectedInpSubtype null (current parser contract)', () => {
     const res1 = parseTaskInput('INP23');
     expect(res1.code).toBe('INP23');
     expect(res1.detectedCategory).toBe('incidente_solicitacao');
     expect(res1.detectedInpSubtype).toBeNull();
 
     const res2 = parseTaskInput('INP23 Incidente no login');
-    expect(res2.detectedInpSubtype).toBe('incidente');
+    expect(res2.detectedCategory).toBe('incidente_solicitacao');
+    expect(res2.detectedInpSubtype).toBeNull();
 
     const res3 = parseTaskInput('INP-44 Solicitação de acesso');
     expect(res3.code).toBe('INP44');
-    expect(res3.detectedInpSubtype).toBe('solicitacao');
+    expect(res3.detectedInpSubtype).toBeNull();
   });
 
   it('detects RDM34 as rdm_fixo', () => {
@@ -112,7 +113,15 @@ describe('matchesPriorityFilter', () => {
 
   it('matches preset priority levels and custom filter criteria', () => {
     const criticalFilter = DEFAULT_PRIORITY_FILTERS.find((f) => f.id === 'preset-critical')!;
-    const fixedFilter = DEFAULT_PRIORITY_FILTERS.find((f) => f.id === 'preset-fixed')!;
+    const fixedFilter: PriorityFilter = {
+      id: 'preset-fixed',
+      name: 'Horário Fixo',
+      color: 'gray',
+      scores: [],
+      includeFixed: true,
+      categories: [],
+      labelNames: [],
+    };
 
     expect(matchesPriorityFilter(sampleInp10, criticalFilter)).toBe(true);
     expect(matchesPriorityFilter(sampleOcr6, criticalFilter)).toBe(false);

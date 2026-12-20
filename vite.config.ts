@@ -1,12 +1,9 @@
+import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 const apiProxies = {
-  '/api/todoist': {
-    target: 'https://api.todoist.com',
-    changeOrigin: true,
-    rewrite: (path: string) => path.replace(/^\/api\/todoist/, '/api/v1'),
-  },
   '/api/pluggy': {
     target: 'https://api.pluggy.ai',
     changeOrigin: true,
@@ -15,7 +12,12 @@ const apiProxies = {
 };
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      '@': path.resolve(__dirname, './src'),
+    },
+  },
   server: {
     port: 5173,
     proxy: apiProxies,

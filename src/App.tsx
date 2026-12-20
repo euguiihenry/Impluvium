@@ -1,26 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlarmClock } from 'lucide-react';
 import {
-  AlarmClock,
-  Calendar,
-  Flame,
-  Heart,
-  Home,
-  Landmark,
-  ListChecks,
-  LogOut,
-  Menu,
-  Monitor,
-  Moon,
-  Plus,
-  Settings,
-  StickyNote,
-  Sun,
-  X,
-} from 'lucide-react';
+  deleteAllAppDataFiles,
+  getDataAccount,
+  readDomainFile,
+  writeDomainFile,
+  type DriveManifest,
+} from './lib/cloud/driveStore';
+import { mergeEntityLists, type Tombstone } from './lib/cloud/merge';
+import { clearUserLocalCaches, migrateLegacyStorage } from './lib/localCache';
+import { useDriveDomain } from './lib/cloud/useDriveDomain';
+import { useCloudStatus } from './lib/cloud/useCloudStatus';
+import {
+  buildStoredZip,
+  exportVaultAsMarkdownFiles,
+  importMarkdownEntries,
+} from './lib/gravitus/portability';
+import {
+  GRAVITUS_BACKUP_FILE,
+  mergeGravitusIndex,
+  migrateQuickNotesToGravitus,
+  noteToIndexItem,
+} from './lib/gravitus/store';
+import type { GravitusIndexData } from './lib/gravitus/types';
+import {
+  loadMoodEntries,
+  loadMoodReportConfig,
+  saveMoodEntries,
+  saveMoodReportConfig,
+} from './lib/moodData';
 import {
   type PriorityFilter,
   type PriorityTask,
-  type SubtaskItem,
   type TaskLabel,
   type UserCategory,
 } from './lib/priority';
@@ -29,6 +40,7 @@ import {
   connectGoogleAccount,
   createGoogleEvent,
   deleteGoogleEvent,
+  getValidGoogleAccessToken,
   listUserCalendars,
   moveGoogleEventSameAccount,
   refreshGoogleTokenSilentServer,
@@ -38,31 +50,39 @@ import {
   type GoogleCalendarEventItem,
 } from './lib/googleCalendar';
 import {
-  closeTodoistTask,
-  createTodoistLabel,
-  createTodoistSubtask,
-  createTodoistTask,
-  deleteTodoistLabel,
-  deleteTodoistTask,
-  fetchTodoistActiveTasks,
-  fetchTodoistLabels,
-  fetchTodoistTask,
-  mapTodoistColorToTagColor,
-  reopenTodoistTask,
-  todoistTaskToPriorityTask,
-  updateTodoistLabel,
-  updateTodoistTask,
-} from './lib/todoist';
+  fetchLegacyGoogleTasks,
+  legacyGoogleTaskToPriorityTask,
+  listLegacyGoogleTaskLists,
+  parseRatioMetaFromNotes,
+} from './lib/legacyGoogleTasksImport';
+import {
+  archiveOldCompletedTasks,
+  computeTaskMirrorHash,
+  deleteRatioMirrorEvent,
+  ensureRatioCalendar,
+  pullRatioCalendarChanges,
+  removeRatioCalendar,
+  taskToCalendarEvent,
+  upsertRatioMirrorEvent,
+} from './lib/ratioCalendarMirror';
+import {
+  loadFromDriveAppData,
+} from './lib/googleDriveAppData';
 import { usePriorityStore } from './hooks/usePriorityStore';
-import { HUB_MODULES, type ModuleId } from './modules/registry';
+import { type ModuleId } from './modules/registry';
 import { HubDashboard } from './modules/hub/HubDashboard';
 import { PriorityModule } from './modules/priority/PriorityModule';
 import { CalendarModule } from './modules/calendar/CalendarModule';
+import { MailModule } from './modules/mail/MailModule';
 import { FinanceModule } from './modules/finance/FinanceModule';
-import { FocusModule } from './modules/focus/FocusModule';
-import { NotesModule } from './modules/notes/NotesModule';
-import { ClockModule } from './modules/clock/ClockModule';
+import { CronosModule } from './modules/cronos/CronosModule';
+import { GravitusModule } from './modules/notes/GravitusModule';
 import { MoodModule } from './modules/mood/MoodModule';
+import {
+  mergeCronosEntries,
+  type ActiveCronosSession,
+  type CronosTimeEntry,
+} from './lib/cronos';
 import {
   loadAlarmsFromStorage,
   playAlarmTone,
@@ -79,12 +99,14 @@ import { SettingsDialog } from './components/SettingsDialog';
 import { FilterDialog } from './components/FilterDialog';
 import { CategoryDialog } from './components/CategoryDialog';
 import { TaskDetailDialog } from './components/TaskDetailDialog';
-import { AvatarImg } from './components/AvatarImg';
+import { AppShell } from './components/shell/AppShell';
+import { CommandPalette } from './components/shell/CommandPalette';
+import { CreateChoiceModal } from './components/shell/CreateChoiceModal';
 import { EventDialog } from './components/EventDialog';
 import type { DisplayCalendarEvent } from './lib/calendarBlocking';
 import { LabelDialog } from './components/LabelDialog';
 import { QuickAddDialog } from './components/QuickAddDialog';
-import { ImpluviumLogo } from './components/ImpluviumLogo';
+import { QuickNoteModal, type QuickNoteSubmitPayload } from './components/dialogs/QuickNoteModal';
 import { LoginScreen } from './components/LoginScreen';
 import { LegalPage } from './components/LegalPages';
 import type { Session } from '@supabase/supabase-js';
@@ -96,13 +118,10 @@ import {
   supabase,
 } from './lib/supabase';
 import {
+  deleteUserContentFromSupabase,
   loadWorkspaceFromCloud,
   type ModulePreferences,
-  syncFiltersToCloud,
   syncGoogleAccountsToCloud,
-  syncNotesToCloud,
-  syncOpenFinanceConnectionsToCloud,
-  syncPreferencesToCloud,
 } from './lib/supabaseSync';
 
 export default function App() {
@@ -223,8 +242,6 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
   useEffect(() => {
     try {
       localStorage.setItem('impluvium-active-module-v1', activeModule);
@@ -241,13 +258,27 @@ export default function App() {
   );
   const [betaGateError, setBetaGateError] = useState<string | null>(null);
 
+  const lastAuthUserIdRef = useRef<string | null>(null);
+
   useEffect(() => {
+    migrateLegacyStorage();
     if (!supabase) return;
     void supabase.auth.getSession().then(({ data }) => {
+      const uid = data.session?.user?.id ?? null;
+      lastAuthUserIdRef.current = uid;
       setSession(data.session);
       setAuthReady(true);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_evt, s) => setSession(s));
+    const { data: sub } = supabase.auth.onAuthStateChange((_evt, s) => {
+      const nextUid = s?.user?.id ?? null;
+      const prevUid = lastAuthUserIdRef.current;
+      // Clear local caches on session expiration or account switch
+      if (prevUid && prevUid !== nextUid) {
+        clearUserLocalCaches({ preserveTheme: true });
+      }
+      lastAuthUserIdRef.current = nextUid;
+      setSession(s);
+    });
     return () => sub.subscription.unsubscribe();
   }, []);
 
@@ -305,10 +336,12 @@ export default function App() {
     };
   }, [session?.user?.id, session?.user?.email]);
 
-  // Use Google provider_token from Supabase to connect the Calendar account
+  // Use Google provider_token from Supabase to connect the Calendar account (only once per fresh token)
+  const handledProviderTokenRef = useRef<string | null>(null);
   useEffect(() => {
     const token = session?.provider_token;
-    if (!token) return;
+    if (!token || handledProviderTokenRef.current === token) return;
+    handledProviderTokenRef.current = token;
     let cancelled = false;
     const providerRefresh = session?.provider_refresh_token ?? undefined;
     void buildGoogleAccountFromToken(token, Date.now() + 55 * 60_000, providerRefresh)
@@ -317,10 +350,16 @@ export default function App() {
         setGoogleAccounts((prev) => {
           const existing = prev.find((a) => a.id === conn.id || a.email === conn.email);
           if (!existing) return [conn, ...prev];
+          const keepExistingToken =
+            Boolean(existing.accessToken) &&
+            typeof existing.expiresAt === 'number' &&
+            existing.expiresAt > conn.expiresAt;
           return prev.map((a) =>
             a.id === existing.id
               ? {
                   ...conn,
+                  accessToken: keepExistingToken ? existing.accessToken : conn.accessToken,
+                  expiresAt: keepExistingToken ? existing.expiresAt : conn.expiresAt,
                   refreshToken: conn.refreshToken ?? existing.refreshToken,
                   hasRefreshToken: Boolean(
                     conn.hasRefreshToken || conn.refreshToken || existing.hasRefreshToken || existing.refreshToken
@@ -337,9 +376,56 @@ export default function App() {
     };
   }, [session?.provider_token, session?.provider_refresh_token, setGoogleAccounts]);
 
+  const [googleReconnectRequired, setGoogleReconnectRequired] = useState(false);
+  const [googleReconnectReason, setGoogleReconnectReason] = useState<'expired' | 'scope'>('expired');
+  const googleReconnectReasonRef = useRef<'expired' | 'scope'>('expired');
+  googleReconnectReasonRef.current = googleReconnectReason;
+  useEffect(() => {
+    const onReconnect = (evt: Event) => {
+      const reason = (evt as CustomEvent<{ reason?: 'expired' | 'scope' }>).detail?.reason;
+      const nextReason = reason === 'scope' ? 'scope' : 'expired';
+      googleReconnectReasonRef.current = nextReason;
+      setGoogleReconnectReason(nextReason);
+      setGoogleReconnectRequired(true);
+    };
+    const onTokenRefreshed = (evt: Event) => {
+      const detail = (evt as CustomEvent<{
+        accountId: string;
+        accessToken: string;
+        expiresAt: number;
+        refreshToken?: string;
+      }>).detail;
+      if (!detail?.accountId || !detail?.accessToken) return;
+      if (googleReconnectReasonRef.current === 'expired') {
+        setGoogleReconnectRequired(false);
+      }
+      setGoogleAccounts((prev) =>
+        prev.map((a) =>
+          a.id === detail.accountId
+            ? {
+                ...a,
+                accessToken: detail.accessToken,
+                expiresAt: detail.expiresAt,
+                hasRefreshToken: true,
+                ...(detail.refreshToken ? { refreshToken: detail.refreshToken } : {}),
+              }
+            : a
+        )
+      );
+    };
+    window.addEventListener('impluvium:google-reconnect-required', onReconnect);
+    window.addEventListener('impluvium:google-token-refreshed', onTokenRefreshed);
+    return () => {
+      window.removeEventListener('impluvium:google-reconnect-required', onReconnect);
+      window.removeEventListener('impluvium:google-token-refreshed', onTokenRefreshed);
+    };
+  }, [setGoogleAccounts]);
+
   // Global dialogs
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickNoteOpen, setQuickNoteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const [editingFilter, setEditingFilter] = useState<PriorityFilter | null>(null);
   const [labelDialogOpen, setLabelDialogOpen] = useState(false);
@@ -374,8 +460,7 @@ export default function App() {
     };
   }, [createMenuOpen]);
 
-  // Google Calendar, Todoist & Cloud Sync runtime state
-  const lastSyncedTodoistTokenRef = useRef<string>('');
+  // Google Calendar & Cloud Sync runtime state
   const [cloudStatus, setCloudStatus] = useState<'off' | 'syncing' | 'synced' | 'setup-needed'>('off');
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [cloudBannerDismissed, setCloudBannerDismissed] = useState(false);
@@ -406,20 +491,8 @@ export default function App() {
   };
 
   const pushWorkspaceToCloud = async (userId: string) => {
-    await Promise.all([
-      syncFiltersToCloud(userId, filters),
-      syncNotesToCloud(userId, notes),
-      syncGoogleAccountsToCloud(userId, googleAccounts),
-      syncOpenFinanceConnectionsToCloud(userId, openFinanceConnections),
-      syncPreferencesToCloud(userId, {
-        todoistToken: settings.todoistToken,
-        todoistProjectId: settings.todoistProjectId,
-        pluggyClientId: settings.pluggyClientId,
-        pluggyClientSecret: settings.pluggyClientSecret,
-        theme,
-        modulePrefs: { ...modulePrefs, activeModule, categories },
-      }),
-    ]);
+    // Only sync Google account tokens to Supabase; user content lives in Drive appDataFolder.
+    await syncGoogleAccountsToCloud(userId, googleAccounts);
   };
 
   const loadOrSeedCloudWorkspace = async (userId: string, isCancelled?: () => boolean) => {
@@ -437,8 +510,12 @@ export default function App() {
         snap.preferences !== null;
 
       if (hasCloudData) {
-        if (snap.filters.length > 0) setFilters(snap.filters);
-        if (snap.preferences !== null || snap.notes.length > 0) setNotes(snap.notes);
+        if (snap.filters.length > 0) {
+          setFilters((prev) => mergeEntityLists(prev, snap.filters).items);
+        }
+        if (snap.notes.length > 0) {
+          setNotes((prev) => mergeEntityLists(prev, snap.notes).items);
+        }
         if (snap.googleAccounts.length > 0) {
           setGoogleAccounts((prev) => {
             const merged = new Map<string, GoogleAccountConnection>();
@@ -475,14 +552,23 @@ export default function App() {
           setOpenFinanceConnections(snap.openFinanceConnections);
         }
         if (snap.preferences) {
-          setTheme(snap.preferences.theme);
+          // Only use legacy Supabase theme when no local preference is saved
+          const hasLocalTheme = (() => {
+            try {
+              const saved = localStorage.getItem('calc-prioridade-color-scheme');
+              return saved === 'light' || saved === 'dark';
+            } catch {
+              return false;
+            }
+          })();
+          if (!hasLocalTheme && snap.preferences.theme) {
+            setTheme(snap.preferences.theme);
+          }
           setSettings((prev) => ({
             ...prev,
-            todoistToken: snap.preferences!.todoistToken || prev.todoistToken,
-            todoistProjectId: snap.preferences!.todoistProjectId || prev.todoistProjectId,
             pluggyClientId: snap.preferences!.pluggyClientId || prev.pluggyClientId,
-            pluggyClientSecret:
-              snap.preferences!.pluggyClientSecret || prev.pluggyClientSecret,
+            // Secret is write-only on the server; never hydrate it back into client state.
+            pluggyClientSecret: '',
           }));
           const mp = snap.preferences.modulePrefs || {};
           setModulePrefs(mp);
@@ -526,8 +612,6 @@ export default function App() {
       setCloudError(null);
       setSettings((prev) => ({
         ...prev,
-        todoistToken: '',
-        todoistProjectId: '',
         pluggyClientId: '',
         pluggyClientSecret: '',
       }));
@@ -570,8 +654,6 @@ export default function App() {
     notes,
     googleAccounts,
     openFinanceConnections,
-    settings.todoistToken,
-    settings.todoistProjectId,
     settings.pluggyClientId,
     settings.pluggyClientSecret,
     theme,
@@ -588,9 +670,14 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 4200);
   };
 
-  // Global 'q' shortcut for creation choice popup + 't'/'e' when open
+  // Global 'Ctrl/Cmd+K' command palette + 'q' shortcut for creation choice popup + 't'/'e' when open
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.isComposing && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       const key = e.key.toLowerCase();
       const target = e.target as HTMLElement | null;
@@ -631,278 +718,1025 @@ export default function App() {
     return () => document.removeEventListener('keydown', onKey);
   }, [createMenuOpen, googleAccounts.length]);
 
-  const syncWithTodoist = useCallback(
-    async (tokenOverride?: string, silent = false) => {
-      const token = (tokenOverride ?? settings.todoistToken).trim();
-      if (!token) return;
+  const RATIO_MIRROR_PREF_KEY = 'impluvium-ratio-mirror-enabled-v1';
+  const RATIO_CALENDAR_ID_KEY = 'impluvium-ratio-calendar-id-v1';
+  const [ratioMirrorEnabled, setRatioMirrorEnabled] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem(RATIO_MIRROR_PREF_KEY);
+      return raw === null ? true : raw !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [ratioCalendarId, setRatioCalendarId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(RATIO_CALENDAR_ID_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [ratioCalendarLastSyncedAt, setRatioCalendarLastSyncedAt] = useState<number | null>(null);
+  const [taskTombstones, setTaskTombstones] = useState<Tombstone[]>([]);
+  const ratioSyncTokenRef = useRef<string | null>(null);
+  const ratioEchoUpdatedRef = useRef<Map<string, string>>(new Map());
+  const ratioMirrorInFlightRef = useRef<boolean>(false);
+  const ratioMirrorDebounceRef = useRef<number | null>(null);
+  const tasksMigrationRanRef = useRef<string | null>(null);
 
+  const tasksRef = useRef<PriorityTask[]>(tasks);
+  useEffect(() => {
+    tasksRef.current = tasks;
+  }, [tasks]);
+
+  const resolveTasksAccount = useCallback(
+    () => getDataAccount(googleAccounts, session?.user?.email),
+    [googleAccounts, session?.user?.email],
+  );
+
+  const handleToggleRatioMirror = useCallback((enabled: boolean) => {
+    setRatioMirrorEnabled(enabled);
+    try {
+      localStorage.setItem(RATIO_MIRROR_PREF_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const syncRatioCalendarNow = useCallback(
+    async (forceAll = false, silent = true) => {
+      if (!ratioMirrorEnabled || ratioMirrorInFlightRef.current) return;
+      const account = resolveTasksAccount();
+      if (!account) return;
+
+      ratioMirrorInFlightRef.current = true;
       try {
-        const [todoistLabels, todoistTasks] = await Promise.all([
-          fetchTodoistLabels(token),
-          fetchTodoistActiveTasks(token, settings.todoistProjectId || undefined),
-        ]);
-
-        setLabels(
-          todoistLabels.map((lbl) => ({
-            id: lbl.id,
-            name: lbl.name,
-            color: mapTodoistColorToTagColor(lbl.color),
-          }))
-        );
-
-        setTasks((prev) => {
-          const existingByTodoistId = new Map<string, PriorityTask>();
-          for (const t of prev) {
-            if (t.todoistId) existingByTodoistId.set(t.todoistId, t);
+        const ensured = await ensureRatioCalendar(account, ratioCalendarId);
+        const calId = ensured.calendarId;
+        if (calId !== ratioCalendarId) {
+          setRatioCalendarId(calId);
+          try {
+            localStorage.setItem(RATIO_CALENDAR_ID_KEY, calId);
+          } catch {
+            // ignore
           }
+        }
+        if (ensured.duplicateWarning && !silent) {
+          showToast(ensured.duplicateWarning);
+        }
 
-          const childrenByParentId = new Map<string, SubtaskItem[]>();
-          const topLevelTasks = [];
-          for (const tt of todoistTasks) {
-            if (tt.parent_id) {
-              const list = childrenByParentId.get(tt.parent_id) ?? [];
-              list.push({
-                id: `todoist-sub-${tt.id}`,
-                title: tt.content,
-                completed: false,
-                todoistId: tt.id,
+        // 1) Controlled bidirectional pull via syncToken
+        try {
+          const pulled = await pullRatioCalendarChanges(
+            account,
+            calId,
+            forceAll ? null : ratioSyncTokenRef.current,
+          );
+          if (pulled.nextSyncToken) {
+            ratioSyncTokenRef.current = pulled.nextSyncToken;
+          }
+          if (!pulled.didFullResync && pulled.events.length > 0) {
+            const updatesByRid = new Map<
+              string,
+              { scheduledAt?: string | null; title?: string; updatedMs: number }
+            >();
+            for (const ev of pulled.events) {
+              const echoTs = ratioEchoUpdatedRef.current.get(ev.id);
+              if (echoTs && ev.updated === echoTs) continue;
+              const rid = ev.extendedProperties?.private?.impluviumRid;
+              if (!rid) continue;
+              const updatedMs = ev.updated ? Date.parse(ev.updated) : 0;
+              if (ev.status === 'cancelled') {
+                updatesByRid.set(rid, { scheduledAt: null, updatedMs });
+                continue;
+              }
+              const nextSched = ev.start?.dateTime
+                ? ev.start.dateTime.slice(0, 16)
+                : ev.start?.date
+                  ? ev.start.date.slice(0, 10)
+                  : undefined;
+              const cleanTitle = ev.summary?.replace(/^✓\s+/, '');
+              updatesByRid.set(rid, {
+                scheduledAt: nextSched,
+                title: cleanTitle,
+                updatedMs,
               });
-              childrenByParentId.set(tt.parent_id, list);
-            } else {
-              topLevelTasks.push(tt);
+            }
+            if (updatesByRid.size > 0) {
+              setTasks((prev) =>
+                prev.map((t) => {
+                  const patch = updatesByRid.get(t.id);
+                  if (!patch) return t;
+                  const localTs =
+                    typeof t.updatedAt === 'number'
+                      ? t.updatedAt
+                      : t.updatedAt
+                        ? Date.parse(t.updatedAt)
+                        : 0;
+                  if (patch.updatedMs && localTs && patch.updatedMs <= localTs) return t;
+                  return {
+                    ...t,
+                    ...(patch.scheduledAt === null
+                      ? { scheduledAt: undefined, calendarEventId: undefined, calendarHtmlLink: undefined }
+                      : patch.scheduledAt
+                        ? { scheduledAt: patch.scheduledAt }
+                        : {}),
+                    ...(patch.title ? { title: patch.title } : {}),
+                    updatedAt: Date.now(),
+                  };
+                }),
+              );
             }
           }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg === 'RATIO_CALENDAR_DELETED') {
+            setRatioCalendarId(null);
+            ratioSyncTokenRef.current = null;
+          }
+        }
 
-          const imported = topLevelTasks.map((tt) =>
-            todoistTaskToPriorityTask(
-              tt,
-              existingByTodoistId.get(tt.id),
-              categories,
-              childrenByParentId.get(tt.id)
-            )
+        // 2) Push changed tasks to RA - Ratio calendar
+        const current = tasksRef.current;
+        const patchMap = new Map<
+          string,
+          { calendarEventId?: string; calendarSyncedHash: string; calendarHtmlLink?: string }
+        >();
+        let processed = 0;
+
+        for (const task of current) {
+          const payload = taskToCalendarEvent(task, { categories });
+          const nextHash = computeTaskMirrorHash(payload);
+          if (!forceAll && task.calendarSyncedHash === nextHash) continue;
+
+          try {
+            if (!payload) {
+              if (task.calendarEventId) {
+                await deleteRatioMirrorEvent(account, calId, task.calendarEventId);
+              }
+              patchMap.set(task.id, {
+                calendarEventId: undefined,
+                calendarSyncedHash: nextHash,
+                calendarHtmlLink: undefined,
+              });
+            } else {
+              const res = await upsertRatioMirrorEvent(account, calId, task, payload);
+              if (res.updated) {
+                ratioEchoUpdatedRef.current.set(res.eventId, res.updated);
+              }
+              patchMap.set(task.id, {
+                calendarEventId: res.eventId,
+                calendarSyncedHash: nextHash,
+                calendarHtmlLink: res.htmlLink,
+              });
+            }
+            processed += 1;
+            // Respect Google Calendar quotas gently
+            if (processed % 8 === 0) {
+              await new Promise((r) => setTimeout(r, 250));
+            }
+          } catch {
+            // Never block Ratio on mirror failure
+          }
+        }
+
+        if (patchMap.size > 0) {
+          setTasks((prev) =>
+            prev.map((t) => {
+              const p = patchMap.get(t.id);
+              return p ? { ...t, ...p } : t;
+            }),
           );
-          const completedHistory = prev.filter((t) => t.completed);
-          const localUnsynced = prev.filter((t) => !t.completed && !t.todoistId);
-          return [...imported, ...localUnsynced, ...completedHistory];
-        });
+        }
 
-        lastSyncedTodoistTokenRef.current = token;
+        setRatioCalendarLastSyncedAt(Date.now());
         if (!silent) {
           showToast(
-            `Todoist sincronizado: ${todoistTasks.length} tarefas e ${todoistLabels.length} labels.`
+            processed > 0
+              ? `Calendário RA - Ratio sincronizado (${processed} atualização(ões)).`
+              : 'Calendário RA - Ratio já está atualizado.',
           );
         }
       } catch (err) {
         if (!silent) {
           showToast(
-            err instanceof Error ? err.message : 'Erro ao sincronizar com o Todoist.',
-            true
+            err instanceof Error ? err.message : 'Erro ao sincronizar calendário RA - Ratio.',
+            true,
           );
         }
+      } finally {
+        ratioMirrorInFlightRef.current = false;
       }
     },
-    [settings.todoistToken, settings.todoistProjectId, setLabels, setTasks]
+    [categories, ratioCalendarId, ratioMirrorEnabled, resolveTasksAccount, setTasks],
   );
 
+  const handleRemoveRatioCalendar = useCallback(async () => {
+    const account = resolveTasksAccount();
+    if (!account || !ratioCalendarId) return;
+    try {
+      await removeRatioCalendar(account, ratioCalendarId);
+      setRatioCalendarId(null);
+      ratioSyncTokenRef.current = null;
+      try {
+        localStorage.removeItem(RATIO_CALENDAR_ID_KEY);
+      } catch {
+        // ignore
+      }
+      setTasks((prev) =>
+        prev.map((t) => ({
+          ...t,
+          calendarEventId: undefined,
+          calendarSyncedHash: undefined,
+          calendarHtmlLink: undefined,
+        })),
+      );
+      showToast('Calendário RA - Ratio removido (tarefas mantidas no Drive).');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Erro ao remover calendário RA - Ratio.',
+        true,
+      );
+    }
+  }, [ratioCalendarId, resolveTasksAccount, setTasks]);
+
+  // Debounced mirror push on task changes (3s)
   useEffect(() => {
-    const token = settings.todoistToken.trim();
-    if (!token || lastSyncedTodoistTokenRef.current === token) return;
-    void syncWithTodoist(token, true);
-  }, [settings.todoistToken, syncWithTodoist]);
-
-  const handleCreateTask = async (newTask: PriorityTask, newLabelNames: string[]) => {
-    const token = settings.todoistToken.trim();
-    const missingLabels = newLabelNames.filter(
-      (name) => !labels.some((l) => l.name.toLowerCase() === name.toLowerCase())
-    );
-    ensureLabelsExist(newLabelNames);
-    setTasks((prev) => [newTask, ...prev]);
-
-    if (!token) return;
-
-    try {
-      for (const lblName of missingLabels) {
-        try {
-          const createdLbl = await createTodoistLabel(token, lblName, 'blue');
-          setLabels((prev) =>
-            prev.map((l) =>
-              l.name.toLowerCase() === lblName.toLowerCase()
-                ? { ...l, id: createdLbl.id, color: mapTodoistColorToTagColor(createdLbl.color) }
-                : l
-            )
-          );
-        } catch {
-          // Ignore if label already exists on Todoist
-        }
-      }
-
-      const created = await createTodoistTask(
-        token,
-        newTask,
-        settings.todoistProjectId || undefined,
-        categories
-      );
-
-      let syncedSubtasks = newTask.subtasks;
-      if (newTask.subtasks && newTask.subtasks.length > 0) {
-        const nextSubs = [...newTask.subtasks];
-        for (let i = 0; i < nextSubs.length; i++) {
-          try {
-            const createdSub = await createTodoistSubtask(
-              token,
-              created.id,
-              nextSubs[i].title,
-              created.project_id
-            );
-            nextSubs[i] = { ...nextSubs[i], todoistId: createdSub.id };
-          } catch {
-            // Keep subtask locally even if Todoist child creation fails
-          }
-        }
-        syncedSubtasks = nextSubs;
-      }
-
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.id === newTask.id
-            ? {
-                ...t,
-                todoistId: created.id,
-                todoistProjectId: created.project_id,
-                subtasks: syncedSubtasks,
-              }
-            : t
-        )
-      );
-      showToast('Tarefa salva no Todoist!');
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Erro ao salvar tarefa no Todoist.',
-        true
-      );
+    if (!ratioMirrorEnabled || !resolveTasksAccount()) return;
+    if (ratioMirrorDebounceRef.current) {
+      window.clearTimeout(ratioMirrorDebounceRef.current);
     }
-  };
+    ratioMirrorDebounceRef.current = window.setTimeout(() => {
+      void syncRatioCalendarNow(false, true);
+    }, 3000);
+    return () => {
+      if (ratioMirrorDebounceRef.current) {
+        window.clearTimeout(ratioMirrorDebounceRef.current);
+      }
+    };
+  }, [tasks, ratioMirrorEnabled, resolveTasksAccount, syncRatioCalendarNow]);
 
-  const handleToggleComplete = async (task: PriorityTask) => {
-    const nextCompleted = !task.completed;
-    const token = settings.todoistToken.trim();
-    const isSyncedRecurring = Boolean(nextCompleted && task.isRecurring && token && task.todoistId);
+  // Incremental pull from RA - Ratio on focus and every 60s when visible
+  useEffect(() => {
+    const onFocus = () => {
+      if (!ratioMirrorEnabled || document.visibilityState !== 'visible') return;
+      void syncRatioCalendarNow(false, true);
+    };
+    window.addEventListener('focus', onFocus);
+    const interval = window.setInterval(() => {
+      if (!ratioMirrorEnabled || document.visibilityState !== 'visible') return;
+      void syncRatioCalendarNow(false, true);
+    }, 60_000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(interval);
+    };
+  }, [ratioMirrorEnabled, syncRatioCalendarNow]);
 
-    if (!isSyncedRecurring) {
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.id === task.id
-            ? {
-                ...t,
-                completed: nextCompleted,
-                completedAt: nextCompleted ? new Date().toISOString() : undefined,
-              }
-            : t
-        )
-      );
-    }
+  const { setGlobalStatus: setDriveCloudStatus } = useCloudStatus();
+  const dataAccount = getDataAccount(googleAccounts, session?.user?.email);
+  const [driveMigrationReady, setDriveMigrationReady] = useState(false);
+  const [migratedFromSupabase, setMigratedFromSupabase] = useState(false);
+  const migratedForAccountRef = useRef<string | null>(null);
 
-    if (!token || !task.todoistId) return;
+  const [moodSyncState, setMoodSyncState] = useState(() => ({
+    entries: loadMoodEntries(),
+    config: loadMoodReportConfig(),
+  }));
 
+  const [financeIgnoredTxIds, setFinanceIgnoredTxIds] = useState<string[]>(() => {
     try {
-      if (nextCompleted) {
-        await closeTodoistTask(token, task.todoistId);
-        if (task.isRecurring) {
-          const refreshed = await fetchTodoistTask(token, task.todoistId);
-          const nextTask = todoistTaskToPriorityTask(
-            refreshed,
-            { ...task, completed: false, completedAt: undefined },
-            categories,
-            task.subtasks
-          );
-          setTasks((prev) =>
-            prev.map((t) => (t.id === task.id ? { ...nextTask, completed: false } : t))
-          );
-          showToast('Próxima recorrência atualizada no Todoist!');
-        } else {
-          showToast('Tarefa concluída no Todoist!');
-        }
+      const raw = localStorage.getItem('impluvium-finance-ignored-tx-v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [gravitusUiSyncState, setGravitusUiSyncState] = useState<Record<string, unknown>>(() => {
+    try {
+      const raw = localStorage.getItem('impluvium-gravitus-ui-v1');
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const [cronosEntries, setCronosEntries] = useState<CronosTimeEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem('impluvium-cronos-entries-v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as CronosTimeEntry[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [activeCronosSession, setActiveCronosSession] = useState<ActiveCronosSession | null>(() => {
+    try {
+      const raw = localStorage.getItem('impluvium-cronos-active-v1');
+      return raw ? (JSON.parse(raw) as ActiveCronosSession) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('impluvium-cronos-entries-v1', JSON.stringify(cronosEntries));
+    } catch {
+      // ignore quota
+    }
+  }, [cronosEntries]);
+
+  useEffect(() => {
+    try {
+      if (activeCronosSession) {
+        localStorage.setItem('impluvium-cronos-active-v1', JSON.stringify(activeCronosSession));
       } else {
-        await reopenTodoistTask(token, task.todoistId);
-        showToast('Tarefa reaberta no Todoist!');
+        localStorage.removeItem('impluvium-cronos-active-v1');
       }
-    } catch (err) {
-      if (!isSyncedRecurring) {
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.id === task.id
-              ? { ...t, completed: task.completed, completedAt: task.completedAt }
-              : t
-          )
-        );
+    } catch {
+      // ignore quota
+    }
+  }, [activeCronosSession]);
+
+  useEffect(() => {
+    const onLocalChanged = (evt: Event) => {
+      const domain = (evt as CustomEvent<{ domain?: string }>).detail?.domain;
+      if (domain === 'mood.json') {
+        setMoodSyncState({
+          entries: loadMoodEntries(),
+          config: loadMoodReportConfig(),
+        });
+      } else if (domain === 'finance.json') {
+        try {
+          const raw = localStorage.getItem('impluvium-finance-ignored-tx-v1');
+          const parsed = raw ? JSON.parse(raw) : [];
+          if (Array.isArray(parsed)) setFinanceIgnoredTxIds(parsed as string[]);
+        } catch {
+          // ignore
+        }
+      } else if (domain === 'gravitus-ui.json') {
+        try {
+          const raw = localStorage.getItem('impluvium-gravitus-ui-v1');
+          const parsed = raw ? JSON.parse(raw) : {};
+          if (parsed && typeof parsed === 'object') {
+            setGravitusUiSyncState(parsed as Record<string, unknown>);
+          }
+        } catch {
+          // ignore
+        }
       }
-      showToast(
-        err instanceof Error ? err.message : 'Erro ao atualizar conclusão no Todoist.',
-        true
-      );
-    }
-  };
+    };
+    window.addEventListener('impluvium:local-data-changed', onLocalChanged);
+    return () => window.removeEventListener('impluvium:local-data-changed', onLocalChanged);
+  }, []);
 
-  const handleDeleteTask = (id: string) => {
-    const target = tasks.find((t) => t.id === id);
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-    const token = settings.todoistToken.trim();
-    if (token && target?.todoistId) {
-      void deleteTodoistTask(token, target.todoistId).catch(() => undefined);
-    }
-  };
-
-  const handleSaveTaskDetails = async (updated: PriorityTask) => {
-    const previous = tasks.find((t) => t.id === updated.id);
-    setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-
-    const token = settings.todoistToken.trim();
-    if (!token || !updated.todoistId) {
-      showToast('Tarefa atualizada!');
+  // One-time migration from Supabase + legacy impluvium-workspace.json into Drive appDataFolder
+  useEffect(() => {
+    if (!dataAccount) {
+      migratedForAccountRef.current = null;
+      setDriveMigrationReady(false);
       return;
     }
+    if (migratedForAccountRef.current === dataAccount.id) return;
+    let cancelled = false;
 
-    try {
-      await updateTodoistTask(token, updated, categories);
-      if (previous && previous.completed !== updated.completed) {
-        if (updated.completed) {
-          await closeTodoistTask(token, updated.todoistId);
-        } else {
-          await reopenTodoistTask(token, updated.todoistId);
+    const runMigration = async () => {
+      try {
+        const manifestEnv = await readDomainFile<DriveManifest>(dataAccount, 'manifest.json', true);
+        if (cancelled) return;
+        if (manifestEnv?.data) {
+          migratedForAccountRef.current = dataAccount.id;
+          setMigratedFromSupabase(Boolean(manifestEnv.data.migratedFromSupabase));
+          setDriveMigrationReady(true);
+          return;
         }
-      }
-      if (updated.subtasks && updated.subtasks.length > 0) {
-        const nextSubs = [...updated.subtasks];
-        let changed = false;
-        for (let i = 0; i < nextSubs.length; i++) {
-          if (!nextSubs[i].todoistId) {
-            try {
-              const createdSub = await createTodoistSubtask(
-                token,
-                updated.todoistId,
-                nextSubs[i].title,
-                updated.todoistProjectId
+
+        let hadSupabaseContent = false;
+        const uid = session?.user?.id;
+        if (uid) {
+          const supaSnap = await loadWorkspaceFromCloud(uid).catch(() => null);
+          if (supaSnap) {
+            hadSupabaseContent =
+              supaSnap.filters.length > 0 ||
+              supaSnap.notes.length > 0 ||
+              supaSnap.openFinanceConnections.length > 0 ||
+              supaSnap.preferences !== null;
+            if (supaSnap.filters.length > 0) {
+              setFilters((prev) => mergeEntityLists(prev, supaSnap.filters).items);
+            }
+            if (supaSnap.notes.length > 0) {
+              setNotes((prev) => mergeEntityLists(prev, supaSnap.notes).items);
+            }
+            if (supaSnap.openFinanceConnections.length > 0) {
+              setOpenFinanceConnections((prev) =>
+                mergeEntityLists(prev, supaSnap.openFinanceConnections).items,
               );
-              nextSubs[i] = { ...nextSubs[i], todoistId: createdSub.id };
-              changed = true;
-            } catch {
-              // Keep locally
             }
           }
         }
-        if (changed) {
-          setTasks((prev) =>
-            prev.map((t) => (t.id === updated.id ? { ...t, subtasks: nextSubs } : t))
-          );
+
+        // Read legacy impluvium-workspace.json once as migration source (never delete it)
+        const token = await getValidGoogleAccessToken(dataAccount).catch(() => '');
+        if (token) {
+          const legacy = await loadFromDriveAppData<{
+            notes?: typeof notes;
+            alarms?: typeof alarms;
+            filters?: typeof filters;
+            labels?: typeof labels;
+            categories?: typeof categories;
+          }>(token).catch(() => null);
+          if (legacy) {
+            if (legacy.notes?.length) setNotes((prev) => mergeEntityLists(prev, legacy.notes!).items);
+            if (legacy.alarms?.length) setAlarms((prev) => mergeEntityLists(prev, legacy.alarms!).items);
+            if (legacy.filters?.length) setFilters((prev) => mergeEntityLists(prev, legacy.filters!).items);
+            if (legacy.labels?.length) setLabels((prev) => mergeEntityLists(prev, legacy.labels!).items);
+            if (legacy.categories?.length) setCategories((prev) => mergeEntityLists(prev, legacy.categories!).items);
+          }
+        }
+
+        await writeDomainFile<DriveManifest>(dataAccount, 'manifest.json', {
+          v: 1,
+          migratedFromSupabase: hadSupabaseContent,
+          migratedLegacyWorkspace: true,
+          updatedAt: Date.now(),
+        });
+        if (cancelled) return;
+        migratedForAccountRef.current = dataAccount.id;
+        setMigratedFromSupabase(hadSupabaseContent);
+        setDriveMigrationReady(true);
+      } catch {
+        if (!cancelled) setDriveMigrationReady(false);
+      }
+    };
+
+    void runMigration();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    dataAccount,
+    session?.user?.id,
+    setAlarms,
+    setCategories,
+    setFilters,
+    setLabels,
+    setNotes,
+    setOpenFinanceConnections,
+  ]);
+
+  useDriveDomain({
+    domain: 'notes.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: notes,
+    setState: setNotes,
+    merge: (local, remote) => mergeEntityLists(local, remote).items,
+  });
+
+  // Gravitus index synced via lightweight domain file (bodies live in sharded files)
+  const gravitusMigrationRanRef = useRef<string | null>(null);
+  const [gravitusIndex, setGravitusIndex] = useState<GravitusIndexData>(() => {
+    const initial = migrateQuickNotesToGravitus(notes);
+    return {
+      notes: initial.notes.map(noteToIndexItem),
+      systems: initial.systems,
+      noteTombstones: [],
+      systemTombstones: [],
+    };
+  });
+
+  const [gravitusMode, setGravitusMode] = useState<'auto' | 'notify' | 'off'>(() => {
+    try {
+      const raw = localStorage.getItem('impluvium-gravitus-mode-v1');
+      if (raw === 'notify' || raw === 'off') return raw;
+      return 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  const [focusNoteId, setFocusNoteId] = useState<string | null>(null);
+  const handleCreateQuickNoteFromShell = () => {
+    setQuickNoteOpen(true);
+  };
+  const handleSubmitQuickNoteModal = (payload: QuickNoteSubmitPayload) => {
+    const now = Date.now();
+    const id = crypto.randomUUID();
+    setNotes((prev) => [
+      { id, title: payload.title, body: payload.body, updatedAt: new Date(now).toISOString() },
+      ...prev,
+    ]);
+    try {
+      const storageKey = 'impluvium-gravitus-ui-v1';
+      const raw = localStorage.getItem(storageKey);
+      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      const metaByNote =
+        parsed.metaByNote && typeof parsed.metaByNote === 'object'
+          ? (parsed.metaByNote as Record<string, unknown>)
+          : {};
+      metaByNote[id] = {
+        system: payload.systemId,
+        ...(payload.isSun ? { isSun: true } : {}),
+        ...(payload.hostSunId ? { hostSunId: payload.hostSunId } : {}),
+        tags: [],
+        createdAt: now,
+        lastUsedAt: now,
+        accessScore: 0.5,
+      };
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          ...parsed,
+          metaByNote,
+        }),
+      );
+    } catch {
+      // ignore quota
+    }
+    window.dispatchEvent(
+      new CustomEvent('impluvium:gravitus-meta-updated', {
+        detail: {
+          noteId: id,
+          system: payload.systemId,
+          isSun: payload.isSun,
+          hostSunId: payload.hostSunId,
+          createdAt: now,
+        },
+      }),
+    );
+    setFocusNoteId(id);
+    showToast('Nota criada no Gravitus.');
+  };
+
+  useDriveDomain<GravitusIndexData>({
+    domain: 'gravitus-index.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: gravitusIndex,
+    setState: setGravitusIndex,
+    merge: (local, remote) => mergeGravitusIndex(local, remote),
+  });
+
+  useDriveDomain<Record<string, unknown>>({
+    domain: 'gravitus-ui.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: gravitusUiSyncState,
+    setState: (next) => {
+      try {
+        localStorage.setItem('impluvium-gravitus-ui-v1', JSON.stringify(next));
+      } catch {
+        // ignore quota
+      }
+      setGravitusUiSyncState(next);
+      window.dispatchEvent(
+        new CustomEvent('impluvium:remote-data-applied', {
+          detail: { domain: 'gravitus-ui.json' },
+        }),
+      );
+    },
+    merge: (local, remote) => {
+      const localSystems = Array.isArray(local.systems)
+        ? (local.systems as Array<{ id: string; updatedAt?: number }>)
+        : [];
+      const remoteSystems = Array.isArray(remote.systems)
+        ? (remote.systems as Array<{ id: string; updatedAt?: number }>)
+        : [];
+      const sysMap = new Map<string, { id: string; updatedAt?: number }>();
+      for (const s of localSystems) {
+        if (s?.id) sysMap.set(s.id, s);
+      }
+      for (const s of remoteSystems) {
+        if (!s?.id) continue;
+        const prev = sysMap.get(s.id);
+        if (!prev || (s.updatedAt ?? 0) >= (prev.updatedAt ?? 0)) {
+          sysMap.set(s.id, s);
         }
       }
-      showToast('Alterações salvas no Todoist!');
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Erro ao atualizar tarefa no Todoist.',
-        true
+
+      const localMeta =
+        local.metaByNote && typeof local.metaByNote === 'object'
+          ? (local.metaByNote as Record<string, Record<string, unknown>>)
+          : {};
+      const remoteMeta =
+        remote.metaByNote && typeof remote.metaByNote === 'object'
+          ? (remote.metaByNote as Record<string, Record<string, unknown>>)
+          : {};
+      const mergedMeta: Record<string, Record<string, unknown>> = { ...localMeta };
+      for (const [noteId, rEntry] of Object.entries(remoteMeta)) {
+        const lEntry = mergedMeta[noteId];
+        if (!lEntry) {
+          mergedMeta[noteId] = rEntry;
+          continue;
+        }
+        const rTs = Math.max(
+          Number(rEntry.deletedAt ?? 0),
+          Number(rEntry.lastUsedAt ?? 0),
+          Number(rEntry.createdAt ?? 0),
+        );
+        const lTs = Math.max(
+          Number(lEntry.deletedAt ?? 0),
+          Number(lEntry.lastUsedAt ?? 0),
+          Number(lEntry.createdAt ?? 0),
+        );
+        if (rTs >= lTs) mergedMeta[noteId] = rEntry;
+      }
+
+      const localLog = Array.isArray(local.reorgLog)
+        ? (local.reorgLog as Array<{ id: string; at?: number }>)
+        : [];
+      const remoteLog = Array.isArray(remote.reorgLog)
+        ? (remote.reorgLog as Array<{ id: string; at?: number }>)
+        : [];
+      const logMap = new Map<string, { id: string; at?: number }>();
+      for (const entry of [...localLog, ...remoteLog]) {
+        if (entry?.id) logMap.set(entry.id, entry);
+      }
+      const mergedLog = Array.from(logMap.values())
+        .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+        .slice(0, 200);
+
+      const localCache = (local.cache as { evaluatedAt?: number } | undefined) ?? undefined;
+      const remoteCache = (remote.cache as { evaluatedAt?: number } | undefined) ?? undefined;
+      const mergedCache =
+        (remoteCache?.evaluatedAt ?? 0) >= (localCache?.evaluatedAt ?? 0)
+          ? (remoteCache ?? localCache)
+          : (localCache ?? remoteCache);
+
+      const localFlash =
+        local.flashcardsProgress && typeof local.flashcardsProgress === 'object'
+          ? (local.flashcardsProgress as Record<string, { lastReviewedAt?: number }>)
+          : {};
+      const remoteFlash =
+        remote.flashcardsProgress && typeof remote.flashcardsProgress === 'object'
+          ? (remote.flashcardsProgress as Record<string, { lastReviewedAt?: number }>)
+          : {};
+      const mergedFlash: Record<string, { lastReviewedAt?: number }> = { ...localFlash };
+      for (const [cardId, rProg] of Object.entries(remoteFlash)) {
+        const lProg = mergedFlash[cardId];
+        if (!lProg || (rProg?.lastReviewedAt ?? 0) >= (lProg?.lastReviewedAt ?? 0)) {
+          mergedFlash[cardId] = rProg;
+        }
+      }
+
+      return {
+        systems: Array.from(sysMap.values()),
+        metaByNote: mergedMeta,
+        reorgLog: mergedLog,
+        flashcardsProgress: mergedFlash,
+        ...(mergedCache ? { cache: mergedCache } : {}),
+      };
+    },
+  });
+
+  // One-time idempotent backup & migration from QuickNote[] -> Gravitus
+  useEffect(() => {
+    if (!driveMigrationReady || !dataAccount) return;
+    if (gravitusMigrationRanRef.current === dataAccount.id) return;
+    gravitusMigrationRanRef.current = dataAccount.id;
+
+    void (async () => {
+      const manifestEnv = await readDomainFile<DriveManifest>(dataAccount, 'manifest.json').catch(
+        () => null,
       );
-    }
+      const manifestData: DriveManifest = manifestEnv?.data ?? {
+        v: 1,
+        updatedAt: Date.now(),
+      };
+      if (manifestData.notesMigratedToGravitus) return;
+
+      await writeDomainFile(dataAccount, GRAVITUS_BACKUP_FILE, {
+        backedUpAt: Date.now(),
+        notes,
+      }).catch(() => undefined);
+
+      const migrated = migrateQuickNotesToGravitus(notes);
+      setGravitusIndex((prev) =>
+        mergeGravitusIndex(prev, {
+          notes: migrated.notes.map(noteToIndexItem),
+          systems: migrated.systems,
+          noteTombstones: [],
+          systemTombstones: [],
+        }),
+      );
+
+      manifestData.notesMigratedToGravitus = true;
+      manifestData.updatedAt = Date.now();
+      await writeDomainFile(dataAccount, 'manifest.json', manifestData).catch(() => undefined);
+    })();
+  }, [driveMigrationReady, dataAccount, notes]);
+
+  useDriveDomain<CronosTimeEntry[]>({
+    domain: 'time-entries.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: cronosEntries,
+    setState: setCronosEntries,
+    merge: (local, remote) => mergeCronosEntries(local, remote),
+  });
+
+  useDriveDomain({
+    domain: 'alarms.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: alarms,
+    setState: setAlarms,
+    merge: (local, remote) => mergeEntityLists(local, remote).items,
+  });
+
+  useDriveDomain({
+    domain: 'ratio.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: { filters, labels, categories, priorityPrefs: modulePrefs.priority },
+    setState: (next) => {
+      setFilters(next.filters);
+      setLabels(next.labels);
+      setCategories(next.categories);
+      if (next.priorityPrefs) {
+        updateModuleSectionPrefs('priority', next.priorityPrefs);
+      }
+    },
+    merge: (local, remote) => ({
+      filters: mergeEntityLists(local.filters, remote.filters).items,
+      labels: mergeEntityLists(local.labels, remote.labels).items,
+      categories: mergeEntityLists(local.categories, remote.categories).items,
+      priorityPrefs: remote.priorityPrefs ?? local.priorityPrefs,
+    }),
+  });
+
+  useDriveDomain({
+    domain: 'focus.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: modulePrefs.focus ?? {},
+    setState: (next) => updateModuleSectionPrefs('focus', next),
+    merge: (local, remote) => ({ ...local, ...remote }),
+  });
+
+  useDriveDomain({
+    domain: 'finance.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: { connections: openFinanceConnections, ignoredTxIds: financeIgnoredTxIds },
+    setState: (next) => {
+      setOpenFinanceConnections(next.connections);
+      if (Array.isArray(next.ignoredTxIds)) {
+        try {
+          localStorage.setItem(
+            'impluvium-finance-ignored-tx-v1',
+            JSON.stringify(next.ignoredTxIds)
+          );
+        } catch {
+          // ignore
+        }
+        setFinanceIgnoredTxIds(next.ignoredTxIds);
+      }
+    },
+    merge: (local, remote) => ({
+      connections: mergeEntityLists(local.connections, remote.connections).items,
+      ignoredTxIds: Array.from(
+        new Set([...(local.ignoredTxIds ?? []), ...(remote.ignoredTxIds ?? [])])
+      ),
+    }),
+  });
+
+  useDriveDomain({
+    domain: 'mood.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: moodSyncState,
+    setState: (next) => {
+      saveMoodEntries(next.entries, false);
+      saveMoodReportConfig(next.config, false);
+      setMoodSyncState(next);
+    },
+    merge: (local, remote) => ({
+      entries: mergeEntityLists(
+        local.entries.map((e) => ({ ...e, updatedAt: e.createdAt })),
+        remote.entries.map((e) => ({ ...e, updatedAt: e.createdAt }))
+      ).items,
+      config: remote.config ?? local.config,
+    }),
+  });
+
+  const handleChangeTheme = useCallback(
+    (next: 'system' | 'light' | 'dark') => {
+      setTheme(next);
+      try {
+        localStorage.setItem('impluvium-theme-updated-at-v1', String(Date.now()));
+      } catch {
+        // ignore
+      }
+    },
+    [setTheme],
+  );
+
+  useDriveDomain({
+    domain: 'settings.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: {
+      theme,
+      modulePrefs,
+      settings,
+      gravitusMode,
+      activeModule,
+      ratioMirrorEnabled,
+    },
+    setState: (next) => {
+      if (next.theme) setTheme(next.theme);
+      if (next.modulePrefs) setModulePrefs(next.modulePrefs);
+      if (next.settings) setSettings(next.settings);
+      if (next.gravitusMode === 'auto' || next.gravitusMode === 'notify' || next.gravitusMode === 'off') {
+        setGravitusMode(next.gravitusMode);
+        try {
+          localStorage.setItem('impluvium-gravitus-mode-v1', next.gravitusMode);
+        } catch {
+          // ignore
+        }
+      }
+      if (typeof next.ratioMirrorEnabled === 'boolean') {
+        setRatioMirrorEnabled(next.ratioMirrorEnabled);
+      }
+    },
+    merge: (local, remote, remoteUpdatedAt) => {
+      let localThemeUpdatedAt = 0;
+      try {
+        localThemeUpdatedAt = Number(localStorage.getItem('impluvium-theme-updated-at-v1') || 0);
+      } catch {
+        localThemeUpdatedAt = 0;
+      }
+      const winnerTheme =
+        remoteUpdatedAt > localThemeUpdatedAt ? (remote.theme ?? local.theme) : local.theme;
+      return {
+        theme: winnerTheme,
+        modulePrefs: { ...local.modulePrefs, ...remote.modulePrefs },
+        settings: { ...local.settings, ...remote.settings },
+        gravitusMode: remote.gravitusMode ?? local.gravitusMode,
+        activeModule: local.activeModule,
+        ratioMirrorEnabled:
+          typeof remote.ratioMirrorEnabled === 'boolean'
+            ? remote.ratioMirrorEnabled
+            : local.ratioMirrorEnabled,
+      };
+    },
+  });
+
+  useDriveDomain<{ items: PriorityTask[]; tombstones: Tombstone[] }>({
+    domain: 'tasks.json',
+    account: dataAccount,
+    enabled: driveMigrationReady,
+    state: { items: tasks, tombstones: taskTombstones },
+    setState: (next) => {
+      setTasks(next.items);
+      setTaskTombstones(next.tombstones);
+    },
+    merge: (local, remote) =>
+      mergeEntityLists(local.items, remote.items, local.tombstones, remote.tombstones),
+  });
+
+  // One-time read-only migration from Google Tasks ("RT - Ratio Tasks") + backup + weekly archiving
+  useEffect(() => {
+    if (!driveMigrationReady || !dataAccount) return;
+    if (tasksMigrationRanRef.current === dataAccount.id) return;
+    tasksMigrationRanRef.current = dataAccount.id;
+
+    void (async () => {
+      const manifestEnv = await readDomainFile<DriveManifest>(dataAccount, 'manifest.json').catch(
+        () => null,
+      );
+      const manifestData: DriveManifest = manifestEnv?.data ?? {
+        v: 1,
+        updatedAt: Date.now(),
+      };
+
+      // 1) Pre-migration backup & one-time read-only import from Google Tasks
+      if (!manifestData.tasksMigratedFromGoogleTasks) {
+        await writeDomainFile(dataAccount, 'tasks-premigration-backup.json', {
+          backedUpAt: Date.now(),
+          tasks: tasksRef.current,
+        }).catch(() => undefined);
+
+        let note = 'não importado';
+        try {
+          const token = await getValidGoogleAccessToken(dataAccount);
+          const lists = await listLegacyGoogleTaskLists(token);
+          const ratioList = lists.find(
+            (l) => l.title.trim().toLowerCase() === 'rt - ratio tasks',
+          );
+          if (ratioList) {
+            const legacyItems = await fetchLegacyGoogleTasks(token, ratioList.id);
+            const currentById = new Map(tasksRef.current.map((t) => [t.id, t]));
+            const currentByTitle = new Map(
+              tasksRef.current.map((t) => [t.title.trim().toLowerCase(), t]),
+            );
+            const toAdd: PriorityTask[] = [];
+            let linked = 0;
+            for (const gTask of legacyItems) {
+              if (gTask.parent) continue;
+              const { meta } = parseRatioMetaFromNotes(gTask.notes);
+              const existing =
+                (meta?.rid ? currentById.get(meta.rid) : undefined) ??
+                currentByTitle.get((gTask.title || '').trim().toLowerCase());
+              if (existing) {
+                linked += 1;
+              } else {
+                toAdd.push(legacyGoogleTaskToPriorityTask(gTask));
+              }
+            }
+            if (toAdd.length > 0) {
+              setTasks((prev) => [...prev, ...toAdd]);
+            }
+            note = `importadas=${toAdd.length}, vinculadas=${linked}`;
+          } else {
+            note = 'lista legada ausente';
+          }
+        } catch {
+          note = 'não importado (sem escopo ou API desativada)';
+        }
+
+        manifestData.tasksMigratedFromGoogleTasks = true;
+        manifestData.tasksMigrationNote = note;
+        manifestData.updatedAt = Date.now();
+        await writeDomainFile(dataAccount, 'manifest.json', manifestData).catch(() => undefined);
+      }
+
+      // 2) Archive completed tasks older than 90 days (max 1x/week)
+      const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+      const shouldArchive =
+        !manifestData.lastTasksArchiveAt ||
+        Date.now() - manifestData.lastTasksArchiveAt > ONE_WEEK_MS;
+      if (shouldArchive) {
+        const { activeTasks, archivedByYear } = archiveOldCompletedTasks(tasksRef.current);
+        const years = Object.keys(archivedByYear);
+        if (years.length > 0) {
+          for (const yr of years) {
+            const archiveFile = `tasks-archive-${yr}.json` as const;
+            const prevEnv = await readDomainFile<{ items: PriorityTask[] }>(
+              dataAccount,
+              archiveFile,
+            ).catch(() => null);
+            const mergedArchive = mergeEntityLists(
+              prevEnv?.data?.items ?? [],
+              archivedByYear[yr],
+            );
+            await writeDomainFile(dataAccount, archiveFile, {
+              items: mergedArchive.items,
+            }).catch(() => undefined);
+          }
+          setTasks(activeTasks);
+          manifestData.lastTasksArchiveAt = Date.now();
+          manifestData.updatedAt = Date.now();
+          await writeDomainFile(dataAccount, 'manifest.json', manifestData).catch(() => undefined);
+        }
+      }
+    })();
+  }, [driveMigrationReady, dataAccount, setTasks]);
+
+  const handleCreateTask = (newTask: PriorityTask, newLabelNames: string[]) => {
+    ensureLabelsExist(newLabelNames);
+    const stamped: PriorityTask = {
+      ...newTask,
+      updatedAt: Date.now(),
+    };
+    setTasks((prev) => [stamped, ...prev]);
+    showToast('Tarefa salva no Drive!');
+  };
+
+  const handleToggleComplete = (task: PriorityTask) => {
+    const nextCompleted = !task.completed;
+    const nowIso = new Date().toISOString();
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === task.id
+          ? {
+              ...t,
+              completed: nextCompleted,
+              completedAt: nextCompleted ? nowIso : undefined,
+              updatedAt: Date.now(),
+            }
+          : t,
+      ),
+    );
+    showToast(nextCompleted ? 'Tarefa concluída!' : 'Tarefa reaberta!');
+  };
+
+  const handleDeleteTask = (id: string) => {
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+    setTaskTombstones((prev) => [...prev, { id, deletedAt: Date.now() }]);
+    showToast('Tarefa removida.');
+  };
+
+  const handleSaveTaskDetails = (updated: PriorityTask) => {
+    const stamped: PriorityTask = {
+      ...updated,
+      updatedAt: Date.now(),
+    };
+    setTasks((prev) => prev.map((t) => (t.id === updated.id ? stamped : t)));
+    showToast('Alterações salvas!');
   };
 
   const handleSaveFilter = (saved: PriorityFilter) => {
@@ -929,7 +1763,7 @@ export default function App() {
     setCategories((prev) => prev.filter((c) => c.id !== categoryId));
   };
 
-  const handleSaveLabel = async (saved: TaskLabel) => {
+  const handleSaveLabel = (saved: TaskLabel) => {
     const previousName = editingLabel?.name;
     const isExisting = labels.some((l) => l.id === saved.id);
     setLabels((prev) =>
@@ -943,43 +1777,10 @@ export default function App() {
         }))
       );
     }
-
-    const token = settings.todoistToken.trim();
-    if (!token) {
-      showToast(`Etiqueta "@${saved.name}" salva!`);
-      return;
-    }
-
-    try {
-      if (isExisting) {
-        const updated = await updateTodoistLabel(token, saved.id, saved.name, saved.color);
-        setLabels((prev) =>
-          prev.map((l) =>
-            l.id === saved.id
-              ? { id: updated.id, name: updated.name, color: mapTodoistColorToTagColor(updated.color) }
-              : l
-          )
-        );
-      } else {
-        const created = await createTodoistLabel(token, saved.name, saved.color);
-        setLabels((prev) =>
-          prev.map((l) =>
-            l.id === saved.id
-              ? { id: created.id, name: created.name, color: mapTodoistColorToTagColor(created.color) }
-              : l
-          )
-        );
-      }
-      showToast(`Etiqueta "@${saved.name}" salva no Todoist!`);
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Erro ao salvar etiqueta no Todoist.',
-        true
-      );
-    }
+    showToast(`Etiqueta "@${saved.name}" salva!`);
   };
 
-  const handleDeleteLabel = async (lbl: TaskLabel) => {
+  const handleDeleteLabel = (lbl: TaskLabel) => {
     setLabels((prev) => prev.filter((l) => l.id !== lbl.id));
     setTasks((prev) =>
       prev.map((t) => ({
@@ -987,19 +1788,7 @@ export default function App() {
         labels: (t.labels ?? []).filter((n) => n.toLowerCase() !== lbl.name.toLowerCase()),
       }))
     );
-
-    const token = settings.todoistToken.trim();
-    if (!token) return;
-
-    try {
-      await deleteTodoistLabel(token, lbl.id);
-      showToast(`Etiqueta "@${lbl.name}" removida do Todoist.`);
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Erro ao remover etiqueta no Todoist.',
-        true
-      );
-    }
+    showToast(`Etiqueta "@${lbl.name}" removida.`);
   };
 
   const handleLogoff = async () => {
@@ -1009,7 +1798,17 @@ export default function App() {
     }
     cloudLoadedUserRef.current = null;
     await signOutSupabase();
+    clearUserLocalCaches({ preserveTheme: true });
+    lastAuthUserIdRef.current = null;
     setSession(null);
+    setTasks([]);
+    setNotes([]);
+    setOpenFinanceConnections([]);
+    setSettings((prev) => ({
+      ...prev,
+      pluggyClientId: '',
+      pluggyClientSecret: '',
+    }));
     // Clear ephemeral access tokens locally on logoff while keeping saved accounts in Supabase (and in localStorage when not using Supabase)
     const currentPath =
     typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '/';
@@ -1074,6 +1873,7 @@ export default function App() {
             : a
         );
       });
+      setGoogleReconnectRequired(false);
       showToast(`Conta ${conn.email} conectada!`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Falha ao conectar conta Google.', true);
@@ -1264,7 +2064,6 @@ export default function App() {
           return { hangoutLink: updated.hangoutLink };
         } else {
           const updated = await updateGoogleEvent(destToken, params.calendarId, targetId, params.payload);
-          showToast('Evento atualizado no Google Calendar!');
           return { hangoutLink: updated.hangoutLink };
         }
       } else {
@@ -1358,227 +2157,38 @@ export default function App() {
     );
   }
 
-  const moduleIcons: Record<ModuleId, typeof Home> = {
-    hub: Home,
-    priority: ListChecks,
-    calendar: Calendar,
-    finance: Landmark,
-    focus: Flame,
-    notes: StickyNote,
-    clock: AlarmClock,
-    mood: Heart,
-  };
-
   return (
-    <div className="hub-shell">
-      {/* Mobile Backdrop */}
-      {sidebarOpen && (
-        <div
-          className="hub-sidebar-backdrop"
-          aria-hidden="true"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
-
-      {/* Global Top Navbar (Momentum Style) */}
-      <header className="hub-navbar" aria-label="Barra superior do Impluvium">
-        <div className="hub-navbar-left">
-          <button
-            type="button"
-            className="hub-rail-btn hub-hamburger-btn"
-            onClick={() => setSidebarOpen((v) => !v)}
-            title="Abrir menu de módulos"
-            aria-label="Abrir menu de módulos"
-            aria-expanded={sidebarOpen}
-          >
-            {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
-          </button>
-
-          <button
-            type="button"
-            className="hub-navbar-brand"
-            onClick={() => setActiveModule('hub')}
-            title="Ir para o Hub Impluvium"
-            aria-label="Ir para o Hub Impluvium"
-          >
-            <span className="hub-rail-logo">
-              <ImpluviumLogo size={30} />
-            </span>
-            <span className="hub-navbar-title">Impluvium</span>
-          </button>
-        </div>
-
-        <div className="hub-navbar-actions">
-          <div
-            className="hub-navbar-user"
-            title={session?.user?.email || googleAccounts[0]?.email || userDisplayName}
-          >
-            <AvatarImg src={userAvatarUrl} name={userDisplayName} size={26} />
-            <span className="hub-navbar-username">{userDisplayName}</span>
-          </div>
-
-          <button
-            type="button"
-            className="hub-rail-btn"
-            onClick={() => {
-              const order = ['system', 'light', 'dark'] as const;
-              const next = order[(order.indexOf(theme) + 1) % order.length];
-              setTheme(next);
-            }}
-            title={
-              theme === 'system'
-                ? 'Tema: Automático (Sistema) — clique para alternar'
-                : theme === 'light'
-                  ? 'Tema: Claro — clique para alternar'
-                  : 'Tema: Escuro — clique para alternar'
-            }
-            aria-label="Alternar tema"
-          >
-            {theme === 'light' ? (
-              <Sun size={18} />
-            ) : theme === 'dark' ? (
-              <Moon size={18} />
-            ) : (
-              <Monitor size={18} />
-            )}
-          </button>
-
-          <div className="hub-navbar-clock-pill" aria-label={`${navbarTimeLabel}, ${navbarDateLabel}`}>
-            <span className="hub-navbar-time">{navbarTimeLabel}</span>
-            <span className="hub-navbar-clock-sep" aria-hidden="true">|</span>
-            <span className="hub-navbar-date">{navbarDateLabel}</span>
-          </div>
-
-          <button
-            type="button"
-            className="hub-rail-btn hub-logout-btn"
-            onClick={() => void handleLogoff()}
-            title="Sair (Logoff)"
-            aria-label="Sair (Logoff)"
-          >
-            <LogOut size={17} />
-          </button>
-        </div>
-      </header>
-
-      <div className="hub-body">
-        {/* Persistent Left Sidebar Rail (Desktop) / Hamburger Drawer (Mobile) */}
-        <aside
-          className={`hub-sidebar${sidebarOpen ? ' is-open' : ''}`}
-          aria-label="Navegação lateral"
-        >
-          <div className="hub-sidebar-head">
-            <div className="hub-sidebar-brand">
-              <span className="hub-rail-logo">
-                <ImpluviumLogo size={28} />
-              </span>
-              <span>Impluvium</span>
-            </div>
-            <button
-              type="button"
-              className="hub-rail-btn hub-sidebar-close"
-              onClick={() => setSidebarOpen(false)}
-              aria-label="Fechar menu"
-            >
-              <X size={16} />
-            </button>
-          </div>
-
-          <nav className="hub-sidebar-nav" aria-label="Módulos">
-            {HUB_MODULES.filter((mod) => mod.id !== 'hub').map((mod) => {
-              const Icon = moduleIcons[mod.id];
-              const isActive = activeModule === mod.id;
-              return (
-                <button
-                  key={mod.id}
-                  type="button"
-                  className={`hub-sidebar-item${isActive ? ' is-active' : ''}`}
-                  onClick={() => {
-                    setActiveModule(mod.id);
-                    setSidebarOpen(false);
-                  }}
-                  title={mod.name}
-                  aria-current={isActive ? 'page' : undefined}
-                >
-                  <Icon size={18} />
-                  <span className="hub-sidebar-label">{mod.name}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="hub-sidebar-foot">
-            <button
-              type="button"
-              className="hub-sidebar-item hub-sidebar-add"
-              onClick={() => {
-                setSidebarOpen(false);
-                setCreateMenuOpen(true);
-              }}
-              title="Criar tarefa ou evento (Q)"
-              aria-label="Criar tarefa ou evento"
-            >
-              <Plus size={18} />
-              <span className="hub-sidebar-label">Criar</span>
-            </button>
-            <button
-              type="button"
-              className="hub-sidebar-item"
-              onClick={() => {
-                setSidebarOpen(false);
-                setSettingsOpen(true);
-              }}
-              title="Configurações"
-            >
-              <Settings size={18} />
-              <span className="hub-sidebar-label">Configurações</span>
-            </button>
-          </div>
-        </aside>
-
-        {/* Active Module Viewport */}
-        <div className="hub-viewport">
-        {cloudStatus === 'setup-needed' && !cloudBannerDismissed && (
-          <div
-            role="alert"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '0.75rem',
-              padding: '0.55rem 0.9rem',
-              background: 'rgba(239, 68, 68, 0.14)',
-              borderBottom: '1px solid rgba(239, 68, 68, 0.35)',
-              color: 'var(--text-primary)',
-              fontSize: '0.82rem',
-              flexWrap: 'wrap',
-            }}
-          >
-            <span>
-              <strong>Sync Supabase pendente:</strong> execute <code>supabase/schema.sql</code> no SQL Editor do Supabase para salvar seus dados online.
-              {cloudError ? ` (${cloudError})` : ''}
-            </span>
-            <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  const uid = session?.user?.id;
-                  if (uid) void loadOrSeedCloudWorkspace(uid);
-                }}
-              >
-                Tentar novamente
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setCloudBannerDismissed(true)}
-              >
-                Dispensar
-              </button>
-            </div>
-          </div>
-        )}
+    <>
+      <AppShell
+        activeModule={activeModule}
+        onSelectModule={setActiveModule}
+        onOpenCreate={() => setCreateMenuOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        theme={theme}
+        onChangeTheme={handleChangeTheme}
+        navbarTimeLabel={navbarTimeLabel}
+        navbarDateLabel={navbarDateLabel}
+        userDisplayName={userDisplayName}
+        userEmail={session?.user?.email || googleAccounts[0]?.email}
+        userAvatarUrl={userAvatarUrl}
+        onSignOut={() => void handleLogoff()}
+        cloudStatus={cloudStatus}
+        cloudBannerDismissed={cloudBannerDismissed}
+        cloudError={cloudError}
+        onRetryCloudSync={() => {
+          const uid = session?.user?.id;
+          if (uid) void loadOrSeedCloudWorkspace(uid);
+        }}
+        onDismissCloudBanner={() => setCloudBannerDismissed(true)}
+        googleReconnectRequired={googleReconnectRequired}
+        googleReconnectReason={googleReconnectReason}
+        onReconnectGoogle={() => {
+          setGoogleReconnectRequired(false);
+          void handleConnectGoogleAccount();
+        }}
+        onDismissGoogleReconnect={() => setGoogleReconnectRequired(false)}
+      >
         {activeModule === 'hub' && (
           <HubDashboard
             userName={userDisplayName}
@@ -1591,6 +2201,35 @@ export default function App() {
             }}
             onSaveEvent={handleCreateOrUpdateGoogleEvent}
             onDeleteEvent={handleDeleteGoogleEvent}
+            tasks={tasks}
+            categories={categories}
+            onCompleteTask={(t) => void handleToggleComplete(t)}
+            onSelectTask={(t) => setEditingTask(t)}
+            notes={notes}
+            alarms={alarms}
+            todayMoodLabel={(() => {
+              const todayYmd = toLocalDateYmd(new Date());
+              const entry = loadMoodEntries().find((e) => e.createdAt.startsWith(todayYmd));
+              return entry?.baseEmotion ?? null;
+            })()}
+            onOpenCreateChoice={() => setCreateMenuOpen(true)}
+            onNewEvent={() => {
+              if (googleAccounts.length === 0) {
+                showToast('Conecte uma conta Google no Calendário para criar eventos.', true);
+                return;
+              }
+              setGlobalEventDialogOpen(true);
+            }}
+            onConnectGoogle={() => void handleConnectGoogleAccount()}
+          />
+        )}
+
+        {activeModule === 'mail' && (
+          <MailModule
+            accounts={googleAccounts}
+            onConnectAccount={handleConnectGoogleAccount}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onRefreshAccounts={() => void refreshExpiredGoogleAccounts(true)}
           />
         )}
 
@@ -1655,6 +2294,9 @@ export default function App() {
               setLabelDialogOpen(true);
             }}
             onDeleteLabel={handleDeleteLabel}
+            onSyncRatioCalendar={async () => {
+              await syncRatioCalendarNow(true, false);
+            }}
             prefs={modulePrefs.priority}
             onPrefsChange={(next) => updateModuleSectionPrefs('priority', next)}
           />
@@ -1683,23 +2325,39 @@ export default function App() {
           />
         )}
 
-        {activeModule === 'focus' && (
-          <FocusModule
+        {(activeModule === 'focus' || activeModule === 'clock') && (
+          <CronosModule
+            entries={cronosEntries}
+            setEntries={setCronosEntries}
+            activeSession={activeCronosSession}
+            setActiveSession={setActiveCronosSession}
             tasks={tasks}
-            onToggleComplete={handleToggleComplete}
-            prefs={modulePrefs.focus}
-            onPrefsChange={(next) => updateModuleSectionPrefs('focus', next)}
-          />
-        )}
-
-        {activeModule === 'notes' && <NotesModule notes={notes} setNotes={setNotes} />}
-
-        {activeModule === 'clock' && (
-          <ClockModule
+            categories={categories}
             alarms={alarms}
             setAlarms={setAlarms}
             googleAccounts={googleAccounts}
-            tasks={tasks}
+            dataAccount={dataAccount}
+            ratioCalendarId={ratioCalendarId}
+            onUpdateRatioCalendarId={(calId) => {
+              setRatioCalendarId(calId);
+              try {
+                localStorage.setItem(RATIO_CALENDAR_ID_KEY, calId);
+              } catch {
+                // ignore
+              }
+            }}
+            onShowToast={showToast}
+            initialTab={activeModule === 'clock' ? 'alarms' : 'timer'}
+          />
+        )}
+
+        {activeModule === 'notes' && (
+          <GravitusModule
+            notes={notes}
+            setNotes={setNotes}
+            automationMode={gravitusMode}
+            onShowToast={showToast}
+            focusNoteId={focusNoteId}
           />
         )}
 
@@ -1710,8 +2368,7 @@ export default function App() {
             showToast={showToast}
           />
         )}
-        </div>
-      </div>
+      </AppShell>
 
       {/* Global Apple Clock Ringing Banner */}
       {ringingAlarm && (
@@ -1762,66 +2419,54 @@ export default function App() {
       )}
 
       {/* Global Dialogs */}
-      {createMenuOpen && (
-        <div
-          className="create-choice-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Escolher tipo de criação"
-          onClick={() => setCreateMenuOpen(false)}
-        >
-          <div
-            className="create-choice-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="create-choice-head">
-              <strong>O que deseja criar?</strong>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setCreateMenuOpen(false)}
-                aria-label="Fechar"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="create-choice-grid">
-              <button
-                type="button"
-                className="create-choice-card"
-                onClick={() => {
-                  setCreateMenuOpen(false);
-                  setQuickAddOpen(true);
-                }}
-              >
-                <span className="create-choice-icon">
-                  <ListChecks size={22} />
-                </span>
-                <span className="create-choice-title">Nova Tarefa</span>
-                <kbd className="kbd-hint">T</kbd>
-              </button>
-              <button
-                type="button"
-                className="create-choice-card"
-                onClick={() => {
-                  setCreateMenuOpen(false);
-                  if (googleAccounts.length === 0) {
-                    showToast('Conecte uma conta Google no Calendário para criar eventos.', true);
-                    return;
-                  }
-                  setGlobalEventDialogOpen(true);
-                }}
-              >
-                <span className="create-choice-icon">
-                  <Calendar size={22} />
-                </span>
-                <span className="create-choice-title">Novo Evento</span>
-                <kbd className="kbd-hint">E</kbd>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CreateChoiceModal
+        open={createMenuOpen}
+        onOpenChange={setCreateMenuOpen}
+        onCreateTask={() => setQuickAddOpen(true)}
+        onCreateEvent={() => {
+          if (googleAccounts.length === 0) {
+            showToast('Conecte uma conta Google no Calendário para criar eventos.', true);
+            return;
+          }
+          setGlobalEventDialogOpen(true);
+        }}
+        onCreateNote={() => setQuickNoteOpen(true)}
+      />
+      <QuickNoteModal
+        open={quickNoteOpen}
+        notes={notes}
+        onClose={() => setQuickNoteOpen(false)}
+        onCreateNote={handleSubmitQuickNoteModal}
+      />
+      <CommandPalette
+        open={commandPaletteOpen}
+        onOpenChange={setCommandPaletteOpen}
+        onSelectModule={setActiveModule}
+        onNewTask={() => setQuickAddOpen(true)}
+        onNewNote={handleCreateQuickNoteFromShell}
+        notes={notes}
+        onOpenNote={(id) => {
+          setFocusNoteId(id);
+          setActiveModule('notes');
+        }}
+        tasks={tasks}
+        onOpenTask={(task) => {
+          setActiveModule('priority');
+          setEditingTask(task);
+        }}
+        onNewEvent={() => {
+          if (googleAccounts.length === 0) {
+            showToast('Conecte uma conta Google no Calendário para criar eventos.', true);
+            return;
+          }
+          setGlobalEventDialogOpen(true);
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onCycleTheme={() => {
+          const order = ['system', 'light', 'dark'] as const;
+          handleChangeTheme(order[(order.indexOf(theme) + 1) % order.length]);
+        }}
+      />
       <QuickAddDialog
         open={quickAddOpen}
         labels={labels}
@@ -1849,11 +2494,159 @@ export default function App() {
         settings={settings}
         onSaveSettings={setSettings}
         theme={theme}
-        onChangeTheme={setTheme}
+        onChangeTheme={handleChangeTheme}
         userEmail={session?.user?.email || googleAccounts[0]?.email || null}
         cloudStatus={cloudStatus}
         cloudError={cloudError}
-        onSyncTodoist={(token) => syncWithTodoist(token)}
+        onSyncRatioCalendar={async () => {
+          await syncRatioCalendarNow(true, false);
+        }}
+        onRemoveRatioCalendar={handleRemoveRatioCalendar}
+        ratioMirrorEnabled={ratioMirrorEnabled}
+        onToggleRatioMirror={handleToggleRatioMirror}
+        ratioCalendarLastSyncedAt={ratioCalendarLastSyncedAt}
+        gravitusMode={gravitusMode}
+        onChangeGravitusMode={(next) => {
+          setGravitusMode(next);
+          try {
+            localStorage.setItem('impluvium-gravitus-mode-v1', next);
+          } catch {
+            // ignore
+          }
+        }}
+        gravitusStats={{
+          noteCount: notes.length,
+          systemCount: gravitusIndex.systems.length,
+          lastEvaluatedAt: null,
+        }}
+        onExportGravitusVault={() => {
+          const exportedNotes = notes.map((qn) => {
+            const idx = gravitusIndex.notes.find((i) => i.id === qn.id);
+            const ts = Date.parse(qn.updatedAt || '') || Date.now();
+            return {
+              id: qn.id,
+              title: qn.title,
+              body: qn.body,
+              system: idx?.system ?? 'inbox',
+              tags: idx?.tags ?? [],
+              createdAt: idx?.createdAt ?? ts,
+              updatedAt: ts,
+              lastUsedAt: idx?.lastUsedAt ?? ts,
+              accessScore: idx?.accessScore ?? 0,
+            };
+          });
+          const files = exportVaultAsMarkdownFiles(exportedNotes, gravitusIndex.systems, {});
+          const zipBytes = buildStoredZip(files);
+          const blob = new Blob([zipBytes.buffer as ArrayBuffer], { type: 'application/zip' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `gravitus-vault-${new Date().toISOString().slice(0, 10)}.zip`;
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast(`Vault exportado (${files.length} notas em .zip).`);
+        }}
+        onImportGravitusFiles={(fileList) => {
+          void (async () => {
+            const entries: Array<{ path: string; content: string }> = [];
+            for (const f of Array.from(fileList)) {
+              const content = await f.text();
+              entries.push({ path: f.webkitRelativePath || f.name, content });
+            }
+            const existing = notes.map((qn) => ({
+              id: qn.id,
+              title: qn.title,
+              body: qn.body,
+              system: gravitusIndex.notes.find((i) => i.id === qn.id)?.system ?? 'inbox',
+              tags: gravitusIndex.notes.find((i) => i.id === qn.id)?.tags ?? [],
+              createdAt: Date.parse(qn.updatedAt || '') || Date.now(),
+              updatedAt: Date.parse(qn.updatedAt || '') || Date.now(),
+              lastUsedAt: Date.parse(qn.updatedAt || '') || Date.now(),
+              accessScore: 0,
+            }));
+            const report = importMarkdownEntries(entries, existing, gravitusIndex.systems);
+            if (report.notesToAdd.length > 0 || report.notesToUpdate.length > 0) {
+              setNotes((prev) => {
+                const updMap = new Map(report.notesToUpdate.map((u) => [u.id, u]));
+                const updatedPrev = prev.map((p) => {
+                  const u = updMap.get(p.id);
+                  return u
+                    ? { ...p, title: u.title, body: u.body, updatedAt: new Date(u.updatedAt).toISOString() }
+                    : p;
+                });
+                const added = report.notesToAdd.map((n) => ({
+                  id: n.id,
+                  title: n.title,
+                  body: n.body,
+                  updatedAt: new Date(n.updatedAt).toISOString(),
+                }));
+                return [...added, ...updatedPrev];
+              });
+            }
+            showToast(
+              `Importação: ${report.created} criada(s), ${report.updated} atualizada(s), ${report.ignored} ignorada(s).`,
+            );
+          })();
+        }}
+        onRecalculateGravitus={() => {
+          showToast('Avaliação do Gravitus solicitada.');
+        }}
+        googleAccounts={googleAccounts}
+        onConnectGoogleAccount={() => handleConnectGoogleAccount()}
+        onRemoveGoogleAccount={handleRemoveGoogleAccount}
+        migratedFromSupabase={migratedFromSupabase}
+        onExportCloudData={(includeCredentials) => {
+          const safeSettings = includeCredentials
+            ? settings
+            : {
+                googleClientId: settings.googleClientId,
+                pluggyClientId: settings.pluggyClientId ? '***MASKED***' : '',
+                pluggyClientSecret: settings.pluggyClientSecret ? '***MASKED***' : '',
+              };
+          const exportPayload = {
+            exportedAt: new Date().toISOString(),
+            credentialsIncluded: includeCredentials,
+            ratio: { filters, labels, categories, priorityPrefs: modulePrefs.priority },
+            tasks,
+            notes,
+            alarms,
+            focus: modulePrefs.focus ?? {},
+            finance: { connections: openFinanceConnections, ignoredTxIds: financeIgnoredTxIds },
+            mood: moodSyncState,
+            settings: { theme, modulePrefs, settings: safeSettings },
+          };
+          const blob = new Blob([JSON.stringify(exportPayload, null, 2)], {
+            type: 'application/json',
+          });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `impluvium-backup-${new Date().toISOString().slice(0, 10)}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+        }}
+        onDeleteCloudData={async () => {
+          if (!dataAccount) return;
+          setDriveCloudStatus('syncing');
+          await deleteAllAppDataFiles(dataAccount);
+          setDriveCloudStatus('idle');
+          showToast('Dados ocultos no Google Drive removidos.');
+        }}
+        onDeleteSupabaseCopy={async () => {
+          const uid = session?.user?.id;
+          if (!uid) return;
+          await deleteUserContentFromSupabase(uid);
+          if (dataAccount) {
+            await writeDomainFile<DriveManifest>(dataAccount, 'manifest.json', {
+              v: 1,
+              migratedFromSupabase: false,
+              migratedLegacyWorkspace: true,
+              updatedAt: Date.now(),
+            });
+          }
+          setMigratedFromSupabase(false);
+          showToast('Cópia antiga removida do servidor Supabase.');
+        }}
         onSyncNow={() => {
           const uid = session?.user?.id;
           if (!uid) return;
@@ -1913,9 +2706,6 @@ export default function App() {
         task={editingTask}
         labels={labels}
         categories={categories}
-        todoistToken={settings.todoistToken}
-        userName={userDisplayName}
-        userAvatarUrl={userAvatarUrl}
         onClose={() => setEditingTask(null)}
         onSave={handleSaveTaskDetails}
         onDelete={handleDeleteTask}
@@ -1930,6 +2720,6 @@ export default function App() {
           {toast.text}
         </div>
       )}
-    </div>
+    </>
   );
 }

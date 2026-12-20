@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { CalendarPlus, X } from 'lucide-react';
-import { useModalDialog } from '../hooks/useModalDialog';
+import { useEffect, useState } from 'react';
+import { Button, Input } from '@heroui/react';
+import { CalendarPlus } from 'lucide-react';
 import type { PriorityTask } from '../lib/priority';
+import { ResponsiveModal } from './dialogs/ResponsiveModal';
+import { cn } from '../lib/utils';
 
 interface ScheduleDialogProps {
   task: PriorityTask | null;
@@ -19,8 +21,9 @@ function defaultLocalDatetime(existing?: string): string {
   return local.toISOString().slice(0, 16);
 }
 
+const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120] as const;
+
 export function ScheduleDialog({ task, onClose, onConfirmSchedule }: ScheduleDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const [dateTime, setDateTime] = useState('');
   const [duration, setDuration] = useState(45);
   const [submitting, setSubmitting] = useState(false);
@@ -32,83 +35,85 @@ export function ScheduleDialog({ task, onClose, onConfirmSchedule }: ScheduleDia
     }
   }, [task]);
 
-  useModalDialog(dialogRef, Boolean(task), onClose);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!task) return;
     setSubmitting(true);
     try {
       await onConfirmSchedule(task, dateTime, duration);
-      dialogRef.current?.close();
+      onClose();
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <dialog ref={dialogRef} closedby="any" aria-labelledby="schedule-dialog-title">
-      <form className="dialog-inner" onSubmit={handleSubmit}>
-        <div className="dialog-header">
-          <h1 id="schedule-dialog-title">Agendar no Google Calendar</h1>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => dialogRef.current?.close()}
-            aria-label="Fechar"
+    <ResponsiveModal
+      isOpen={Boolean(task)}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title="Agendar no Google Calendar"
+      size="sm"
+      footer={
+        <div className="flex w-full justify-end gap-2">
+          <Button type="button" variant="secondary" onPress={onClose} className="rounded-xl">
+            Cancelar
+          </Button>
+          <Button
+            type="submit"
+            form="schedule-dialog-form"
+            variant="primary"
+            isPending={submitting}
+            isDisabled={submitting}
+            className="gap-1.5 rounded-xl font-semibold"
           >
-            <X size={18} />
-          </button>
+            <CalendarPlus size={16} />
+            <span>{submitting ? 'Agendando…' : 'Criar Evento'}</span>
+          </Button>
         </div>
+      }
+    >
+      {task && (
+        <form id="schedule-dialog-form" onSubmit={handleSubmit} className="space-y-4">
+          <p className="text-sm font-semibold text-foreground">{task.title}</p>
 
-        {task && (
-          <>
-            <p style={{ margin: 0, fontWeight: 600 }}>{task.title}</p>
+          <div className="space-y-1.5">
+            <label htmlFor="gcal-datetime" className="text-xs font-medium text-muted">
+              Data e Hora de Início
+            </label>
+            <Input
+              id="gcal-datetime"
+              type="datetime-local"
+              value={dateTime}
+              onChange={(e) => setDateTime(e.target.value)}
+              required
+              className="w-full"
+            />
+          </div>
 
-            <div className="field">
-              <label htmlFor="gcal-datetime">Data e Hora de Início</label>
-              <input
-                id="gcal-datetime"
-                type="datetime-local"
-                className="text-input"
-                value={dateTime}
-                onChange={(e) => setDateTime(e.target.value)}
-                required
-              />
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-muted">Duração (minutos)</span>
+            <div className="flex flex-wrap gap-1.5">
+              {DURATION_OPTIONS.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setDuration(m)}
+                  className={cn(
+                    'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                    duration === m
+                      ? 'border-accent bg-accent text-accent-foreground'
+                      : 'bg-surface-secondary text-foreground hover:bg-surface-tertiary'
+                  )}
+                >
+                  {m} min
+                </button>
+              ))}
             </div>
-
-            <div className="field">
-              <label htmlFor="gcal-duration">Duração (minutos)</label>
-              <div className="pill-group">
-                {[15, 30, 45, 60, 90, 120].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`btn btn-sm ${duration === m ? 'btn-primary' : ''}`}
-                    onClick={() => setDuration(m)}
-                  >
-                    {m} min
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="dialog-footer">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => dialogRef.current?.close()}
-              >
-                Cancelar
-              </button>
-              <button type="submit" className="btn btn-primary" disabled={submitting}>
-                <CalendarPlus size={16} />
-                {submitting ? 'Agendando...' : 'Criar Evento'}
-              </button>
-            </div>
-          </>
-        )}
-      </form>
-    </dialog>
+          </div>
+        </form>
+      )}
+    </ResponsiveModal>
   );
 }

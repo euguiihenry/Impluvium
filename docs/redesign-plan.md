@@ -1,0 +1,468 @@
+# Plano de Redesign — Impluvium (HeroUI v3 + Tailwind v4)
+
+> Documento vivo de arquitetura, inventário e checkpoints do redesign visual do Impluvium.
+> **Identidade preservada:** apenas a cor da marca (`#e4ad1c` claro, `#f2c44d` escuro, texto sobre a marca `#1a1506`).
+
+---
+
+## 1. Stack e Decisões do HeroUI v3
+
+Fonte: `node_modules/@heroui/styles/README.md`, `node_modules/@heroui/react/docs/guides/quick-start.md`, `node_modules/@heroui/react/docs/guides/dark-mode.md`.
+
+### Ordem de importação CSS
+No arquivo CSS principal (`src/styles/app.css`, futuro `src/styles/index.css`):
+```css
+@import "tailwindcss";
+@import "@heroui/styles";
+```
+> **Regra:** `@import "tailwindcss";` **sempre** vem antes de `@import "@heroui/styles";`.
+
+### Tematização e Tokens da Marca
+HeroUI v3 usa variáveis CSS nativas (sem necessidade de `HeroUIProvider`):
+- **Modo claro (`:root`):**
+  - `--accent: #e4ad1c;`
+  - `--accent-foreground: #1a1506;`
+  - `--focus: #e4ad1c;`
+- **Modo escuro (`.dark` ou `[data-theme="dark"]`):**
+  - `--accent: #f2c44d;`
+  - `--accent-foreground: #1a1506;`
+  - `--focus: #f2c44d;`
+- **Tokens base do HeroUI v3 (`node_modules/@heroui/styles/dist/themes/default/variables.css`):** `--background`, `--foreground`, `--surface`, `--surface-foreground`, `--surface-secondary`, `--surface-tertiary`, `--overlay`, `--overlay-foreground`, `--muted`, `--default`, `--border`, `--separator`, `--field-background`, `--field-foreground`, `--field-placeholder`, `--field-border`, `--success`, `--warning`, `--danger`, `--radius`, `--field-radius`, `--surface-shadow`, `--overlay-shadow`, `--field-shadow`, `--segment`, `--backdrop`. (Nota: o arquivo de variáveis fica em `dist/themes/default/variables.css`, dentro de `@layer base`, usando `.dark, [data-theme="dark"]` e `.light, [data-theme="light"]`).
+
+### Ativação do Dark Mode
+HeroUI v3 é **CSS-driven** (sem provider): responde automaticamente à classe `.dark` ou atributo `[data-theme="dark"]` no elemento `<html>`, com `bg-background text-foreground` no shell.
+
+### Componentes Disponíveis (`@heroui/react@3.2.9`) e Padrão de Composição v3
+Todos os componentes v3 usam **React Aria** (`onPress` em vez de `onClick` nos botões/triggers, `isOpen`/`onOpenChange` em overlays) e **composição composta**:
+- **Layout / Superfície:** `Card` (`Card.Header`, `Card.Title`, `Card.Description`, `Card.Content`, `Card.Footer`), `Surface`, `Separator`, `ScrollShadow`, `Accordion`, `Disclosure`
+- **Overlays:** `Modal` (`Modal.Backdrop`, `Modal.Container`, `Modal.Dialog`, `Modal.Header`, `Modal.Heading`, `Modal.Body`, `Modal.Footer`, `Modal.CloseTrigger`), `Drawer` (`Drawer.Backdrop`, `Drawer.Content`, ...), `AlertDialog`, `Popover`, `Tooltip`, `Dropdown` (`Dropdown.Trigger`, `Dropdown.Popover`, `Dropdown.Menu`, `Dropdown.Item`)
+- **Navegação / Seleção:** `Tabs` (`Tabs.List`, `Tabs.Tab`, `Tabs.Indicator`, `Tabs.Panel`), `Select`, `ComboBox`, `ListBox`, `Breadcrumbs`, `Pagination`
+- **Inputs / Formulários:** `Button`, `ButtonGroup`, `CloseButton`, `ToggleButton`, `ToggleButtonGroup`, `TextField`, `Input`, `InputGroup`, `TextArea`, `SearchField`, `NumberField`, `DateField`, `DatePicker`, `DateRangePicker`, `TimeField`, `Checkbox`, `CheckboxGroup`, `RadioGroup`, `Switch`, `Slider`, `Form`, `Fieldset`, `Label`, `Description`, `FieldError`
+- **Feedback / Dados:** `Chip`, `Badge`, `Avatar`, `AvatarGroup`, `Alert`, `Toast`, `Spinner`, `Skeleton`, `ProgressBar`, `ProgressCircle`, `Meter`, `Table`, `Kbd`, `Link`
+
+---
+
+## 2. Inventário do Legado
+
+### (a) Famílias de classes em `src/styles/app.css`
+- **Total:** `9.271` linhas | `801` classes únicas.
+- **Principais prefixos:**
+  - `cal-*` (`137` classes) — `CalendarModule.tsx`, `MonthView.tsx`, `QuickEventPopover.tsx`
+  - `mood-*` (`99` classes) — `MoodModule.tsx`, `EmotionWheel.tsx`
+  - `finance-*` (`90` classes) — `FinanceModule.tsx`
+  - `skiff-*` (`60` classes) — `MailModule.tsx`
+  - `task-*` (`48` classes) — `PriorityModule.tsx`, `TaskDetailDialog.tsx`
+  - `hub-*` (`46` classes) — `App.tsx` (casca: navbar, rail, viewport)
+  - `apple-*` (`46` classes) — `ClockModule.tsx`
+  - `schedule-*` (`33` classes) — `DaySchedule.tsx`
+  - `sched-*` (`29` classes) — `SchedulePicker.tsx`, `ScheduleDialog.tsx`
+  - `home-*` (`27` classes) — `HubDashboard.tsx`
+  - `login-*` (`20` classes) — `LoginScreen.tsx`
+  - `sidebar-*` (`15` classes) — `PriorityModule.tsx`, `App.tsx`
+  - `quick-*` (`11` classes) + `qa-*` (`9`) — `QuickAddDialog.tsx`
+  - `mini-*` (`8`), `legal-*` (`8`), `create-*` (`7`), `event-*` (`7`), `notes-*` (`7`), `tier-*` (`5`), `dialog-*` (`5`), `location-*` (`5`), `page-*` (`4`), `composer-*` (`4`), `notion-*` (`4`)
+
+### (b) Contagem de `style={{}}` inline por arquivo
+| Arquivo | Ocorrências |
+|---|---:|
+| `src/modules/finance/FinanceModule.tsx` | 37 |
+| `src/modules/priority/PriorityModule.tsx` | 34 |
+| `src/components/EventInspectorPanel.tsx` | 29 |
+| `src/components/EventDialog.tsx` | 23 |
+| `src/components/SettingsDialog.tsx` | 19 |
+| `src/modules/calendar/CalendarModule.tsx` | 16 |
+| `src/components/TaskDetailDialog.tsx` | 11 |
+| `src/components/SchedulePicker.tsx` | 10 |
+| `src/modules/clock/ClockModule.tsx` | 10 |
+| `src/modules/mood/MoodModule.tsx` | 9 |
+| `src/components/DaySchedule.tsx` | 6 |
+| `src/components/EmotionWheel.tsx` | 6 |
+| `src/modules/mail/MailModule.tsx` | 6 |
+| `src/components/CategoryDialog.tsx` | 5 |
+| `src/components/QuickAddDialog.tsx` | 5 |
+| `src/modules/hub/HubDashboard.tsx` | 5 |
+| `src/components/FilterDialog.tsx` | 3 |
+| `src/components/LoginScreen.tsx` | 3 |
+| `src/main.tsx` | 3 |
+| `src/modules/focus/FocusModule.tsx` | 3 |
+| `src/App.tsx` | 2 |
+| `src/components/LabelDialog.tsx` | 2 |
+| `src/modules/calendar/MonthView.tsx` | 2 |
+| `src/components/ImpluviumLogo.tsx` | 1 |
+| `src/components/ScheduleDialog.tsx` | 1 |
+| `src/modules/calendar/QuickEventPopover.tsx` | 1 |
+
+### (c) Usos de `src/components/ui/*` (Shadcn — a remover na limpeza)
+- `src/components/ui/dialog.tsx:5` → `Button`
+- `src/modules/calendar/CalendarModule.tsx:28` → `Button`
+- `src/modules/hub/HubDashboard.tsx:30` → `Button`
+- `src/modules/notes/NotesModule.tsx:4` → `Button`
+- `src/modules/priority/PriorityModule.tsx:39` → `Button`
+
+### (d) Estrutura da Casca em `src/App.tsx`
+- **Banners de estado:** `googleReconnectRequired` (`L362`, render `L1744`), `cloudStatus === 'setup-needed'` (`L436`, render `L1770`)
+- **Navbar superior (`.hub-navbar`):** `L1587-L1665` (botão menu mobile, marca `ImpluviumLogo`, usuário, toggle de tema, relógio em tempo real, logout)
+- **Rail / Sidebar lateral:** `L1667-L1742` (navegação entre os 9 módulos, botão `+` de criação rápida, configurações)
+- **Viewport principal (`.hub-viewport`):** `L1743-L2010` (renderiza o módulo ativo)
+- **Modais globais:**
+  - Modal de escolha (`Nova Tarefa` / `Novo Evento`): `L2014-L2070`
+  - `QuickAddDialog`: `L2072`
+  - `EventDialog`: `L2084`
+  - `SettingsDialog`: `L2093`
+  - `FilterDialog`: `L2129`
+  - `LabelDialog`: `L2141`
+  - `CategoryDialog`: `L2151`
+  - `TaskDetailDialog`: `L2162`
+
+---
+
+## 3. Mapa "Componente Atual → HeroUI v3"
+
+| Atual (Legado / Shadcn) | HeroUI v3 |
+|---|---|
+| `.btn`, `.btn-primary`, `.icon-btn`, Shadcn `Button` | `Button` (`variant="primary" \| "secondary" \| "ghost" \| "danger"`, `isIconOnly`) |
+| `.home-allday-card`, `.finance-card`, `.mood-card`, `.clock-card`, `.focus-card` | `Card` (`Card.Header`, `Card.Content`, `Card.Footer`) |
+| `.modal-card`, `.dialog-card`, `.create-choice-modal` | `Modal` (`Modal.Backdrop`, `Modal.Container`, `Modal.Dialog`) |
+| Painéis laterais mobile / inspetores | `Drawer` / `Sheet` |
+| Abas segmentadas (`.apple-segmented`, `.mood-subtabs`) | `Tabs` (`Tabs.List`, `Tabs.Tab`, `Tabs.Indicator`, `Tabs.Panel`) |
+| `<select>` nativo | `Select` (`Select.Trigger`, `Select.Popover`, `ListBox`) |
+| `<input>` / `<textarea>` | `TextField` + `Input` / `TextArea` / `SearchField` |
+| `.notion-toggle-switch` | `Switch` |
+| Badges / pills de status / prioridade | `Chip` / `Badge` |
+| `.cloud-sync-banner` | `Alert` (`Alert.Indicator`, `Alert.Content`, `Alert.Title`) |
+| Toasts | `Toast` |
+| Avatares (`AvatarImg`) | `Avatar` |
+| Dicas de atalho (`T`, `D`, `W`, `M`, `C`, `Q`) | `Kbd` |
+| Divisórias | `Separator` |
+| Estados de carregamento | `Skeleton` / `Spinner` |
+| Barras de progresso (Foco / Finanças) | `ProgressBar` |
+
+---
+
+## 4. Ordem de Migração e Estimativa
+
+| Ordem | Alvo | Tamanho | Risco |
+|---:|---|---|---|
+| 1 | Fundação (`app.css` + `@heroui/styles` + tokens `#e4ad1c`/`#f2c44d` + dark mode + Geist) | Pequeno | Baixo |
+| 2 | Shell (`App.tsx`: navbar, rail/sidebar, banners `Alert`, modal de escolha, `LoginScreen`) | Médio | Médio |
+| 3 | Hub (`HubDashboard.tsx` + `DaySchedule.tsx` + `EventDetailCard.tsx`) | Médio | Médio |
+| 4 | UI Compartilhada (`SettingsDialog`, `QuickAddDialog`, `EventDialog`, `TaskDetailDialog`, `Filter/Label/Category/ScheduleDialog`, `SchedulePicker`) | Grande | Médio |
+| 5 | `NotesModule` + `FocusModule` | Pequeno | Baixo |
+| 6 | `ClockModule` | Médio | Baixo |
+| 7 | `PriorityModule` | Grande | Médio |
+| 8 | `MailModule` | Grande | Médio |
+| 9 | `MoodModule` + `EmotionWheel` | Grande | Médio |
+| 10 | `CalendarModule` + `MonthView` + `QuickEventPopover` + `EventInspectorPanel` | Muito Grande | Alto |
+| 11 | `FinanceModule` | Muito Grande | Alto |
+| 12 | Limpeza (remover `src/components/ui/*`, dependências shadcn/radix não usadas e CSS legado de `app.css`) | Médio | Médio |
+
+---
+
+## 5. Checkpoints (1 por prompt)
+
+- [x] **01 — Fundação:** `@import "@heroui/styles"` após `@import "tailwindcss"`, tokens `--accent` (`#e4ad1c` / `#f2c44d` / `#1a1506`), neutros quentes, dark mode unificado (`dark` + `data-theme="dark"` + `public/theme-init.js`), Geist font, `src/lib/utils.ts` (`clsx` + `tailwind-merge`), `ErrorBoundary` migrado e `LEGACY BRIDGE` em `src/styles/app.css`.
+  - *Decisões:* `--background` claro `#faf8f4` / escuro `#171411`, `--surface` `#ffffff` / `#201c17`, `--surface-secondary` `#f3efe7` / `#28231d`, `--surface-tertiary` `#ebe5d9` / `#312b24`, `--overlay` `#ffffff` / `#26211b`, `--radius: 0.75rem`, `--field-radius: 0.875rem`, `--warning: #d96b1f` / `#ee7d2d`, fonte `Geist Variable`.
+  - *Nota de testes:* `npm test` apresentou 2 falhas pré-existentes em `tests/priority.test.ts` (confirmadas via `git stash` como pré-existentes, fora de escopo do redesign).
+- [x] **02 — Shell (`App.tsx` + `LoginScreen`):** casca extraída para `src/components/shell/` (`AppShell`, `Sidebar`, `TopBar`, `MobileNav`, `SyncBanners`, `CreateChoiceModal`, `CommandPalette`, `ThemeSwitcher`), `registry.ts` enriquecido com `group`/`icon`/`shortLabel`, `LoginScreen.tsx` redesenhado em 2 colunas e regras órfãs `.hub-shell`/`.hub-navbar*` removidas de `app.css`.
+  - *Decisões:* Sidebar desktop (`lg` ≥ 1024px) recolhível (`264px` expandida / `72px` compacta, chave `impluvium-sidebar-collapsed-v1`); MobileNav fixa (< 1024px) com 4 destinos principais + botão central "Criar" + Drawer "Mais" (`>= 44px` e `safe-area-inset-bottom`); atalhos `Q` e `Ctrl/Cmd+K`; `.create-choice-backdrop` e `.create-choice-head` mantidos em `app.css` por ainda serem usados em `ClockModule.tsx`.
+  - *Componentes HeroUI v3 usados:* `Button`, `Chip`, `Dropdown`, `Avatar`, `Kbd`, `Tooltip`, `Drawer`, `Modal`, `SearchField`, `ListBox`, `Alert`, `Card`, `TextField`, `Input`, `Label`, `Description`, `Separator`, `Link`, `Spinner`.
+- [x] **03 — Hub:** `HubDashboard` reescrito do zero em grid bento responsivo (`max-w-[1200px]`, 1 col mobile → 12 cols `lg`) com subcomponentes (`HubHeader`, `NowCard`, `PriorityList`, `AllDayList`, `QuickNotes`, `ModulePulse`); `DaySchedule` e `EventDetailCard` migrados para HeroUI v3 + Tailwind v4 puro.
+  - *Tabela Passo 1 (dado → fonte → disponível sem custo?):*
+    - Tarefas Ratio (`tasks`, `categories`, `handleToggleComplete`) → `App.tsx` / `usePriorityStore` → **Sim**
+    - Notas rápidas (`notes`) → `App.tsx` / `usePriorityStore` → **Sim**
+    - Alarmes (`alarms`) → `App.tsx` / `loadAlarmsFromStorage` → **Sim**
+    - Humor de hoje (`loadMoodEntries`) → `localStorage` (`impluvium-mood-entries-v1`) → **Sim**
+    - Eventos / contas Google (`googleAccounts`, `DaySchedule`, `listCalendarEventsForRange` com cache) → `App.tsx` / `googleCalendar.ts` → **Sim**
+    - Sessão de foco ativa → estado interno de `FocusModule` apenas → **Não** (omitido do Hub)
+  - *Decisões:* Escala de prioridade no `PriorityList`: alta (`>= 7`) = `danger`, média (`4–6`) = `warning` (laranja-âmbar), baixa (`<= 3`) = `success`, fixo = `surface-tertiary`. `schedule-now-line` e `schedule-now-dot` mantidos em `app.css` por ainda serem usados em `CalendarModule.tsx` (removidos no checkpoint 10). Removidas 400 linhas órfãs da casca + 534 linhas órfãs `home-*`/`schedule-*` de `app.css`.
+  - *Componentes HeroUI v3 usados:* `Card`, `Button`, `Chip`, `Checkbox`, `Kbd`, `Drawer`, `Spinner`.
+- [x] **04 — UI Compartilhada:**
+  - [x] **04 Parte A:** `src/hooks/useIsMobile.ts` (`(max-width: 767px)`), `src/components/dialogs/` (`ResponsiveModal`, `ConfirmDialog`, `FormSection`, `FieldRow`); migrados `QuickAddDialog`, `EventDialog`, `TaskDetailDialog`. Removidas 182 linhas órfãs (`.quick-add*`, `.event-meet*`, `.location-suggestion*`) de `app.css`.
+    - *Decisões:* `ResponsiveModal` com `size` (`sm`/`md`/`lg`/`xl`), `desktopPlacement` (`center` | `right` 480px para `TaskDetailDialog`), `mobileVariant` (`sheet` | `full` 94dvh); `<input type="date" | "datetime-local">` mantido estilizado no `EventDialog` para preservar 100% os contratos `startLocal`/`endLocal`. `.qa-chip-btn`/`.qa-num-btn` (usados em `SchedulePicker.tsx`) e `.task-detail-select` (usado em `FinanceModule.tsx`) mantidos por enquanto.
+  - [x] **04 Parte B:** Migrados `SchedulePicker` (Popover no desktop / Drawer bottom-sheet no mobile, sem `.sched-*`/`.qa-*`), `ScheduleDialog` (`ResponsiveModal` `sm`), `SettingsDialog` (`ResponsiveModal` `xl` em 2 colunas com toggle de senha, `ConfirmDialog` para desconectar conta Google), `CategoryDialog`, `LabelDialog`, `FilterDialog` (swatches acessíveis `role="radiogroup"` via `--c`), `LegalPages` (`Card` + tipografia confortável), `AvatarImg` (`--sz`) e `ImpluviumLogo` (zero `style={{}}`).
+    - *Limpeza:* Removido `src/hooks/useModalDialog.ts` (0 usos); removidos de `src/components/ui/`: `badge`, `card`, `dialog`, `input`, `select`, `separator`, `tabs`, `tooltip`. **Resta apenas** `src/components/ui/button.tsx` (importado por `CalendarModule`, `NotesModule`, `PriorityModule`). Removidas regras órfãs `.sched-*`, `.qa-*`, `.legal-*` de `app.css`.
+- [ ] **05 — Notes & Focus:** `NotesModule`, `FocusModule`.
+- [ ] **06 — Clock:** `ClockModule`.
+- [ ] **07 — Priority (Ratio):** `PriorityModule`.
+- [ ] **08 — Mail:** `MailModule`.
+- [ ] **09 — Mood:** `MoodModule` + `EmotionWheel`.
+- [ ] **10 — Calendar:** `CalendarModule`, `MonthView`, `QuickEventPopover`, `EventInspectorPanel`.
+- [ ] **11 — Finance:** `FinanceModule`.
+- [ ] **12 — Limpeza:** remover `src/components/ui/*`, pacotes shadcn não utilizados e regras legadas de `src/styles/app.css`.
+
+
+---
+
+## 6. Auditoria de Dados — Checkpoint 05 (Drive `appDataFolder`)
+
+### (a) Tabela de Dados Atuais
+| Dado | Onde vive hoje (`localStorage` / Supabase) | Tipo | Tem `id` / `updatedAt`? |
+|---|---|---|---|
+| Tarefas do Ratio | `localStorage` (`TASKS_STORAGE_KEY`) | `PriorityTask[]` | Sim (`id`, `createdAt`, `updatedAt` opcional) |
+| Filtros do Ratio | `localStorage` (`FILTERS_STORAGE_KEY`) + `ratio_filters` (Supabase) | `PriorityFilter[]` | Tem `id`; falta `updatedAt` |
+| Labels do Ratio | `localStorage` (`LABELS_STORAGE_KEY`) + `user_preferences.labels` (Supabase) | `TaskLabel[]` | Tem `id`; falta `updatedAt` |
+| Categorias do Ratio | `localStorage` (`CATEGORIES_STORAGE_KEY`) + `user_preferences.categories` (Supabase) | `UserCategory[]` | Tem `id`; falta `updatedAt` |
+| Preferências do Ratio (`sortPrefs` / visibilidade) | `localStorage` (`impluvium-ratio-prefs-v1`) + `user_preferences.module_prefs` | `Record<string, unknown>` | Não |
+| Notas rápidas | `localStorage` (`NOTES_STORAGE_KEY`) + `quick_notes` (Supabase) | `QuickNote[]` | Sim (`id`, `updatedAt`) |
+| Foco (`modulePrefs.focus` / preset / tarefa) | `localStorage` (`impluvium-focus-prefs-v1`) + `user_preferences.module_prefs` | Objeto simples | Não |
+| Alarmes / Volume | `localStorage` (`ALARMS_STORAGE_KEY`, `ALARM_VOLUME_KEY`) | `AlarmItem[]` + `number` | `AlarmItem` tem `id`; falta `updatedAt` |
+| Finanças (conexões Open Finance, `ignoredTxIds`) | `localStorage` (`impluvium-finance-ignored-tx-v1`) + `open_finance_connections` (Supabase) | `OpenFinanceConnection[]` + `string[]` | Conexões têm `id`, `updatedAt` |
+| Credenciais Pluggy / Todoist (`settings`) | `user_preferences` (Supabase) — nunca em `localStorage` | `AppSettings` | Não |
+| Humor (entradas, hábitos, config relatório) | `localStorage` (`impluvium-mood-entries-v1`, `impluvium-mood-report-cfg-v1`) | `MoodEntry[]`, `MoodReportConfig` | `MoodEntry` tem `id`, `createdAt` |
+| Tema e Módulo ativo | `localStorage` (`calc-prioridade-color-scheme`, `impluvium-active-module-v1`) + `user_preferences.theme` | `'system' \| 'light' \| 'dark'`, `ModuleId` | Não |
+
+### (b) Conta Google Principal e Token do Drive
+- **Criação:** no login Supabase (`signInWithGoogleViaSupabase`), `session.provider_token` e `session.provider_refresh_token` alimentam `buildGoogleAccountFromToken` em `App.tsx`. Contas secundárias podem ser adicionadas via fluxo GIS (`connectGoogleAccount`).
+- **Token atual do Drive:** `App.tsx` usa `getValidGoogleAccessToken(googleAccounts[0])` (`src/lib/googleCalendar.ts`), que retorna o `accessToken` se `expiresAt - Date.now() > 60_000` ou renova silenciosamente via `/api/google-auth` (`action: 'refresh'`) usando `inFlightRefreshes` (singleton).
+
+### (c) Bug de Corrida Atual em `App.tsx` (~L848-901)
+- `driveAppDataLoadedRef.current = primaryAcc.id` é marcado **sincronamente antes** da Promise de `loadFromDriveAppData` resolver.
+- Se `notes`/`alarms`/`filters`/`labels`/`categories` mudarem antes do pull terminar (ou se o pull falhar por rede/401), o efeito de `saveToDriveAppData` (debounce 1.5s) vê `driveAppDataLoadedRef.current === primaryAcc.id` e **sobrescreve o arquivo remoto inteiro sem merge**, causando potencial perda de dados entre dispositivos.
+
+### (d) Checkpoint 05 — Motor de Sincronização (`src/lib/cloud/`) — Concluído
+- **Arquivos no `appDataFolder`:** `manifest.json`, `ratio.json`, `notes.json`, `focus.json`, `alarms.json`, `finance.json`, `mood.json`, `settings.json`. Envelope padrão: `{ v: 1, updatedAt, deviceId, data }`.
+- **API do motor:**
+  - `getDataAccount(accounts, sessionEmail)`: seleciona a conta Google da sessão Supabase (ou `accounts[0]`).
+  - `useDriveDomain({ domain, account, enabled, state, setState, merge })`: pull inicial antes de marcar `ready`, push com debounce de 2s ignorando hash igual, flush em `visibilitychange=hidden`/`pagehide`, pull em `focus`/`online`/60s.
+  - `useCloudStatus()`: estado global `'idle' | 'syncing' | 'synced' | 'offline' | 'error' | 'needs-reauth'` + `domainSyncTimes` + `triggerSyncNow()`.
+- **Checklist manual de validação:**
+  - [ ] Login novo com escopos `drive.appdata` e `tasks` → cria `manifest.json` e arquivos por domínio.
+  - [ ] Login existente sem escopo → HTTP 403 `insufficientPermissions` ativa banner `needs-reauth` com texto de permissão e botão Reconectar.
+  - [ ] Dois dispositivos editando notas → merge por `updatedAt` preserva edições de ambos.
+  - [ ] Offline → Online → alterações em `localStorage` são enviadas ao reconectar.
+  - [ ] Configurações → "Apagar meus dados na nuvem" / "Remover cópia antiga do servidor" funcionam via `ConfirmDialog`.
+
+### (e) Correções de Qualidade do Checkpoint 05 — Concluído
+- **Reatividade dos domínios (`mood.json`, `finance.json`, `focus.json`):**
+  - *Auditoria:* `moodData.ts` e `FinanceModule.tsx` gravavam direto em `localStorage` sem avisar `App.tsx`, e pulls remotos não atualizavam o estado local sem reload. `FocusModule.tsx` já chamava `onPrefsChange`.
+  - *Solução:* ponte mínima de eventos `impluvium:local-data-changed` e `impluvium:remote-data-applied` (`detail: { domain }`) entre `useDriveDomain`, `moodData.ts` (flag `emitEvent = false` em writes vindos do remoto), `FinanceModule.tsx` (`ignoredTxIds` agora incluído em `finance.json`), `MoodModule.tsx` e `App.tsx`.
+- **Exportação segura:** `"Exportar meus dados (JSON)"` mascara `todoistToken`, `pluggyClientId` e `pluggyClientSecret` por padrão (`***MASKED***`), com `Switch` `"Incluir credenciais no arquivo exportado"` desligado por padrão.
+- **Erros de API distintos:** `GoogleApiDisabledError` (HTTP 403 `accessNotConfigured`/`SERVICE_DISABLED`) → estado `'error'` com nome da API em pt-BR (sem pedir reconexão); `GoogleInsufficientScopeError` / 401 persistente → `'needs-reauth'`.
+- **Testes:** adicionado teste de `canPushDomain` em `tests/driveMerge.test.ts`. As 2 falhas antigas em `tests/priority.test.ts` eram testes desatualizados (todos os retornos de `parseTaskInput` retornam `detectedInpSubtype: null` e `preset-fixed` não existe mais em `DEFAULT_PRIORITY_FILTERS`); ambos os testes foram atualizados sem alterar a lógica de negócio.
+
+
+---
+
+## 7. Auditoria de Dados — Checkpoint 06 (Google Tasks & Remoção do Todoist)
+
+### (a) Usos de Todoist encontrados
+- `src/lib/todoist.ts` (módulo inteiro — a remover).
+- `src/App.tsx`: `syncWithTodoist`, `handleCreateTask`, `handleToggleComplete`, `handleDeleteTask`, `handleSaveTaskDetails`, labels/subtarefas Todoist, `todoistToken`/`todoistProjectId`.
+- `src/hooks/usePriorityStore.ts`: `DEFAULT_SETTINGS.todoistToken`, `todoistProjectId`.
+- `src/components/SettingsDialog.tsx`: seção "Integração Todoist (Ratio)" e prop `onSyncTodoist`.
+- `src/components/TaskDetailDialog.tsx`: comentários Todoist (`fetchTodoistComments`/`createTodoistComment`/`deleteTodoistComment`), `todoistToken`, `toLocalScheduleString`.
+- `src/components/LabelDialog.tsx`, `src/components/LoginScreen.tsx`, `src/modules/registry.ts`, `src/modules/priority/PriorityModule.tsx`: rótulos/imports (`toLocalScheduleString`).
+- `src/lib/priority.ts`: `todoistId`, `todoistProjectId`, `todoistPriority` (mantido internamente só se `priority.test.ts` precisar; removido de `PriorityTask`).
+- `vite.config.ts`: proxy `/api/todoist` (a remover; manter `/api/pluggy`).
+- `src/lib/supabaseSync.ts`: leitura legada `todoist_token`/`todoist_project_id` (mantida opcional só para compatibilidade de schema antigo).
+
+### (b) Mapeamento `PriorityTask` ↔ Google Tasks API
+| Campo `PriorityTask` | Google Tasks API | Observação |
+|---|---|---|
+| `title` | `title` | Direto |
+| `notes` | `notes` (texto livre) | Truncado se estourar 8.192 chars (meta sempre preservado) |
+| `scheduledAt` (data) | `due` (`YYYY-MM-DDT00:00:00.000Z`) | API ignora hora |
+| `completed` | `status` (`completed` / `needsAction`) + `completed` | Reabrir envia `status: 'needsAction', completed: null` |
+| `parent` (subtarefa) | `parent` | Apenas 1 nível |
+| `id` (`rid`), `scheduledAt` (hora), `durationMinutes`, `isRecurring`, `dueString`, `code`, `category`, `categoryId`, `scaleId`, `taskCount`, `labels`, `inpSubtype` | Bloco `[ratio:{...}]` no final de `notes` | Compacto; `rid` usado para deduplicação na migração |
+
+### (c) Limites da API Google Tasks
+- `notes`: máximo **8.192 caracteres**.
+- Subtarefas: apenas **1 nível** (`parent`).
+- `due`: ignora componente de hora (apenas data).
+
+### (d) Checkpoint 06 — Concluído
+- **Fonte da verdade no Google Tasks (`src/lib/googleTasks.ts` + `src/App.tsx`):**
+  - Paginação completa (`nextPageToken`), `completedMin` (90 dias), `updatedMin` e `showDeleted` para sync incremental.
+  - `updateGoogleTask` limpa `due` com `null` e reabre tarefa com `status: 'needsAction', completed: null`.
+  - Lista `"RT - Ratio Tasks"` na conta de dados (`getDataAccount(googleAccounts, session?.user?.email)`).
+  - Pull automático ao abrir, ao focar a janela e a cada 60s com aba visível (`document.visibilityState === 'visible'`).
+  - Atualização otimista com flag `pendingSync?: boolean` em `handleCreateTask`, `handleToggleComplete`, `handleDeleteTask` e `handleSaveTaskDetails`.
+  - Erro 403 de escopo insuficiente **não** abre popup: define `googleReconnectReason('scope')` e exibe o banner `needs-reauth`. Erro `SERVICE_DISABLED` / `accessNotConfigured` exibe aviso específico da API.
+  - Migração única: tarefas locais sem `googleTaskId` são deduplicadas por `rid` (depois por título normalizado) e vinculadas/criadas no Google Tasks sem perda de dados.
+- **Formato do meta `[ratio:{...}]`:**
+  - Salvo no final de `notes`: `{"rid","code","category","categoryId","scaleId","inpSubtype","labels","count","scheduledAt","durationMinutes","isRecurring","dueString"}`.
+  - Truncamento seguro no limite de 8.192 chars: trunca apenas o texto livre, **nunca** o bloco `[ratio:{...}]`. Leitura retrocompatível com tags antigas sem `rid`.
+- **Contrato de `googleTaskId`:**
+  - `PriorityTask.googleTaskId` (e `SubtaskItem.googleTaskId`) é o ID canônico para integrações futuras (ex.: módulo Tempo). O título é mantido como snapshot local.
+- **Remoção do Todoist:**
+  - Apagado `src/lib/todoist.ts` e removido proxy `/api/todoist` de `vite.config.ts` (`/api/pluggy` mantido).
+  - Removidos `syncWithTodoist`, `todoistToken`, `todoistProjectId`, `todoistId` de `App.tsx`, `usePriorityStore.ts`, `SettingsDialog.tsx` (substituído por cartão **"Google Tasks (Ratio)"**), `TaskDetailDialog.tsx`, `LabelDialog.tsx`, `LoginScreen.tsx`, `registry.ts` e `PriorityTask`.
+  - Etiquetas (`labels`) e categorias vivem exclusivamente no estado local / `ratio.json` (Drive `appDataFolder`) e nos metadados da tarefa.
+  - Remanescentes fora do escopo visual/schema: classe CSS `.todoist-check` (em `PriorityModule.tsx`, `TaskDetailDialog.tsx`, `app.css`), colunas legadas `todoist_token`/`todoist_project_id` em `src/lib/supabaseSync.ts` (apenas leitura de migração), e comentários/campo interno `todoistPriority` em `src/lib/priority.ts`.
+- **Testes automatizados (`tests/googleTasksMapping.test.ts`):**
+  - 6 testes novos (serializar/parse `RatioTaskMeta`, truncamento 8.192 chars preservando meta, tag legada sem `rid`, `toGoogleDueDate`, `priorityTaskToGoogleTaskPatch`, `googleTaskToPriorityTask`).
+- **Checklist manual pendente:**
+  - [ ] Criar tarefa com data, hora, duração e etiquetas e conferir no app Google Tasks.
+  - [ ] Concluir/reabrir tarefa no Google Tasks e confirmar atualização no Ratio (foco/60s).
+  - [ ] Criar subtarefa e confirmar vínculo `parent`.
+  - [ ] Criar/editar tarefa offline e verificar `pendingSync`.
+  - [ ] Testar conta antiga com tarefas locais sem `googleTaskId` e confirmar deduplicação na migração.
+
+---
+
+## 8. Checkpoint R1 — Refinamento do Design System (Concluído)
+
+### Regras de design (obrigatórias nos próximos checkpoints)
+Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) antes de migrar qualquer módulo futuro.
+
+### Contagens antes / depois (34 arquivos no escopo)
+| Métrica | Antes | Depois | Variação |
+|---|---:|---:|---:|
+| `rounded-3xl` | 12 | **0** | -100% |
+| `rounded-2xl` | 46 | **2** *(apenas Modal/Drawer)* | -95.7% |
+| `rounded-xl` | 91 | **89** | -2.2% |
+| `rounded-lg` | 11 | **70** | +536% |
+| `rounded-full` | 47 | **41** *(avatares, switch, bolinhas, pills ≤ 24px, FAB)* | -12.8% |
+| `border` | 74 | **28** *(controles/inputs/divisores)* | **-62.2%** |
+| `border-border` | 63 | **4** | **-93.7%** |
+| `border-field-border` | 0 | **11** *(inputs/selects)* | +11 |
+| `border-accent` | 20 | **11** | -45% |
+| `border-dashed` | 5 | **0** | -100% |
+| `bg-linear-*` | 4 | **0** | -100% |
+
+### Decisões de tokens (`src/styles/index.css`)
+- `--radius: 0.5rem` (8px), `--field-radius: 0.5rem` (8px).
+- Claro: `--background: #f6f3ed`, `--surface: #ffffff`, `--surface-secondary: #f1ede5`, `--border: #e8e2d7`, `--separator: #eeeae1`, `--field-border: #d9d1c2`, `--surface-shadow: 0 1px 2px rgba(35,31,26,0.04)`, `--field-shadow: none`.
+- Escuro: `--background: #14110e`, `--surface: #1f1b16`, `--surface-secondary: #28231d`, `--border: #2f2922`, `--separator: #2a241d`, `--field-border: #3f372e`, `--surface-shadow: 0 1px 2px rgba(0,0,0,0.28)`, `--field-shadow: none`.
+- Shell: Sidebar `240px` / `64px`, TopBar `56px`, container fluido `max-w-[1680px]`.
+- Hub: 1 col mobile → 2 cols `md` → 8/4 `lg` → 5/4/3 `xl`; `ModulePulse` com `auto-fit minmax(180px, 1fr)`; `NowCard` chapado `bg-accent/10`.
+- Dialogs: `sm` 420px, `md` 560px, `lg` 720px, `xl` 880px, Drawer lateral 520px.
+
+---
+
+## 9. Checkpoint 06 Revisado — Tarefas no Drive (`tasks.json`) + Espelho `RA - Ratio` (Concluído)
+
+### Auditoria (Passo 0)
+- **Escopos OAuth:** `https://www.googleapis.com/auth/calendar` já está presente em `src/lib/supabase.ts` e `src/lib/googleCalendar.ts` (cobre `calendars.insert`, `calendarList.list`, `calendarList.patch` e `events` CRUD/`syncToken`). O escopo `tasks` foi mantido temporariamente para permitir a migração única de leitura de usuários antigos (pendência: remover na limpeza final).
+- **Duração padrão e recorrência:** tarefas com hora sem `durationMinutes` usam `60` minutos. Recorrências simples (`todo dia`/`diária`, `toda semana`/`semanal`, `todo mês`/`mensal`) são mapeadas para `RRULE`; expressões complexas espelham apenas a próxima ocorrência.
+- **Pontos filtrados contra duplicidade:** `calendarBlocking.ts`, `alarms.ts` (`upsertCalendarEventAlarm`), `DaySchedule.tsx`, `HubDashboard.tsx` (`nextTimedEvent`), `CalendarModule.tsx` e `ClockModule.tsx` (já ignorava).
+
+### Arquitetura e Contrato Atualizado
+- **ID canônico:** `task.id` (`googleTaskId` e `pendingSync` removidos de `PriorityTask` / `SubtaskItem`).
+- **Armazenamento no Drive (`appDataFolder`):**
+  - `tasks.json` via `useDriveDomain` (envelope v1, merge por `updatedAt` com tombstones de 30 dias em `taskTombstones`).
+  - `tasks-premigration-backup.json`: gravado ANTES da importação única do Google Tasks.
+  - `tasks-archive-YYYY.json`: concluídas com > 90 dias (arquivamento automático no máximo 1x por semana, rastreado via `manifest.lastTasksArchiveAt`).
+- **Migração legada somente-leitura:** `src/lib/googleTasks.ts` foi removido e substituído por `src/lib/legacyGoogleTasksImport.ts` (sem nenhuma operação de escrita na Tasks API).
+- **Espelho `"RA - Ratio"` (`src/lib/ratioCalendarMirror.ts`):**
+  - Criação/reuso sem duplicata (reconcilia por menor ID se houver duplicata sem apagar o outro automaticamente) e cor `#e4ad1c` / `#1a1506` via `calendarList.patch?colorRgbFormat=true`.
+  - Debounce de `3s`, hash estável (`calendarSyncedHash`) para evitar reenvios, `reminders.useDefault: false`, `extendedProperties.private = { impluviumRid: task.id, impluviumKind: 'ratio-task' }`.
+  - Pull incremental com `syncToken` (foco + a cada 60s visível), ignorando eco pelo `updated` retornado. Falhas nunca bloqueiam o Ratio.
+- **UI & Textos:** `SettingsDialog` (seção **"Calendário RA - Ratio"** com Ressincronizar, Switch de espelhamento e Remover calendário), `LoginScreen`, `LegalPages`, `registry.ts` e `PriorityModule` atualizados. Exportação JSON agora inclui `tasks` (credenciais continuam mascaradas).
+
+### Checklist manual pendente
+- [ ] Conferir gravação de `tasks-premigration-backup.json` no appDataFolder na primeira carga após atualização.
+- [ ] Criar tarefa com data+hora e verificar criação no calendário `RA - Ratio` (cor `#e4ad1c`).
+- [ ] Mover/editar título do evento no Google Calendar e confirmar reflexo no Ratio (foco/60s).
+- [ ] Concluir tarefa e confirmar prefixo `"✓ "` + cor grafite; reabrir e confirmar retorno.
+- [ ] Desligar o Switch de espelhamento e confirmar que nenhuma escrita é feita no Calendar.
+- [ ] Apagar o calendário `RA - Ratio` no Google Calendar e confirmar recriação automática ao sincronizar.
+- [ ] Confirmar que eventos `RA - Ratio` não aparecem duplicados no Hub, Agenda, Calendário nem nos alarmes.
+
+### Pendências registradas
+- Remover o escopo `tasks` de `supabase.ts` e `googleCalendar.ts` na limpeza final (após migração dos usuários).
+- Confirmar na `CalendarModule` o selo visual `"gerenciado pelo Ratio"` na lista lateral de calendários caso ele esteja visível.
+- Aviso opcional de reconstrução de tarefas a partir de eventos `RA - Ratio` caso `tasks.json` esteja corrompido.
+- `SettingsDialog`: `"Remover calendário"` pode ser envolvido em `ConfirmDialog` dedicado (hoje aciona `handleRemoveRatioCalendar`).
+
+---
+
+## 10. Correções Pontuais do Hub (Concluído)
+1. **Grid sem buracos (`HubDashboard.tsx`):** `< md` 1 col → `md` 2 cols (`NowCard` e `Agenda` span-2, `PriorityList` e `QuickNotes` lado a lado) → `lg` 12 cols (`Agenda` 7 cols altura cheia | coluna direita 5 cols) → `xl+` 12 cols (`Agenda` 5 cols altura cheia | coluna direita 7 cols com `NowCard` largura dupla no topo + `PriorityList` e `AllDayList`/`QuickNotes` lado a lado abaixo).
+2. **Agenda (`DaySchedule.tsx`):** rolagem automática via `scrolledDayKeyRef` — hoje: `nowMinutes - 60`; outro dia: `blocks[0].startMinutes - 30` ou `07:00`. Linha vermelha de "agora" mantida. Container `flex-1 min-h-[380px] max-h-[560px]`.
+3. **Alturas e `ScrollShadow`:** `PriorityList` e `QuickNotes` usam `h-full` + `ScrollShadow` do HeroUI com rolagem interna, sem esticar a página nem deixar espaço morto.
+4. **Formatação pt-BR:** data do cabeçalho sem `capitalize` (ex.: `"sábado, 19 de dezembro"`); `formatTaskDatePtBr` exibe datas relativas (`hoje`, `amanhã`, `em 3 dias`) ou `"10 jan 2027"`, nunca ISO; etiquetas em `Chip` discreto (`rounded-full text-xs`).
+5. **Notas Rápidas (`QuickNotes.tsx`):** `stripMarkdownPreview` remove separadores (`====`, `---`, `###`), marcações markdown e colapsa espaços em até 2 linhas (`line-clamp-2`).
+6. **Tipografia mínima de 12px (`text-xs`):** removidos `text-[11px]` nos cards do Hub e nos horários do `DaySchedule`.
+7. **Faixa `ModulePulse`:** em desktop (`lg+`, com sidebar visível) exibe apenas módulos com dado vivo em linha compacta; no mobile/tablet (`< lg`) mantém o grid completo.
+8. **Sidebar / `registry.ts`:** item do Hub renomeado de `"Impluvium"` para `"Início"`.
+
+---
+
+## 11. Gravitus — Parte 1 (G1: Fundação de Dados) (Concluído)
+
+### Decisão de arquitetura (Auditoria)
+- **Estratégia escolhida:** **(a) índice leve + corpos fragmentados em 32 shards (`gravitus-index.json` + `gravitus-shard-00..31.json`)**.
+  - Motivo: suportar ~2.000 notas sem travar o pull de 60s. O índice mantém apenas metadados + `snippet` limpo (~300–500 KB no pior caso); corpos ficam em shards determinísticos via hash FNV-1a (`getShardNameForNote`), atualizados apenas quando uma nota daquele shard muda.
+- **Parser YAML:** implementação pura em `src/lib/gravitus/parser.ts` (sem nova dependência no bundle). Frontmatter inválido ou sem fechamento **nunca** perde o corpo e registra avisos em `warnings`.
+- **Derivados NÃO persistidos:** `orbit`, `weight`, `type`, `role` e `bridges` não são fonte da verdade em `GravitusNote` / `GravitusNoteIndexItem` (serão calculados no G2). Na importação, são ignorados para recálculo.
+
+### Arquivos criados
+- [types.ts](file:///g:/Dev/impluvium/src/lib/gravitus/types.ts): `GravitusNote`, `GravitusNoteIndexItem`, `GravitusSystem`, `GravitusIndexData`, `GravitusShardData`, `ParsedNoteFile`, `WikiLinkRef`, `ResolvedWikiLink`, `GravitusExportSnapshot`.
+- [params.ts](file:///g:/Dev/impluvium/src/lib/gravitus/params.ts): objeto único `DEFAULT_GRAVITUS_PARAMS` fiel ao `GEMINI.md` (pesos 3/2/1, meia-vida 30d, cross-system 1,5x, percentis 10%/30%, histerese 3pp/7d, archive 180d, Sol 20%/7d, binário 3/0,15, sobreposição 3, reclassificação, supernova, fusão, limites, EMA/throttle 1x/min, 32 shards, tombstones 30d).
+- [parser.ts](file:///g:/Dev/impluvium/src/lib/gravitus/parser.ts): `parseNoteFile`, `serializeNoteFile`, `extractWikiLinks` (ignora código inline/fenced), `resolveWikiLinks` (por `id` → título normalizado sem acentos/case, desempate no mesmo sistema, fantasma), `extractBodyTags`, `mergeUniqueTags`, `extractCleanSnippet`.
+- [store.ts](file:///g:/Dev/impluvium/src/lib/gravitus/store.ts): `getShardNameForNote`, `noteToIndexItem`, `createInboxSystem`, `createSeedVault` (`gravitus-core` + `Teoria Gravitus`), `mergeGravitusIndex`, `mergeGravitusShard`, `verifyIndexBodyConsistency`, `createAccessTracker`, `migrateQuickNotesToGravitus`.
+- [gravitusFoundation.test.ts](file:///g:/Dev/impluvium/tests/gravitusFoundation.test.ts): 12 testes unitários.
+
+### Persistência, Migração e Adaptador
+- `src/lib/cloud/driveStore.ts`: adicionados `gravitus-index.json`, `notes-premigration-backup.json`, `gravitus-shard-*.json` e `manifest.notesMigratedToGravitus`.
+- `src/App.tsx`: `gravitus-index.json` conectado via `useDriveDomain`. No primeiro login com `!manifest.notesMigratedToGravitus`, grava backup `notes-premigration-backup.json`, migra `QuickNote[]` de forma idempotente para `inbox` (sem adicionar semente se já havia notas) ou cria `gravitus-core` + `"Teoria Gravitus"` se o cofre estava vazio. `NotesModule` e `Hub` seguem funcionando via adaptador atual até o G3.
+
+### Pendências para G2 / G3
+- G2: cálculo puro de gravidade, órbitas, Sol, pontes, binários, sobreposição, reclassificação, supernova, fusão de fronteira e registro de reorganizações com Desfazer (relógio injetável).
+- G3: escrita/leitura sob demanda dos corpos nos shards `gravitus-shard-XX.json` ao abrir/editar notas + nova UI do Gravitus + skeleton para `missingBodyIds` + renomear rótulo `"Notas Rápidas"` para `"Gravitus"`.
+
+---
+
+## 12. Gravitus — Parte 2 (G2: Motor Automático) (Concluído)
+
+### Arquivos criados (`src/lib/gravitus/`)
+- [engineTypes.ts](file:///g:/Dev/impluvium/src/lib/gravitus/engineTypes.ts): tipos de grafo (`GravitusGraph`), estado derivado (`DerivedNoteState`), afinidade (`SystemPairAffinity`), cache de histerese (`GravitusDerivedCache`), lease (`AutomationLease`), log de reorganizações (`GravitusReorgLogEntry`) e propostas (`GravitusAutomationProposal`).
+- [engine.ts](file:///g:/Dev/impluvium/src/lib/gravitus/engine.ts): `buildGraph`, `neighborWeights`, `detectSubcommunities` (propagação de rótulos determinística), `deterministicSystemId` (FNV-1a dos IDs ordenados), `inferNewNoteSystem`, `evaluateGravitus` (relógio `now` injetável) e `undoReorganization`.
+- [orchestrator.ts](file:///g:/Dev/impluvium/src/lib/gravitus/orchestrator.ts): `GravitusOrchestrator` (debounce leve `5s`, avaliação estrutural `24h` / abertura / importação, agendamento via `requestIdleCallback` se custo > `50ms`).
+- [gravitusEngine.test.ts](file:///g:/Dev/impluvium/tests/gravitusEngine.test.ts): 8 testes com relógio simulado cobrindo sistemas pequenos, estabilidade do Sol, histerese de órbita, herança de contexto, reclassificação com confirmação dupla + notas travadas, modo `'notify'`, lease multi-dispositivo, IDs determinísticos, Desfazer (bloqueio 30d), supernova e benchmark de 2.000 notas.
+
+### Fórmulas e decisões finais
+- **Gravidade:** `G = backlinksNorm * 3 + accessNorm * 2 + recencyNorm * 1`, cada componente normalizado `[0..1]` por sistema; backlinks de outro sistema pesam `1.5x`; meia-vida da recência `30 dias`; `weight = Math.round(100 * G / Gmax)`.
+- **Órbitas e sistemas pequenos:** para `< 10` notas não-Sol: `1ª → órbita 1`, `2ª–3ª → órbita 2`, restante → `órbita 3`. Para `≥ 10` notas não-Sol: `top 10% → 1`, `10–30% → 2`, restante → `3`. Histerese: margem `3 p.p.` ou `7 dias`. Órbita 3 com `> 180 dias` sem uso → `type: 'archive'`.
+- **Afinidade simétrica:** `coreAffinity` conta links entre notas `orbit <= 1` (Sol–Sol pesa `2`); `coreAffinityN = coreAffinity / max(1, min(|core(a)|, |core(b)|))`; binário quando `coreAffinity >= 3` e `coreAffinityN >= 0.15`; zona de sobreposição quando `>= 3` notas de borda (`orbit >= 2`) conectadas entre dois sistemas.
+- **Automação estrutural:** aquecimento `14 dias`, mínimo `30 notas`, taxa `1 mudança/sistema/semana`, lease `deviceId + 10 min`, IDs determinísticos (`auto-<hash>` / `bridge-<hash>`). Desfazer restaura sistemas, remove sistema `auto` vazio e bloqueia a proposta por `30 dias`.
+- **Desempenho (bug O(N²) corrigido):** `buildGraph` foi refatorado para indexar `byNoteId` e `byNormTitle` uma única vez (`O(N)`). O tempo total da suíte `gravitusEngine.test.ts` (8 testes, incluindo avaliação completa de 2.000 notas) caiu de **1.288 ms para 60 ms** (meta `< 200 ms`).
+
+---
+
+## 13. Gravitus — Parte 3 (G3: Interface de Notas) (Concluído)
+
+### Componentes criados (`src/modules/notes/`)
+- [GravitusModule.tsx](file:///g:/Dev/impluvium/src/modules/notes/GravitusModule.tsx): substituiu `NotesModule.tsx` (removido). Layout 3 painéis em `lg+`, 2 painéis + Drawer em `md`, pilha com abas (`Notas | Editar | Pré-visualizar | Conexões`) no mobile. Lixeira de 30 dias com `Restaurar`, botão `"Adicionar guia Teoria Gravitus"` quando ausente, `createAccessTracker` ao abrir notas.
+- [GravitusSidebar.tsx](file:///g:/Dev/impluvium/src/modules/notes/GravitusSidebar.tsx): árvore `Sistemas > órbitas > notas`, busca sem acentos, filtros por órbita e tag, Sol destacado em `accent`, cores de sistema via `--system-1..8` (claro e escuro em `src/styles/index.css`).
+- [GravitusEditor.tsx](file:///g:/Dev/impluvium/src/modules/notes/GravitusEditor.tsx): título grande, textarea auto-altura, modos `Editar | Pré-visualizar | Dividido`, status `Salvo / Salvando / Erro`, `Ctrl/Cmd+S`, autocomplete `[[` mostrando sistema + `"Criar nota"`, prompt ao renomear título para atualizar `[[links]]` nas notas que apontam para ela.
+- [GravitusPreview.tsx](file:///g:/Dev/impluvium/src/modules/notes/GravitusPreview.tsx): renderizador Markdown puro em **React JSX** (sem `dangerouslySetInnerHTML`, imune a XSS por construção), wikilinks clicáveis (fantasmas com estilo tracejado), `#tags` clicáveis para filtrar e `- [ ]` clicável.
+- [GravitusConnectionsPanel.tsx](file:///g:/Dev/impluvium/src/modules/notes/GravitusConnectionsPanel.tsx): painel somente leitura `"Órbita e conexões"` (sistema, órbita, `weight`, `"Por que esta órbita?"`, backlinks, links de saída, fantasmas, conexões com outros sistemas, selos `"Binário com X"` / `"Sobreposição com Y"`). Único controle manual: `"Corrigir classificação"` (move + trava; e `"Destravar"`).
+- [ReorgLogDrawer.tsx](file:///g:/Dev/impluvium/src/modules/notes/ReorgLogDrawer.tsx): Drawer com registro de reorganizações (data legível pt-BR, motivo, notas afetadas) e botão `Desfazer`.
+
+### Outras atualizações
+- [links.ts](file:///g:/Dev/impluvium/src/lib/gravitus/links.ts): `renameWikiLinksInBody`, `toggleMarkdownCheckboxAtLine` e `getSystemColorVar`.
+- [registry.ts](file:///g:/Dev/impluvium/src/modules/registry.ts): `name: 'Gravitus'`, ícone `Orbit`, tagline `'Seu conhecimento em órbita'`.
+- [CommandPalette.tsx](file:///g:/Dev/impluvium/src/components/shell/CommandPalette.tsx): ações `"Nova nota"` e `"Ir para nota…"` (até 8 resultados).
+- [ModulePulse.tsx](file:///g:/Dev/impluvium/src/modules/hub/ModulePulse.tsx): suporte a `"N notas · M sistemas"`.
+- [gravitusUiHelpers.test.ts](file:///g:/Dev/impluvium/tests/gravitusUiHelpers.test.ts): 4 testes novos (renomeação de links com alias/seção/código, checkbox, variáveis `--system-1..8`, sanitização de snippet).
+
+### Pendências registradas para G3b / G4
+- Adicionar seção `"Gravitus"` em `SettingsDialog.tsx` (`Reorganização automática: Automática | Só avisar | Desligada` + parâmetros somente leitura em `"Avançado"`).
+- Mover a persistência dos corpos de nota de `notes.json` (adaptador) para leitura/escrita direta nos shards `gravitus-shard-XX.json` (com `missingBodyIds` skeleton).
+- Remover regras `.notes-*` órfãs de `src/styles/app.css` na limpeza final (zero referências `.ts/.tsx` confirmadas por grep).
+- G4: visualização solar concêntrica interativa usando `neighborWeights` e os tokens `--system-1..8`.
+
+---
+
+## 14. Gravitus — Parte 4 (G4: Visualização em Grafo Canvas 2D) (Concluído)
+
+### Arquivos criados
+- [graphLayout.ts](file:///g:/Dev/impluvium/src/lib/gravitus/graphLayout.ts): layout determinístico puro (zero libs de grafo):
+  - Raios não lineares das órbitas: `0 : 1 : 2.2 : 4` (base `48px` → `0, 48, 106, 192px`).
+  - Ângulo estável derivado de hash FNV-1a do `id`.
+  - Orientação para sistemas vizinhos via média vetorial ponderada por `neighborWeights` (com leve jitter determinístico para evitar sobreposição exata).
+  - Galáxia: simulação determinística de forças (60 iterações, semente fixa) com cache persistido (`impluvium-gravitus-galaxy-cache-v1`) e histerese por assinatura de sistemas/afinidade.
+- [GravitusGraphView.tsx](file:///g:/Dev/impluvium/src/modules/notes/GravitusGraphView.tsx): renderizador **Canvas 2D próprio** (zoom semântico Galáxia → Sistema → Nota, viewport culling, nível de detalhe por zoom, hit-testing em coordenadas mundo):
+  - Pan/zoom por mouse, toque (`pinch`) e teclado (`+`, `-`, setas, `0`).
+  - Zonas de sobreposição translúcidas com tooltip (`"X nota(s) de A e B se tocam aqui"`), linhas espessas para binários, pontes em arco, fantasmas vazados.
+  - Busca para centralizar nó, filtros (órbitas, arquivo, fantasmas), animação orbital opcional (**desligada por padrão** e sempre desativada em `prefers-reduced-motion`).
+  - Alternância acessível **"Lista"** equivalente (navegável por teclado e leitor de tela).
+  - Integrado como aba **`Grafo`** em [GravitusModule.tsx](file:///g:/Dev/impluvium/src/modules/notes/GravitusModule.tsx).
+- [gravitusGraphLayout.test.ts](file:///g:/Dev/impluvium/tests/gravitusGraphLayout.test.ts): 3 testes novos (determinismo, histerese/cache de galáxia, orientação para sistema vizinho).
+
+### Verificação
+- Todos os cálculos de cor leem tokens CSS (`--system-1..8`, `--accent`, `--foreground`, `--muted`, `--background`, `--separator`) respeitando claro e escuro.
+- Medições visuais interativas de 60fps com 2.000 nós ficam pendentes para teste manual no navegador (o motor `evaluateGravitus` já foi validado em `< 60ms` na suíte G2).

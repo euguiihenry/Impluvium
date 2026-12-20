@@ -3,6 +3,7 @@ import {
   type GoogleCalendarEventItem,
   type GoogleCalendarItem,
 } from './googleCalendar';
+import { isRatioMirrorEvent } from './ratioCalendarMirror';
 
 export interface DisplayCalendarEvent extends GoogleCalendarEventItem {
   /** Shadow "Busy" events in other calendars that block this exact slot */
@@ -58,6 +59,7 @@ export function mergeBlockedEvents(
 
   // Pass 1: separate non-busy primary events from busy block candidates
   for (const ev of rawEvents) {
+    if (isRatioMirrorEvent(ev)) continue;
     const linkedSourceId = ev.extendedProperties?.private?.impluviumBlockedFromId;
     if (linkedSourceId || isBusyBlockSummary(ev.summary)) {
       busyCandidates.push(ev);

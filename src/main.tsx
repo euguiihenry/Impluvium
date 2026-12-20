@@ -1,6 +1,9 @@
 import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Button } from '@heroui/react';
+import { CloudStatusProvider } from './lib/cloud/useCloudStatus';
 import App from './App';
+import './styles/index.css';
 import './styles/app.css';
 
 interface ErrorBoundaryState {
@@ -17,20 +20,16 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
   render() {
     if (this.state.error) {
       return (
-        <div style={{ padding: '2rem', maxWidth: '520px', margin: '3rem auto', fontFamily: 'sans-serif' }}>
-          <h1 style={{ fontSize: '1.25rem', marginBottom: '0.5rem' }}>
+        <div className="mx-auto my-12 max-w-lg rounded-3xl border border-border bg-surface p-8 shadow-md">
+          <h1 className="mb-2 text-xl font-semibold text-foreground">
             Algo saiu do esperado ao atualizar a tela
           </h1>
-          <p style={{ opacity: 0.75, marginBottom: '1rem' }}>
+          <p className="mb-6 text-sm text-muted">
             {this.state.error.message}
           </p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => window.location.reload()}
-          >
+          <Button variant="primary" onPress={() => window.location.reload()}>
             Recarregar Impluvium
-          </button>
+          </Button>
         </div>
       );
     }
@@ -41,7 +40,9 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      <CloudStatusProvider>
+        <App />
+      </CloudStatusProvider>
     </ErrorBoundary>
   </StrictMode>
 );

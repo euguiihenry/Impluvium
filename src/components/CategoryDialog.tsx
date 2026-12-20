@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { Layers, X } from 'lucide-react';
-import { useModalDialog } from '../hooks/useModalDialog';
+import { useEffect, useState } from 'react';
+import { Button, Description, FieldError, Input, Label, TextField } from '@heroui/react';
 import type { CategoryScale, TaskLabel, UserCategory } from '../lib/priority';
+import { ResponsiveModal } from './dialogs/ResponsiveModal';
+import { FormSection } from './dialogs/FormSection';
+import { FieldRow } from './dialogs/FieldRow';
 
 interface CategoryDialogProps {
   open: boolean;
@@ -18,8 +20,6 @@ export function CategoryDialog({
   onClose,
   onSave,
 }: CategoryDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-
   const [name, setName] = useState('');
   const [codesText, setCodesText] = useState('');
   const [defaultLabel, setDefaultLabel] = useState('');
@@ -27,8 +27,6 @@ export function CategoryDialog({
     { id: crypto.randomUUID(), name: 'Padrão', baseScore: 5 },
   ]);
   const [nameError, setNameError] = useState(false);
-
-  useModalDialog(dialogRef, open, onClose);
 
   useEffect(() => {
     if (open) {
@@ -71,10 +69,7 @@ export function CategoryDialog({
     });
   };
 
-  const handleScaleChange = (
-    idx: number,
-    patch: Partial<CategoryScale>
-  ) => {
+  const handleScaleChange = (idx: number, patch: Partial<CategoryScale>) => {
     setScales((prev) =>
       prev.map((s, i) => (i === idx ? { ...s, ...patch } : s))
     );
@@ -106,161 +101,155 @@ export function CategoryDialog({
       isDefaultPersonal: editingCategory?.isDefaultPersonal,
       scales: cleanScales,
     });
-    dialogRef.current?.close();
+    onClose();
   };
 
   return (
-    <dialog
-      ref={dialogRef}
-      closedby="any"
-      aria-labelledby="category-dialog-title"
+    <ResponsiveModal
+      isOpen={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title={editingCategory ? 'Editar Categoria' : 'Nova Categoria'}
+      size="md"
+      footer={
+        <div className="flex w-full justify-end gap-2">
+          <Button type="button" variant="secondary" onPress={onClose} className="rounded-xl">
+            Cancelar
+          </Button>
+          <Button
+            type="submit"
+            form="category-dialog-form"
+            variant="primary"
+            className="rounded-xl font-semibold"
+          >
+            Salvar Categoria
+          </Button>
+        </div>
+      }
     >
-      <form className="dialog-inner" onSubmit={handleSubmit} noValidate>
-        <div className="dialog-header">
-          <h1 id="category-dialog-title">
-            <Layers size={18} style={{ verticalAlign: 'text-bottom', marginInlineEnd: '0.4rem' }} />
-            {editingCategory ? 'Editar Categoria' : 'Nova Categoria'}
-          </h1>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => dialogRef.current?.close()}
-            aria-label="Fechar"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="field">
-          <label htmlFor="cat-name-input">Nome da categoria</label>
-          <input
-            id="cat-name-input"
-            type="text"
-            className={`text-input ${nameError ? 'user-invalid-fallback' : ''}`}
-            placeholder="Ex.: Trabalho 1, Estudos, Freela"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (nameError) setNameError(false);
-            }}
-            required
+      <form id="category-dialog-form" onSubmit={handleSubmit} noValidate className="space-y-5">
+        <TextField
+          isRequired
+          isInvalid={nameError}
+          value={name}
+          onChange={(val) => {
+            setName(val);
+            if (nameError) setNameError(false);
+          }}
+        >
+          <Label htmlFor="cat-name">Nome da Categoria</Label>
+          <Input
+            id="cat-name"
+            placeholder="Ex: Projetos, Saúde, Estudos…"
+            className="w-full"
           />
-          {nameError && (
-            <span className="error-msg">Informe o nome da categoria.</span>
-          )}
-        </div>
+          {nameError && <FieldError>Informe o nome da categoria.</FieldError>}
+        </TextField>
 
-        <div className="field">
-          <label htmlFor="cat-codes-input">Códigos / palavras-chave (separados por vírgula)</label>
-          <input
-            id="cat-codes-input"
-            type="text"
-            className="text-input"
-            placeholder="Ex.: WOCTIE, INP, OCR"
-            value={codesText}
-            onChange={(e) => setCodesText(e.target.value)}
-          />
-          <span className="hint-text">
-            Ao digitar esses códigos no título ou importar do Todoist, a categoria é selecionada automaticamente.
-          </span>
-        </div>
+        <FieldRow cols={2}>
+          <TextField value={codesText} onChange={setCodesText}>
+            <Label htmlFor="cat-codes">Códigos de detecção</Label>
+            <Input
+              id="cat-codes"
+              placeholder="Ex: PRJ, EST"
+              className="w-full"
+            />
+            <Description>Separados por vírgula.</Description>
+          </TextField>
 
-        <div className="field">
-          <label htmlFor="cat-label-select">Etiqueta vinculada por padrão</label>
-          <select
-            id="cat-label-select"
-            className="select-input"
-            value={defaultLabel}
-            onChange={(e) => setDefaultLabel(e.target.value)}
-          >
-            <option value="">Nenhuma (sem etiqueta padrão)</option>
-            {labels.map((lbl) => (
-              <option key={lbl.id} value={lbl.name}>
-                {lbl.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="field">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
-            <label htmlFor="cat-scale-count" style={{ margin: 0 }}>
-              Quantidade de escalas de prioridade
+          <div className="space-y-1">
+            <label htmlFor="cat-default-label" className="text-xs font-medium text-muted">
+              Etiqueta padrão (opcional)
             </label>
-            <div className="stepper stepper-compact">
-              <button
+            <select
+              id="cat-default-label"
+              value={defaultLabel}
+              onChange={(e) => setDefaultLabel(e.target.value)}
+              className="h-9 w-full rounded-lg border border-field-border bg-field px-3 text-sm text-foreground"
+            >
+              <option value="">Nenhuma</option>
+              {labels.map((lbl) => (
+                <option key={lbl.id} value={lbl.name}>
+                  @{lbl.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </FieldRow>
+
+        <FormSection title="Escalas de Prioridade">
+          <div className="flex items-center justify-between rounded-xl bg-surface-secondary px-3.5 py-2.5">
+            <span className="text-xs font-medium text-muted">Quantidade de escalas (1–6)</span>
+            <div className="flex items-center gap-2">
+              <Button
                 type="button"
+                size="sm"
+                variant="ghost"
+                isIconOnly
                 aria-label="Diminuir escalas"
-                onClick={() => handleScaleCountChange(scales.length - 1)}
+                onPress={() => handleScaleCountChange(scales.length - 1)}
+                className="h-7 w-7 rounded-lg"
               >
                 −
-              </button>
-              <span className="stepper-val">{scales.length}</span>
-              <button
+              </Button>
+              <span className="min-w-5 text-center text-sm font-semibold tabular-nums">
+                {scales.length}
+              </span>
+              <Button
                 type="button"
+                size="sm"
+                variant="ghost"
+                isIconOnly
                 aria-label="Aumentar escalas"
-                onClick={() => handleScaleCountChange(scales.length + 1)}
+                onPress={() => handleScaleCountChange(scales.length + 1)}
+                className="h-7 w-7 rounded-lg"
               >
                 +
-              </button>
+              </Button>
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.4rem' }}>
+          <div className="space-y-2">
             {scales.map((sc, idx) => (
               <div
                 key={sc.id}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'minmax(0, 1fr) 145px',
-                  gap: '0.5rem',
-                  alignItems: 'center',
-                }}
+                className="grid grid-cols-1 gap-2 rounded-xl bg-surface-secondary p-3 sm:grid-cols-12"
               >
-                <input
-                  type="text"
-                  className="text-input"
-                  aria-label={`Nome da escala ${idx + 1}`}
-                  placeholder={`Nome da escala ${idx + 1}`}
-                  value={sc.name}
-                  onChange={(e) => handleScaleChange(idx, { name: e.target.value })}
-                />
-                <select
-                  className="select-input"
-                  aria-label={`Base da escala ${idx + 1}`}
-                  value={sc.baseScore === null ? 'fixed' : String(sc.baseScore)}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    handleScaleChange(idx, {
-                      baseScore: val === 'fixed' ? null : Number(val),
-                    });
-                  }}
-                >
-                  {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
-                    <option key={n} value={String(n)}>
-                      Base {n}
-                    </option>
-                  ))}
-                  <option value="fixed">Horário Fixo</option>
-                </select>
+                <div className="sm:col-span-7">
+                  <Input
+                    aria-label={`Nome da escala ${idx + 1}`}
+                    value={sc.name}
+                    onChange={(e) => handleScaleChange(idx, { name: e.target.value })}
+                    placeholder={`Escala ${idx + 1}`}
+                    className="w-full"
+                  />
+                </div>
+                <div className="sm:col-span-5">
+                  <select
+                    aria-label={`Base da escala ${idx + 1}`}
+                    value={sc.baseScore === null ? 'fixed' : String(sc.baseScore)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      handleScaleChange(idx, {
+                        baseScore: v === 'fixed' ? null : Number(v),
+                      });
+                    }}
+                    className="h-9 w-full rounded-lg border border-field-border bg-field px-2.5 text-sm text-foreground"
+                  >
+                    <option value="fixed">Horário Fixo</option>
+                    {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
+                      <option key={n} value={String(n)}>
+                        Base {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             ))}
           </div>
-        </div>
-
-        <div className="dialog-footer">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => dialogRef.current?.close()}
-          >
-            Cancelar
-          </button>
-          <button type="submit" className="btn btn-primary">
-            Salvar Categoria
-          </button>
-        </div>
+        </FormSection>
       </form>
-    </dialog>
+    </ResponsiveModal>
   );
 }

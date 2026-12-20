@@ -8,9 +8,7 @@ import {
   CloudSun,
   Download,
   Droplets,
-  ExternalLink,
   FileText,
-  FolderOpen,
   Heart,
   Loader2,
   Mail,
@@ -39,7 +37,6 @@ import {
   DIET_PRESETS,
   EMOTION_WHEEL,
   fetchLocalAutoWeather,
-  fetchMoodEntriesFromGoogleDrive,
   loadMoodEntries,
   loadMoodReportConfig,
   MEAL_TYPE_OPTIONS,
@@ -47,7 +44,6 @@ import {
   saveMoodEntries,
   saveMoodReportConfig,
   sendMoodReportEmailWithPdf,
-  syncMoodEntryToGoogleDriveDoc,
   USER_WEATHER_OPTIONS,
   type AutoWeatherSnapshot,
   type MealType,
@@ -129,6 +125,17 @@ export function MoodModule({
     loadMoodReportConfig()
   );
 
+  useEffect(() => {
+    const onRemote = (evt: Event) => {
+      const domain = (evt as CustomEvent<{ domain?: string }>).detail?.domain;
+      if (domain !== 'mood.json') return;
+      setEntries(loadMoodEntries());
+      setReportConfig(loadMoodReportConfig());
+    };
+    window.addEventListener('impluvium:remote-data-applied', onRemote);
+    return () => window.removeEventListener('impluvium:remote-data-applied', onRemote);
+  }, []);
+
   // Form states
   const [baseEmotion, setBaseEmotion] = useState<string>('');
   const [secondaryEmotion, setSecondaryEmotion] = useState<string | undefined>(undefined);
@@ -152,9 +159,6 @@ export function MoodModule({
   const [mealType, setMealType] = useState<MealType | null>(null);
   const [dietPattern, setDietPattern] = useState<string>(DIET_PRESETS[0]);
   const [isSaving, setIsSaving] = useState(false);
-  const [syncingEntryId, setSyncingEntryId] = useState<string | null>(null);
-  const [isSyncingAll, setIsSyncingAll] = useState(false);
-  const [isPullingDrive, setIsPullingDrive] = useState(false);
 
   const todaySleepEntry = useMemo(() => {
     const todayYmd = getLocalYmd();
@@ -170,18 +174,23 @@ export function MoodModule({
   const [peopleContacts, setPeopleContacts] = useState<GoogleContactSuggestion[]>([]);
   const [contactsLoading, setContactsLoading] = useState(false);
   const [emailDropdownOpen, setEmailDropdownOpen] = useState(false);
+  const [pdfStartDate, setPdfStartDate] = useState(() => {
+    const d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  const [pdfEndDate, setPdfEndDate] = useState(() => getLocalYmd());
+  const [pdfPresetDays, setPdfPresetDays] = useState<number | null>(7);
 
   // Ensure reportConfig has a valid accountId when accounts exist
+  const primaryAccount = googleAccounts[0] ?? null;
+
   useEffect(() => {
-    if (googleAccounts.length > 0) {
-      const exists = googleAccounts.some((acc) => acc.id === reportConfig.accountId);
-      if (!exists) {
-        const next = { ...reportConfig, accountId: googleAccounts[0].id };
-        setReportConfig(next);
-        saveMoodReportConfig(next);
-      }
+    if (primaryAccount && reportConfig.accountId !== primaryAccount.id) {
+      const next = { ...reportConfig, accountId: primaryAccount.id };
+      setReportConfig(next);
+      saveMoodReportConfig(next);
     }
-  }, [googleAccounts, reportConfig]);
+  }, [primaryAccount, reportConfig]);
 
   const handleFetchWeather = useCallback(async (silent = false) => {
     setWeatherLoading(true);
@@ -216,95 +225,6 @@ export function MoodModule({
     },
     []
   );
-
-  const handlePullFromDrive = useCallback(
-    async (silent = false) => {
-      const targetAccountId = reportConfig.accountId || googleAccounts[0]?.id;
-      if (!targetAccountId) {
-        if (!silent) showToast('Conecte uma conta Google para buscar do Drive.', true);
-        return;
-      }
-
-      setIsPullingDrive(true);
-      try {
-        const token = await getFreshAccountToken(targetAccountId);
-        const { entries: driveEntries, folderId, latestDocId } =
-          await fetchMoodEntriesFromGoogleDrive(token, reportConfig);
-
-        if (folderId || latestDocId) {
-          updateReportConfig((prev) => ({
-            ...prev,
-            accountId: targetAccountId,
-            ...(folderId ? { driveFolderId: folderId } : {}),
-            ...(latestDocId ? { driveDocId: latestDocId } : {}),
-          }));
-        }
-
-        if (driveEntries.length > 0) {
-          setEntries((prev) => {
-            const byId = new Map<string, MoodEntry>();
-            const seenSignature = new Set<string>();
-            const sig = (e: MoodEntry) =>
-              `${e.createdAt.slice(0, 16)}|${e.baseEmotion.toLowerCase()}`;
-
-            // Keep local entries first, marking driveDocId if matched from Drive
-            for (const item of prev) {
-              byId.set(item.id, item);
-              seenSignature.add(sig(item));
-            }
-            for (const dItem of driveEntries) {
-              const existing = byId.get(dItem.id);
-              if (existing) {
-                if (!existing.driveDocId && dItem.driveDocId) {
-                  byId.set(dItem.id, { ...existing, driveDocId: dItem.driveDocId });
-                }
-              } else if (!seenSignature.has(sig(dItem))) {
-                byId.set(dItem.id, dItem);
-                seenSignature.add(sig(dItem));
-              }
-            }
-
-            const merged = Array.from(byId.values()).sort(
-              (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-            );
-            saveMoodEntries(merged);
-            return merged;
-          });
-        }
-
-        if (!silent) {
-          showToast(
-            driveEntries.length > 0
-              ? `${driveEntries.length} registro(s) carregado(s) do Google Drive!`
-              : 'Nenhum registro encontrado na pasta do Google Drive.'
-          );
-        }
-      } catch (err) {
-        if (!silent) {
-          const msg =
-            err instanceof Error ? err.message : 'Erro ao puxar histórico do Google Drive.';
-          showToast(msg, true);
-        }
-      } finally {
-        setIsPullingDrive(false);
-      }
-    },
-    [
-      getFreshAccountToken,
-      googleAccounts,
-      reportConfig,
-      showToast,
-      updateReportConfig,
-    ]
-  );
-
-  // Auto-pull history from Google Drive when entering Mood module with connected account
-  useEffect(() => {
-    if (googleAccounts.length > 0) {
-      void handlePullFromDrive(true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [googleAccounts.length]);
 
   const loadPeopleContacts = useCallback(async () => {
     const targetAccountId = reportConfig.accountId || googleAccounts[0]?.id;
@@ -380,9 +300,9 @@ export function MoodModule({
 
   const handleSendEmailReport = useCallback(
     async (isAuto = false) => {
-      const targetAccountId = reportConfig.accountId || googleAccounts[0]?.id;
+      const targetAccountId = primaryAccount?.id;
       if (!targetAccountId) {
-        if (!isAuto) showToast('Conecte uma conta Google para enviar o relatório.', true);
+        if (!isAuto) showToast('Conecte sua conta Google principal para enviar o relatório.', true);
         return;
       }
       if (reportConfig.emails.length === 0) {
@@ -485,33 +405,6 @@ export function MoodModule({
         dietPattern,
       };
 
-      let driveSynced = false;
-      const targetAccountId = reportConfig.accountId || googleAccounts[0]?.id;
-      if (targetAccountId) {
-        try {
-          const token = await getFreshAccountToken(targetAccountId);
-          const { folderId, docId } = await syncMoodEntryToGoogleDriveDoc(
-            token,
-            newEntry,
-            reportConfig
-          );
-          newEntry.driveDocId = docId;
-          driveSynced = true;
-          updateReportConfig((prev) => ({
-            ...prev,
-            accountId: targetAccountId,
-            driveFolderId: folderId,
-            driveDocId: docId,
-          }));
-        } catch (driveErr) {
-          const msg =
-            driveErr instanceof Error
-              ? driveErr.message
-              : 'Erro ao sincronizar com Google Drive';
-          showToast(`Salvo localmente. Drive: ${msg}`, true);
-        }
-      }
-
       const nextEntries = [newEntry, ...entries];
       setEntries(nextEntries);
       saveMoodEntries(nextEntries);
@@ -523,11 +416,11 @@ export function MoodModule({
       setNapHours(0);
       setMealType(null);
       setWaterMl(newEntry.waterMl);
-      if (driveSynced) {
-        showToast('Registro de humor salvo e sincronizado no Google Drive!');
-      } else if (!targetAccountId) {
-        showToast('Registro de humor salvo localmente!');
-      }
+      showToast(
+        primaryAccount
+          ? 'Registro de humor salvo no Google Drive (dados do app)!'
+          : 'Registro de humor salvo localmente!',
+      );
     } finally {
       setIsSaving(false);
     }
@@ -537,108 +430,48 @@ export function MoodModule({
     const next = entries.filter((e) => e.id !== id);
     setEntries(next);
     saveMoodEntries(next);
-    showToast('Registro removido do histórico local.');
+    showToast('Registro removido do histórico.');
   };
 
-  const pendingDriveEntries = useMemo(
-    () => entries.filter((e) => !e.driveDocId),
-    [entries]
-  );
+  const pdfFilteredEntries = useMemo(() => {
+    const startMs = pdfStartDate ? new Date(`${pdfStartDate}T00:00:00`).getTime() : 0;
+    const endMs = pdfEndDate ? new Date(`${pdfEndDate}T23:59:59.999`).getTime() : Infinity;
+    return entries.filter((item) => {
+      const ts = new Date(item.createdAt).getTime();
+      return ts >= startMs && ts <= endMs;
+    });
+  }, [entries, pdfStartDate, pdfEndDate]);
 
-  const handleForceSyncEntry = async (entry: MoodEntry) => {
-    const targetAccountId = reportConfig.accountId || googleAccounts[0]?.id;
-    if (!targetAccountId) {
-      showToast('Conecte uma conta Google para sincronizar com o Drive.', true);
-      return;
-    }
-    setSyncingEntryId(entry.id);
-    try {
-      const token = await getFreshAccountToken(targetAccountId);
-      const { folderId, docId } = await syncMoodEntryToGoogleDriveDoc(
-        token,
-        entry,
-        reportConfig
-      );
-      const nextEntries = entries.map((item) =>
-        item.id === entry.id ? { ...item, driveDocId: docId } : item
-      );
-      setEntries(nextEntries);
-      saveMoodEntries(nextEntries);
-      updateReportConfig((prev) => ({
-        ...prev,
-        accountId: targetAccountId,
-        driveFolderId: folderId,
-        driveDocId: docId,
-      }));
-      showToast('Registro sincronizado com o Google Drive!');
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Falha ao sincronizar com o Google Drive.';
-      showToast(msg, true);
-    } finally {
-      setSyncingEntryId(null);
-    }
-  };
-
-  const handleForceSyncAllPending = async () => {
-    const targetAccountId = reportConfig.accountId || googleAccounts[0]?.id;
-    if (!targetAccountId) {
-      showToast('Conecte uma conta Google para sincronizar com o Drive.', true);
-      return;
-    }
-    if (pendingDriveEntries.length === 0) return;
-
-    setIsSyncingAll(true);
-    try {
-      const token = await getFreshAccountToken(targetAccountId);
-      let currentConfig = reportConfig;
-      let syncedCount = 0;
-      const syncedMap = new Map<string, string>();
-
-      // Sync oldest pending entries first to preserve chronological order in the Doc
-      const ordered = [...pendingDriveEntries].reverse();
-      for (const item of ordered) {
-        const { folderId, docId } = await syncMoodEntryToGoogleDriveDoc(
-          token,
-          item,
-          currentConfig
-        );
-        syncedMap.set(item.id, docId);
-        currentConfig = {
-          ...currentConfig,
-          accountId: targetAccountId,
-          driveFolderId: folderId,
-          driveDocId: docId,
-        };
-        syncedCount += 1;
-      }
-
-      const nextEntries = entries.map((item) => {
-        const docId = syncedMap.get(item.id);
-        return docId ? { ...item, driveDocId: docId } : item;
-      });
-      setEntries(nextEntries);
-      saveMoodEntries(nextEntries);
-      updateReportConfig(() => currentConfig);
-      showToast(`${syncedCount} registro(s) sincronizado(s) com o Google Drive!`);
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Falha ao sincronizar pendentes com o Drive.';
-      showToast(msg, true);
-    } finally {
-      setIsSyncingAll(false);
-    }
+  const applyPdfPreset = (days: number) => {
+    const end = new Date();
+    const start = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    setPdfStartDate(fmt(start));
+    setPdfEndDate(fmt(end));
+    setPdfPresetDays(days);
   };
 
   const handleDownloadPdf = () => {
-    const pdfBytes = buildMoodReportPdfBytes(periodEntries, periodLabel);
+    if (pdfFilteredEntries.length === 0) {
+      showToast('Nenhum registro encontrado no período selecionado.', true);
+      return;
+    }
+    const fmtBr = (ymd: string) => {
+      const [y, m, d] = ymd.split('-');
+      return y && m && d ? `${d}/${m}/${y}` : ymd;
+    };
+    const label = pdfPresetDays
+      ? `${fmtBr(pdfStartDate)} a ${fmtBr(pdfEndDate)} (${pdfPresetDays} dias)`
+      : `${fmtBr(pdfStartDate)} a ${fmtBr(pdfEndDate)}`;
+    const pdfBytes = buildMoodReportPdfBytes(pdfFilteredEntries, label);
     const copy = new Uint8Array(pdfBytes.byteLength);
     copy.set(pdfBytes);
     const blob = new Blob([copy.buffer], { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${buildWeeklyReportBaseName(new Date(), reportConfig.periodDays)}.pdf`;
+    a.download = `${buildWeeklyReportBaseName(new Date(), pdfPresetDays ?? 7)}.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -671,7 +504,7 @@ export function MoodModule({
           </div>
           <div>
             <h2>Diário de Humor</h2>
-            <p>Roda das Emoções, hábitos diários, Google Drive e relatório semanal</p>
+            <p>Roda das Emoções, hábitos diários e relatório por e-mail</p>
           </div>
         </div>
 
@@ -701,7 +534,7 @@ export function MoodModule({
             className={`mood-subtab-btn ${subTab === 'report' ? 'is-active' : ''}`}
             onClick={() => setSubTab('report')}
           >
-            Relatório &amp; Drive
+            Relatório
           </button>
         </div>
       </header>
@@ -1039,44 +872,82 @@ export function MoodModule({
               <div>
                 <h3>Registros diários</h3>
                 <span>
-                  {entries.length} {entries.length === 1 ? 'registro encontrado' : 'registros encontrados'}
-                  {pendingDriveEntries.length > 0
-                    ? ` • ${pendingDriveEntries.length} pendente(s) no Drive`
-                    : ''}
+                  {entries.length} {entries.length === 1 ? 'registro encontrado' : 'registros encontrados'} • salvos nos dados do app no Google Drive
                 </span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                {googleAccounts.length > 0 && (
+            </div>
+
+            <div className="mb-4 rounded-xl bg-surface p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+                <div>
+                  <h4 className="text-sm font-semibold text-foreground">Exportar relatório em PDF</h4>
+                  <p className="text-xs text-muted">
+                    Escolha um período fechado ou defina data de início e fim.
+                  </p>
+                </div>
+                <span className="text-xs text-muted tabular-nums">
+                  {pdfFilteredEntries.length}{' '}
+                  {pdfFilteredEntries.length === 1 ? 'registro no período' : 'registros no período'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 pb-3">
+                {[7, 14, 21, 28].map((days) => (
                   <button
+                    key={days}
                     type="button"
-                    className="btn btn-sm"
-                    onClick={() => void handlePullFromDrive(false)}
-                    disabled={isPullingDrive}
-                    title="Buscar registros salvos na pasta do Google Drive"
+                    onClick={() => applyPdfPreset(days)}
+                    className={`h-7 rounded-full px-3 text-xs font-medium transition-colors ${
+                      pdfPresetDays === days
+                        ? 'bg-accent text-accent-foreground'
+                        : 'bg-surface-secondary text-muted hover:text-foreground'
+                    }`}
                   >
-                    {isPullingDrive ? (
-                      <Loader2 size={14} className="spin" />
-                    ) : (
-                      <RefreshCw size={14} />
-                    )}
-                    <span>{isPullingDrive ? 'Puxando...' : 'Puxar do Drive'}</span>
+                    Últimos {days} dias
                   </button>
-                )}
-                {pendingDriveEntries.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-sm mood-sync-btn"
-                    onClick={() => void handleForceSyncAllPending()}
-                    disabled={isSyncingAll || googleAccounts.length === 0}
-                  >
-                    {isSyncingAll ? (
-                      <Loader2 size={14} className="spin" />
-                    ) : (
-                      <RefreshCw size={14} />
-                    )}
-                    <span>Forçar sincronização ({pendingDriveEntries.length})</span>
-                  </button>
-                )}
+                ))}
+              </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="mood-pdf-start" className="text-xs font-medium text-muted">
+                    Data de início
+                  </label>
+                  <input
+                    id="mood-pdf-start"
+                    type="date"
+                    value={pdfStartDate}
+                    max={pdfEndDate || undefined}
+                    onChange={(e) => {
+                      setPdfStartDate(e.target.value);
+                      setPdfPresetDays(null);
+                    }}
+                    className="h-9 rounded-lg border border-field-border bg-field px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="mood-pdf-end" className="text-xs font-medium text-muted">
+                    Data de fim
+                  </label>
+                  <input
+                    id="mood-pdf-end"
+                    type="date"
+                    value={pdfEndDate}
+                    min={pdfStartDate || undefined}
+                    onChange={(e) => {
+                      setPdfEndDate(e.target.value);
+                      setPdfPresetDays(null);
+                    }}
+                    className="h-9 rounded-lg border border-field-border bg-field px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={pdfFilteredEntries.length === 0}
+                  className="btn btn-primary h-9"
+                >
+                  <Download size={15} />
+                  <span>Baixar PDF</span>
+                </button>
               </div>
             </div>
 
@@ -1157,26 +1028,6 @@ export function MoodModule({
                             <span className="mood-history-date">
                               {datePart} · {timePart}
                             </span>
-                            {!entry.driveDocId && (
-                              <button
-                                type="button"
-                                className="btn btn-sm mood-sync-btn"
-                                onClick={() => void handleForceSyncEntry(entry)}
-                                disabled={
-                                  syncingEntryId === entry.id ||
-                                  isSyncingAll ||
-                                  googleAccounts.length === 0
-                                }
-                                title="Forçar sincronização com o Google Drive"
-                              >
-                                {syncingEntryId === entry.id ? (
-                                  <Loader2 size={13} className="spin" />
-                                ) : (
-                                  <RefreshCw size={13} />
-                                )}
-                                <span>Sincronizar Drive</span>
-                              </button>
-                            )}
                             <button
                               type="button"
                               className="btn btn-ghost btn-sm mood-delete-btn"
@@ -1314,56 +1165,7 @@ export function MoodModule({
       )}
 
       {subTab === 'report' && (
-        <div className="mood-report-grid">
-          <div className="mood-card">
-            <div className="mood-card-head">
-              <h3>
-                <FolderOpen size={17} /> Pasta &amp; Documento no Google Drive
-              </h3>
-            </div>
-
-            <div className="mood-field-block">
-              <label htmlFor="mood-google-account" className="mood-field-label">
-                Conta Google para Drive e Envio de E-mail
-              </label>
-              {googleAccounts.length === 0 ? (
-                <p className="mood-muted-note">
-                  Nenhuma conta Google conectada no módulo Calendário/Configurações. Conecte uma
-                  conta para salvar na pasta <strong>Impluvium - Diário de Humor</strong> e enviar
-                  e-mails.
-                </p>
-              ) : (
-                <select
-                  id="mood-google-account"
-                  className="mood-input"
-                  value={reportConfig.accountId}
-                  onChange={(e) =>
-                    updateReportConfig((prev) => ({ ...prev, accountId: e.target.value }))
-                  }
-                >
-                  {googleAccounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name ? `${acc.name} (${acc.email})` : acc.email}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {reportConfig.driveDocId && (
-              <a
-                href={`https://docs.google.com/document/d/${reportConfig.driveDocId}/edit`}
-                target="_blank"
-                rel="noreferrer"
-                className="mood-drive-link"
-              >
-                <FileText size={16} />
-                <span>Abrir documento no Google Docs</span>
-                <ExternalLink size={14} />
-              </a>
-            )}
-          </div>
-
+        <div className="mx-auto w-full max-w-2xl">
           <div className="mood-card">
             <div className="mood-card-head">
               <h3>
@@ -1371,50 +1173,16 @@ export function MoodModule({
               </h3>
             </div>
 
-            <div className="mood-habits-grid">
-              <div className="mood-habit-item">
-                <label htmlFor="mood-weekday" className="mood-field-label">
-                  Dia da semana do envio
-                </label>
-                <select
-                  id="mood-weekday"
-                  className="mood-input"
-                  value={reportConfig.weekday}
-                  onChange={(e) =>
-                    updateReportConfig((prev) => ({
-                      ...prev,
-                      weekday: Number(e.target.value),
-                    }))
-                  }
-                >
-                  {WEEKDAY_LABELS.map((label, idx) => (
-                    <option key={label} value={idx}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="mood-habit-item">
-                <label htmlFor="mood-period-days" className="mood-field-label">
-                  Intervalo do relatório (dias)
-                </label>
-                <input
-                  id="mood-period-days"
-                  type="number"
-                  min={1}
-                  max={90}
-                  className="mood-input"
-                  value={reportConfig.periodDays}
-                  onChange={(e) =>
-                    updateReportConfig((prev) => ({
-                      ...prev,
-                      periodDays: Math.max(1, Math.min(90, Number(e.target.value) || 7)),
-                    }))
-                  }
-                />
-              </div>
-            </div>
+            <p className="mood-muted-note">
+              Seus registros ficam integrados aos dados do app no Google Drive (<code>appData</code>).
+              {primaryAccount ? (
+                <>
+                  {' '}Envios usam sua conta principal: <strong>{primaryAccount.email}</strong>.
+                </>
+              ) : (
+                <> Conecte sua conta Google principal para habilitar envios automáticos por e-mail.</>
+              )}
+            </p>
 
             <label className="mood-toggle-row">
               <input
@@ -1428,130 +1196,178 @@ export function MoodModule({
                 }
               />
               <span>
-                Enviar PDF automaticamente toda{' '}
-                <strong>{WEEKDAY_LABELS[reportConfig.weekday]}</strong> (ao abrir o app no dia)
+                Habilitar envio automático de relatório PDF por e-mail
               </span>
             </label>
 
-            <div className="mood-field-block">
-              <div className="mood-email-label-row">
-                <label htmlFor="mood-email-input" className="mood-field-label">
-                  <Mail size={15} /> Lista de e-mails destinatários
-                </label>
-                {googleAccounts.length > 0 && (
-                  <span className="mood-people-status">
-                    <Users size={13} />
-                    {contactsLoading
-                      ? 'Buscando Google People...'
-                      : `${peopleContacts.length} contato(s) do Google People`}
-                  </span>
-                )}
-              </div>
-              <div className="mood-email-autocomplete">
-                <div className="mood-email-add-row">
-                  <input
-                    id="mood-email-input"
-                    type="email"
-                    className="mood-input"
-                    placeholder="Buscar no Google People ou digitar e-mail..."
-                    value={emailInput}
-                    onFocus={() => setEmailDropdownOpen(true)}
-                    onBlur={() => {
-                      window.setTimeout(() => setEmailDropdownOpen(false), 150);
-                    }}
-                    onChange={(e) => {
-                      setEmailInput(e.target.value);
-                      setEmailDropdownOpen(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddEmail();
+            {reportConfig.autoSendEnabled && (
+              <>
+                <div className="mood-habits-grid">
+                  <div className="mood-habit-item">
+                    <label htmlFor="mood-weekday" className="mood-field-label">
+                      Dia da semana do envio
+                    </label>
+                    <select
+                      id="mood-weekday"
+                      className="mood-input"
+                      value={reportConfig.weekday}
+                      onChange={(e) =>
+                        updateReportConfig((prev) => ({
+                          ...prev,
+                          weekday: Number(e.target.value),
+                        }))
                       }
-                    }}
-                  />
-                  <button type="button" className="btn mood-email-add-btn" onClick={() => handleAddEmail()}>
-                    <Plus size={15} />
-                    <span>Adicionar</span>
+                    >
+                      {WEEKDAY_LABELS.map((label, idx) => (
+                        <option key={label} value={idx}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="mood-habit-item">
+                    <label htmlFor="mood-period-days" className="mood-field-label">
+                      Intervalo do relatório (dias)
+                    </label>
+                    <input
+                      id="mood-period-days"
+                      type="number"
+                      min={1}
+                      max={90}
+                      className="mood-input"
+                      value={reportConfig.periodDays}
+                      onChange={(e) =>
+                        updateReportConfig((prev) => ({
+                          ...prev,
+                          periodDays: Math.max(1, Math.min(90, Number(e.target.value) || 7)),
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="mood-field-block">
+                  <div className="mood-email-label-row">
+                    <label htmlFor="mood-email-input" className="mood-field-label">
+                      <Mail size={15} /> Lista de e-mails destinatários
+                    </label>
+                    {primaryAccount && (
+                      <span className="mood-people-status">
+                        <Users size={13} />
+                        {contactsLoading
+                          ? 'Buscando Google People...'
+                          : `${peopleContacts.length} contato(s) do Google People`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mood-email-autocomplete">
+                    <div className="mood-email-add-row">
+                      <input
+                        id="mood-email-input"
+                        type="email"
+                        className="mood-input"
+                        placeholder="Buscar no Google People ou digitar e-mail..."
+                        value={emailInput}
+                        onFocus={() => setEmailDropdownOpen(true)}
+                        onBlur={() => {
+                          window.setTimeout(() => setEmailDropdownOpen(false), 150);
+                        }}
+                        onChange={(e) => {
+                          setEmailInput(e.target.value);
+                          setEmailDropdownOpen(true);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddEmail();
+                          }
+                        }}
+                      />
+                      <button type="button" className="btn mood-email-add-btn" onClick={() => handleAddEmail()}>
+                        <Plus size={15} />
+                        <span>Adicionar</span>
+                      </button>
+                    </div>
+
+                    {emailDropdownOpen && filteredPeopleSuggestions.length > 0 && (
+                      <div className="mood-people-dropdown" role="listbox" aria-label="Sugestões do Google People">
+                        {filteredPeopleSuggestions.map((contact) => {
+                          const initial = (contact.name || contact.email).charAt(0).toUpperCase();
+                          return (
+                            <button
+                              key={contact.email}
+                              type="button"
+                              className="mood-people-option"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                handleAddEmail(contact.email);
+                              }}
+                            >
+                              <span className="mood-people-avatar">{initial}</span>
+                              <span className="mood-people-meta">
+                                <strong>{contact.name || contact.email}</strong>
+                                {contact.name && <small>{contact.email}</small>}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {reportConfig.emails.length > 0 && (
+                    <div className="mood-email-chips">
+                      {reportConfig.emails.map((email) => (
+                        <span key={email} className="mood-email-chip">
+                          {email}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateReportConfig((prev) => ({
+                                ...prev,
+                                emails: prev.emails.filter((item) => item !== email),
+                              }))
+                            }
+                            aria-label={`Remover ${email}`}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="mood-report-summary">
+                  <span>Período atual: {periodLabel}</span>
+                  <span>Registros incluídos: {periodEntries.length}</span>
+                  {reportConfig.lastSentDateYmd && (
+                    <span>Último envio: {reportConfig.lastSentDateYmd}</span>
+                  )}
+                </div>
+
+                <div className="mood-report-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleSendEmailReport(false)}
+                    disabled={isSendingReport || !primaryAccount || reportConfig.emails.length === 0}
+                  >
+                    {isSendingReport ? (
+                      <Loader2 size={16} className="spin" />
+                    ) : (
+                      <Send size={16} />
+                    )}
+                    <span>Enviar PDF por E-mail agora</span>
                   </button>
                 </div>
+              </>
+            )}
 
-                {emailDropdownOpen && filteredPeopleSuggestions.length > 0 && (
-                  <div className="mood-people-dropdown" role="listbox" aria-label="Sugestões do Google People">
-                    {filteredPeopleSuggestions.map((contact) => {
-                      const initial = (contact.name || contact.email).charAt(0).toUpperCase();
-                      return (
-                        <button
-                          key={contact.email}
-                          type="button"
-                          className="mood-people-option"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            handleAddEmail(contact.email);
-                          }}
-                        >
-                          <span className="mood-people-avatar">{initial}</span>
-                          <span className="mood-people-meta">
-                            <strong>{contact.name || contact.email}</strong>
-                            {contact.name && <small>{contact.email}</small>}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {reportConfig.emails.length > 0 && (
-                <div className="mood-email-chips">
-                  {reportConfig.emails.map((email) => (
-                    <span key={email} className="mood-email-chip">
-                      {email}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateReportConfig((prev) => ({
-                            ...prev,
-                            emails: prev.emails.filter((item) => item !== email),
-                          }))
-                        }
-                        aria-label={`Remover ${email}`}
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="mood-report-summary">
-              <span>Período atual: {periodLabel}</span>
-              <span>Registros incluídos: {periodEntries.length}</span>
-              {reportConfig.lastSentDateYmd && (
-                <span>Último envio: {reportConfig.lastSentDateYmd}</span>
-              )}
-            </div>
-
-            <div className="mood-report-actions">
-              <button type="button" className="btn" onClick={handleDownloadPdf}>
-                <Download size={16} />
-                <span>Baixar PDF</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void handleSendEmailReport(false)}
-                disabled={isSendingReport || googleAccounts.length === 0}
-              >
-                {isSendingReport ? (
-                  <Loader2 size={16} className="spin" />
-                ) : (
-                  <Send size={16} />
-                )}
-                <span>Enviar PDF por E-mail</span>
-              </button>
-            </div>
+            <p className="mood-muted-note">
+              Para baixar o PDF de um período específico (7, 14, 21, 28 dias ou datas livres), use a aba <strong>Histórico</strong>.
+            </p>
           </div>
         </div>
       )}

@@ -1,7 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  Alert,
+  Button,
+  Chip,
+  Disclosure,
+  FieldError,
+  Input,
+  Kbd,
+  TextField,
+} from '@heroui/react';
 import { Check, Hash, Layers, Plus, Tag, X } from 'lucide-react';
 import { SchedulePicker } from './SchedulePicker';
-import { useModalDialog } from '../hooks/useModalDialog';
+import { ResponsiveModal } from './dialogs/ResponsiveModal';
+import { FormSection } from './dialogs/FormSection';
 import {
   CATEGORY_META,
   TAG_COLORS,
@@ -14,6 +25,7 @@ import {
   type TaskLabel,
   type UserCategory,
 } from '../lib/priority';
+import { cn } from '../lib/utils';
 
 interface QuickAddDialogProps {
   open: boolean;
@@ -27,12 +39,11 @@ interface QuickAddDialogProps {
   onOpenNewLabel: () => void;
 }
 
-function getTierClass(score: number | null): string {
-  if (score === null) return 'tier-fixed';
-  if (score >= 9) return 'tier-critical';
-  if (score >= 7) return 'tier-high';
-  if (score >= 4) return 'tier-medium';
-  return 'tier-low';
+function getPriorityChipClass(score: number | null): string {
+  if (score === null) return 'bg-surface-tertiary text-foreground';
+  if (score >= 7) return 'bg-danger/15 text-danger';
+  if (score >= 4) return 'bg-warning/15 text-warning';
+  return 'bg-success/15 text-success';
 }
 
 export function QuickAddDialog({
@@ -43,7 +54,6 @@ export function QuickAddDialog({
   onCreateTask,
   onOpenNewLabel,
 }: QuickAddDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [titleInput, setTitleInput] = useState('');
@@ -57,17 +67,17 @@ export function QuickAddDialog({
   const [durationMinutes, setDurationMinutes] = useState<number | undefined>(undefined);
   const [isRecurring, setIsRecurring] = useState(false);
   const [dueString, setDueString] = useState<string | undefined>(undefined);
-  const [showLabelsTray, setShowLabelsTray] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [formError, setFormError] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isPending, setIsPending] = useState(false);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
-
-  useModalDialog(dialogRef, open, onClose);
 
   useEffect(() => {
     if (open) {
       setFormError(false);
-      // Focus title input once modal is open in top layer
+      setSubmitError(null);
       requestAnimationFrame(() => inputRef.current?.focus());
     } else {
       setTitleInput('');
@@ -81,8 +91,10 @@ export function QuickAddDialog({
       setDurationMinutes(undefined);
       setIsRecurring(false);
       setDueString(undefined);
-      setShowLabelsTray(false);
+      setDetailsOpen(false);
       setFormError(false);
+      setSubmitError(null);
+      setIsPending(false);
       setMentionIdx(0);
       setMentionDismissed(false);
     }
@@ -134,6 +146,7 @@ export function QuickAddDialog({
       setScheduledAt(parsed.detectedScheduledAt ?? '');
     }
   }, [parsed.detectedScheduledAt, manualSchedule]);
+
   const textMatched = useMemo(
     () => matchCategoryByText(titleInput, selectedLabels, categories),
     [titleInput, selectedLabels, categories]
@@ -226,8 +239,7 @@ export function QuickAddDialog({
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitTask = async () => {
     const clean = parsed.cleanTitle || titleInput.trim();
     if (!clean) {
       setFormError(true);
@@ -236,7 +248,6 @@ export function QuickAddDialog({
     }
 
     const combinedLabels = liveLabels;
-
     const newTask: PriorityTask = {
       id: crypto.randomUUID(),
       title: clean,
@@ -256,8 +267,16 @@ export function QuickAddDialog({
       dueString,
     };
 
-    dialogRef.current?.close();
-    await onCreateTask(newTask, combinedLabels);
+    setIsPending(true);
+    setSubmitError(null);
+    try {
+      onClose();
+      await onCreateTask(newTask, combinedLabels);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Erro ao criar tarefa.');
+    } finally {
+      setIsPending(false);
+    }
   };
 
   const activeLabelCount = Array.from(
@@ -265,33 +284,80 @@ export function QuickAddDialog({
   ).length;
 
   return (
-    <dialog
-      ref={dialogRef}
-      closedby="any"
-      className="quick-add-dialog"
-      aria-labelledby="quick-add-title"
+    <ResponsiveModal
+      isOpen={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title="Nova tarefa"
+      description="Digite naturalmente: código (OCR, INP, RDM), @etiqueta, st-N ou data/hora."
+      size="md"
+      footer={
+        <div className="flex w-full items-center justify-between gap-3">
+          <span className="truncate text-xs text-muted">
+            {scheduledAt
+              ? 'Agendadas'
+              : activeCategoryAndScale
+                ? `${activeCategoryAndScale.category.name} — ${activeCategoryAndScale.scale.name}`
+                : CATEGORY_META[effectiveCategory].workgroup}{' '}
+            • {livePriority.sizeLabel}
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onPress={onClose}
+              className="rounded-xl"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              isPending={isPending}
+              isDisabled={isPending}
+              onPress={() => void submitTask()}
+              className="gap-1.5 rounded-xl font-semibold"
+            >
+              <Plus size={15} />
+              <span>Adicionar</span>
+              <Kbd className="hidden sm:inline-flex bg-accent-foreground/15 text-accent-foreground">
+                ↵
+              </Kbd>
+            </Button>
+          </div>
+        </div>
+      }
     >
-      <form className="quick-add-form" onSubmit={handleSubmit} noValidate>
-        <div className="quick-add-body">
-          <div className="quick-add-top">
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <h1 id="quick-add-title" className="visually-hidden">
-                Adicionar nova tarefa
-              </h1>
-              <input
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submitTask();
+        }}
+        noValidate
+      >
+        {/* Main natural-language input + live priority chip */}
+        <div className="relative space-y-2">
+          <div className="flex items-start gap-2">
+            <TextField
+              isInvalid={formError}
+              className="flex-1"
+              value={titleInput}
+              onChange={(val) => {
+                setTitleInput(val);
+                setMentionDismissed(false);
+                if (formError) setFormError(false);
+              }}
+            >
+              <Input
                 ref={inputRef}
                 id="quick-add-input"
-                name="taskTitle"
-                type="text"
-                autoFocus
-                className={`quick-add-input ${formError ? 'user-invalid-fallback' : ''}`}
-                placeholder="Nome da tarefa ou código (@ etiqueta)"
-                value={titleInput}
-                onChange={(e) => {
-                  setTitleInput(e.target.value);
-                  setMentionDismissed(false);
-                  if (formError) setFormError(false);
-                }}
+                aria-label="Nome da tarefa ou código"
+                placeholder="Ex: OCR012 Revisar relatório @work st-2 amanhã 14:00"
+                className="w-full text-base"
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing) {
                     if (e.key === 'Enter') e.preventDefault();
@@ -305,272 +371,284 @@ export function QuickAddDialog({
                     }
                     if (e.key === 'ArrowUp') {
                       e.preventDefault();
-                      setMentionIdx((i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length);
+                      setMentionIdx(
+                        (i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length
+                      );
                       return;
                     }
                     if (e.key === 'Enter' || e.key === 'Tab') {
                       e.preventDefault();
-                      const picked = mentionSuggestions[mentionIdx] ?? mentionSuggestions[0];
-                      if (picked) pickMentionLabel(picked.name);
+                      pickMentionLabel(mentionSuggestions[mentionIdx].name);
                       return;
                     }
                     if (e.key === 'Escape') {
                       e.preventDefault();
-                      e.stopPropagation();
                       setMentionDismissed(true);
                       return;
                     }
                   }
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+                    e.preventDefault();
+                    void submitTask();
+                  }
                 }}
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                enterKeyHint="done"
-                required
-                aria-invalid={formError ? 'true' : 'false'}
               />
-              {mentionSuggestions.length > 0 && (
-                <div
-                  role="listbox"
-                  aria-label="Sugestões de etiqueta"
-                  style={{
-                    marginTop: '0.35rem',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: '8px',
-                    background: 'var(--bg-surface)',
-                    boxShadow: '0 8px 24px rgba(0,0,0,0.22)',
-                    padding: '0.25rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '2px',
-                    maxHeight: '190px',
-                    overflowY: 'auto',
-                  }}
-                >
-                  {mentionSuggestions.map((lbl, idx) => (
-                    <button
-                      key={lbl.id}
-                      type="button"
-                      role="option"
-                      aria-selected={idx === mentionIdx}
-                      onMouseDown={(ev) => {
-                        ev.preventDefault();
-                        pickMentionLabel(lbl.name);
-                      }}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        width: '100%',
-                        textAlign: 'left',
-                        padding: '0.4rem 0.6rem',
-                        border: 0,
-                        borderRadius: '6px',
-                        cursor: 'pointer',
-                        fontSize: '0.84rem',
-                        color: 'var(--text-primary)',
-                        background:
-                          idx === mentionIdx ? 'var(--bg-hover)' : 'transparent',
-                      }}
-                    >
-                      <span
-                        className="color-dot"
-                        style={{ backgroundColor: TAG_COLORS[lbl.color]?.dot ?? '#787774' }}
-                      />
-                      <span>{lbl.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              {formError && (
-                <span className="error-msg" role="alert">
-                  Digite o nome ou código da tarefa.
-                </span>
-              )}
-            </div>
+              {formError && <FieldError>Digite o nome ou código da tarefa.</FieldError>}
+            </TextField>
 
-            <div className="quick-add-score-wrap">
-              <span
-                className={`priority-pill quick-add-score ${getTierClass(livePriority.score)}`}
-                aria-live="polite"
-                title={
-                  livePriority.base !== null
-                    ? `Base ${livePriority.base} ${livePriority.sizeAdjustment >= 0 ? `+${livePriority.sizeAdjustment}` : livePriority.sizeAdjustment}`
-                    : 'Agendada'
-                }
-              >
-                {livePriority.score !== null ? `P${livePriority.score}` : 'AGEND'}
-              </span>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => dialogRef.current?.close()}
-                aria-label="Fechar"
-              >
-                <X size={16} />
-              </button>
-            </div>
+            <Chip
+              size="sm"
+              variant="soft"
+              aria-live="polite"
+              className={cn(
+                'mt-1.5 shrink-0 font-semibold tabular-nums',
+                getPriorityChipClass(livePriority.score)
+              )}
+            >
+              {livePriority.score !== null ? `P${livePriority.score}` : 'AGEND'}
+            </Chip>
           </div>
 
-          {/* Detected / selected pills */}
-          {(parsed.code || selectedLabels.length > 0 || parsed.extractedLabels.length > 0) && (
-            <div className="quick-add-detected">
-              {parsed.code && <span className="code-pill">{parsed.code}</span>}
-              {Array.from(new Set([...selectedLabels, ...parsed.extractedLabels])).map((tag) => (
+          {/* @mention autocomplete dropdown */}
+          {mentionSuggestions.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="Sugestões de etiquetas"
+              className="z-20 max-h-48 overflow-y-auto rounded-xl bg-overlay p-1.5 shadow-lg"
+            >
+              {mentionSuggestions.map((lbl, idx) => (
                 <button
-                  key={tag}
+                  key={lbl.id}
                   type="button"
-                  className="label-chip is-selected"
-                  onClick={() => handleToggleLabel(tag)}
-                  title="Remover etiqueta"
+                  role="option"
+                  aria-selected={idx === mentionIdx}
+                  onMouseDown={(ev) => {
+                    ev.preventDefault();
+                    pickMentionLabel(lbl.name);
+                  }}
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-sm text-foreground transition-colors',
+                    idx === mentionIdx ? 'bg-surface-tertiary' : 'hover:bg-surface-secondary'
+                  )}
                 >
-                  {tag}
-                  <X size={11} />
+                  <span
+                    style={{ '--dot': TAG_COLORS[lbl.color]?.dot ?? '#787774' } as CSSProperties}
+                    className="size-2.5 shrink-0 rounded-full bg-(--dot)"
+                  />
+                  <span>{lbl.name}</span>
                 </button>
               ))}
             </div>
           )}
+        </div>
 
-          {/* Compact Todoist-style Action Chips Row */}
-          <div className="quick-add-chips">
-            {/* Subtasks Stepper (0+) */}
-            <div className="qa-chip-group" title="Subtarefas (ST) — ou digite st-N no título">
-              <Hash size={13} className="qa-chip-icon" />
-              <span className="qa-chip-label">ST</span>
-              <div className="stepper stepper-compact">
+        {/* Parsed / detected chips */}
+        {(parsed.code || scheduledAt || liveLabels.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {parsed.code && (
+              <Chip size="sm" variant="soft" className="bg-accent/15 text-foreground font-semibold">
+                {parsed.code}
+              </Chip>
+            )}
+            {scheduledAt && (
+              <Chip size="sm" variant="soft" className="gap-1 bg-surface-secondary text-foreground">
+                <span>{scheduledAt.replace('T', ' ')}</span>
                 <button
                   type="button"
-                  aria-label="Diminuir subtarefas"
+                  aria-label="Remover agendamento"
                   onClick={() => {
-                    setManualSubtasks(true);
-                    setTaskCount((c) => Math.max(0, c - 1));
+                    setManualSchedule(true);
+                    setScheduledAt('');
                   }}
+                  className="ml-0.5 rounded-full hover:text-danger"
                 >
-                  −
+                  <X size={11} />
                 </button>
-                <span className="stepper-val">{taskCount}</span>
+              </Chip>
+            )}
+            {Array.from(new Set([...selectedLabels, ...parsed.extractedLabels])).map((tag) => (
+              <Chip key={tag} size="sm" variant="soft" className="gap-1 bg-surface-tertiary text-foreground">
+                <span>@{tag}</span>
                 <button
                   type="button"
-                  aria-label="Aumentar subtarefas"
-                  onClick={() => {
-                    setManualSubtasks(true);
-                    setTaskCount((c) => Math.min(99, c + 1));
-                  }}
+                  aria-label={`Remover etiqueta ${tag}`}
+                  onClick={() => handleToggleLabel(tag)}
+                  className="ml-0.5 rounded-full hover:text-danger"
                 >
-                  +
+                  <X size={11} />
                 </button>
-              </div>
-            </div>
-
-            {/* Compact Context Selector */}
-            <div className="qa-select-wrap">
-              <Layers size={13} className="qa-chip-icon" />
-              <select
-                aria-label="Categoria e Escala"
-                className="qa-select"
-                value={
-                  activeCategoryAndScale
-                    ? `${activeCategoryAndScale.category.id}::${activeCategoryAndScale.scale.id}`
-                    : ''
-                }
-                onChange={(e) => handleSelectCategoryScale(e.target.value)}
-              >
-                {categories.map((cat) => (
-                  <optgroup key={cat.id} label={cat.name}>
-                    {cat.scales.map((sc) => (
-                      <option key={sc.id} value={`${cat.id}::${sc.id}`}>
-                        {cat.name} — {sc.name} ({sc.baseScore === null ? 'Fixo' : sc.baseScore})
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </div>
-
-            {/* Labels Toggle Button */}
-            <button
-              type="button"
-              className={`qa-chip-btn ${showLabelsTray || activeLabelCount > 0 ? 'is-active' : ''}`}
-              onClick={() => setShowLabelsTray((v) => !v)}
-            >
-              <Tag size={13} />
-              Etiquetas{activeLabelCount > 0 ? ` (${activeLabelCount})` : ''}
-            </button>
-
-            {/* Schedule Popover Picker */}
-            <SchedulePicker
-              value={scheduledAt}
-              durationMinutes={durationMinutes}
-              isRecurring={isRecurring}
-              dueString={dueString}
-              onChange={(nextVal, nextDur, nextRec) => {
-                setManualSchedule(true);
-                setScheduledAt(nextVal);
-                setDurationMinutes(nextDur);
-                if (nextRec) {
-                  setIsRecurring(nextRec.isRecurring);
-                  setDueString(nextRec.dueString);
-                }
-              }}
-            />
+              </Chip>
+            ))}
           </div>
+        )}
 
-          {/* Expandable Labels Tray (only when clicked) */}
-          {showLabelsTray && (
-            <div className="qa-tray">
-              {labels.map((lbl) => {
-                const selected = selectedLabels.includes(lbl.name);
-                return (
-                  <button
-                    key={lbl.id}
-                    type="button"
-                    className={`label-chip ${selected ? 'is-selected' : ''}`}
-                    onClick={() => handleToggleLabel(lbl.name)}
-                  >
-                    <span
-                      className="color-dot"
-                      style={{ backgroundColor: TAG_COLORS[lbl.color]?.dot ?? '#787774' }}
-                    />
-                    {lbl.name}
-                    {selected && <Check size={11} />}
-                  </button>
-                );
-              })}
-              <button
+        {/* Schedule quick action + collapsible Details */}
+        <div className="flex flex-wrap items-center gap-2">
+          <SchedulePicker
+            value={scheduledAt}
+            durationMinutes={durationMinutes}
+            isRecurring={isRecurring}
+            dueString={dueString}
+            onChange={(nextVal, nextDur, nextRec) => {
+              setManualSchedule(true);
+              setScheduledAt(nextVal);
+              setDurationMinutes(nextDur);
+              if (nextRec) {
+                setIsRecurring(nextRec.isRecurring);
+                setDueString(nextRec.dueString);
+              }
+            }}
+          />
+
+          <Disclosure isExpanded={detailsOpen} onExpandedChange={setDetailsOpen} className="w-full">
+            <Disclosure.Heading>
+              <Button
+                slot="trigger"
                 type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={onOpenNewLabel}
+                variant="ghost"
+                size="sm"
+                className="gap-1.5 rounded-xl text-xs text-muted hover:text-foreground"
               >
-                + Nova etiqueta
-              </button>
-            </div>
-          )}
+                <Layers size={14} />
+                <span>Detalhes</span>
+                {activeLabelCount > 0 && (
+                  <span className="rounded-full bg-accent/15 px-1.5 text-[11px] font-semibold text-foreground">
+                    {activeLabelCount}
+                  </span>
+                )}
+                <Disclosure.Indicator />
+              </Button>
+            </Disclosure.Heading>
+            <Disclosure.Content>
+              <Disclosure.Body className="mt-2 space-y-4 rounded-xl bg-surface-secondary p-3.5">
+                <FormSection title="Classificação e Subtarefas">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="qa-category-select"
+                        className="text-xs font-medium text-muted"
+                      >
+                        Categoria e Escala
+                      </label>
+                      <select
+                        id="qa-category-select"
+                        className="h-9 w-full rounded-lg border border-field-border bg-field px-2.5 text-sm text-foreground"
+                        value={
+                          activeCategoryAndScale
+                            ? `${activeCategoryAndScale.category.id}::${activeCategoryAndScale.scale.id}`
+                            : ''
+                        }
+                        onChange={(e) => handleSelectCategoryScale(e.target.value)}
+                      >
+                        {categories.map((cat) => (
+                          <optgroup key={cat.id} label={cat.name}>
+                            {cat.scales.map((sc) => (
+                              <option key={sc.id} value={`${cat.id}::${sc.id}`}>
+                                {cat.name} — {sc.name} (
+                                {sc.baseScore === null ? 'Fixo' : sc.baseScore})
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-xs font-medium text-muted flex items-center gap-1">
+                        <Hash size={12} /> Subtarefas (ST)
+                      </span>
+                      <div className="flex h-9 items-center gap-2 rounded-lg border border-field-border bg-field px-2.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          isIconOnly
+                          aria-label="Diminuir subtarefas"
+                          onPress={() => {
+                            setManualSubtasks(true);
+                            setTaskCount((c) => Math.max(0, c - 1));
+                          }}
+                          className="h-6 w-6 rounded-lg"
+                        >
+                          −
+                        </Button>
+                        <span className="flex-1 text-center text-sm font-semibold tabular-nums">
+                          {taskCount}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          isIconOnly
+                          aria-label="Aumentar subtarefas"
+                          onPress={() => {
+                            setManualSubtasks(true);
+                            setTaskCount((c) => Math.min(99, c + 1));
+                          }}
+                          className="h-6 w-6 rounded-lg"
+                        >
+                          +
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </FormSection>
+
+                <FormSection title="Etiquetas">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {labels.map((lbl) => {
+                      const selected = selectedLabels.includes(lbl.name);
+                      return (
+                        <button
+                          key={lbl.id}
+                          type="button"
+                          onClick={() => handleToggleLabel(lbl.name)}
+                          className={cn(
+                            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+                            selected
+                              ? 'border-accent bg-accent/15 text-foreground'
+                              : 'bg-surface text-muted hover:text-foreground'
+                          )}
+                        >
+                          <span
+                            style={
+                              {
+                                '--dot': TAG_COLORS[lbl.color]?.dot ?? '#787774',
+                              } as CSSProperties
+                            }
+                            className="size-2 rounded-full bg-(--dot)"
+                          />
+                          <span>{lbl.name}</span>
+                          {selected && <Check size={11} />}
+                        </button>
+                      );
+                    })}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onPress={onOpenNewLabel}
+                      className="h-7 gap-1 rounded-full px-2.5 text-xs text-muted hover:text-foreground"
+                    >
+                      <Tag size={12} />
+                      <span>+ Nova etiqueta</span>
+                    </Button>
+                  </div>
+                </FormSection>
+              </Disclosure.Body>
+            </Disclosure.Content>
+          </Disclosure>
         </div>
 
-        {/* Todoist-style Footer */}
-        <div className="quick-add-footer">
-          <span className="hint-text">
-            {scheduledAt
-              ? 'Agendadas'
-              : activeCategoryAndScale
-                ? `${activeCategoryAndScale.category.name} — ${activeCategoryAndScale.scale.name}`
-                : CATEGORY_META[effectiveCategory].workgroup}{' '}
-            • {livePriority.sizeLabel}
-          </span>
-          <div className="quick-add-footer-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => dialogRef.current?.close()}
-            >
-              Cancelar
-            </button>
-            <button type="submit" className="btn btn-primary">
-              <Plus size={15} /> Adicionar tarefa
-            </button>
-          </div>
-        </div>
+        {submitError && (
+          <Alert status="danger" role="alert" className="rounded-lg">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description>{submitError}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        )}
       </form>
-    </dialog>
+    </ResponsiveModal>
   );
 }

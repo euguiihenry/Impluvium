@@ -1,0 +1,155 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+/* ==========================================================================
+   Impluvium Design Tokens — HeroUI v3 Warm Neutral + Golden Brand
+   ========================================================================== */
+:root {
+  color-scheme: light;
+
+  /* Radii: controls 8px, cards 12px, modal/drawer 16px */
+  --radius: 0.5rem;
+  --field-radius: 0.5rem;
+  --border-width: 1px;
+  --field-border-width: 1px;
+
+  /* Brand */
+  --accent: #e4ad1c;
+  --accent-foreground: #1a1506;
+  --focus: #e4ad1c;
+
+  /* Warm Neutrals (Light: canvas < surface < overlay) */
+  --background: #f6f3ed;
+  --foreground: #231f1a;
+
+  --surface: #ffffff;
+  --surface-foreground: #231f1a;
+  --surface-secondary: #f1ede5;
+  --surface-secondary-foreground: #231f1a;
+  --surface-tertiary: #e9e3d8;
+  --surface-tertiary-foreground: #231f1a;
+
+  --overlay: #ffffff;
+  --overlay-foreground: #231f1a;
+
+  --muted: #6e665c;
+  --default: #efeae0;
+  --default-foreground: #231f1a;
+
+  --border: #e8e2d7;
+  --separator: #eeeae1;
+
+  /* Form Fields */
+  --field-background: #ffffff;
+  --field-foreground: #231f1a;
+  --field-placeholder: #7c7368;
+  --field-border: #d9d1c2;
+
+  /* Status (harmonized warm tones, warning distinct from golden brand) */
+  --success: #2a8a44;
+  --success-foreground: #ffffff;
+  --warning: #d96b1f;
+  --warning-foreground: #ffffff;
+  --danger: #c6362b;
+  --danger-foreground: #ffffff;
+
+  /* Layered Soft Shadows -> Minimal Shadows (tone first, shadow only for floating elements) */
+  --surface-shadow: 0 1px 2px rgba(35, 31, 26, 0.04);
+  --overlay-shadow: 0 4px 16px rgba(35, 31, 26, 0.08), 0 16px 36px rgba(35, 31, 26, 0.1);
+  --field-shadow: none;
+
+  /* Gravitus System Colors (Light) */
+  --system-1: #b5840b;
+  --system-2: #2f6f9f;
+  --system-3: #2a8a44;
+  --system-4: #a8552f;
+  --system-5: #7250a8;
+  --system-6: #1f7d7a;
+  --system-7: #a43c5e;
+  --system-8: #6a6258;
+}
+
+.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Brand */
+  --accent: #f2c44d;
+  --accent-foreground: #1a1506;
+  --focus: #f2c44d;
+
+  /* Warm Neutrals (Dark: canvas < surface < overlay) */
+  --background: #14110e;
+  --foreground: #f4efe6;
+
+  --surface: #1f1b16;
+  --surface-foreground: #f4efe6;
+  --surface-secondary: #28231d;
+  --surface-secondary-foreground: #f4efe6;
+  --surface-tertiary: #312b24;
+  --surface-tertiary-foreground: #f4efe6;
+
+  --overlay: #26211b;
+  --overlay-foreground: #f4efe6;
+
+  --muted: #a69c8e;
+  --default: #2b251f;
+  --default-foreground: #f4efe6;
+
+  --border: #2f2922;
+  --separator: #2a241d;
+
+  /* Form Fields */
+  --field-background: #1f1b16;
+  --field-foreground: #f4efe6;
+  --field-placeholder: #8f8578;
+  --field-border: #3f372e;
+
+  /* Status */
+  --success: #46b865;
+  --success-foreground: #102015;
+  --warning: #ee7d2d;
+  --warning-foreground: #1a1108;
+  --danger: #e2584d;
+  --danger-foreground: #ffffff;
+
+  /* Minimal Shadows (dark uses surface tone step instead of outlines) */
+  --surface-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --overlay-shadow: 0 0 0 1px rgba(244, 239, 230, 0.08), 0 16px 40px rgba(0, 0, 0, 0.55);
+  --field-shadow: none;
+
+  /* Gravitus System Colors (Dark) */
+  --system-1: #f2c44d;
+  --system-2: #64a8db;
+  --system-3: #57c775;
+  --system-4: #e88e5a;
+  --system-5: #ad8ce3;
+  --system-6: #4ec2be;
+  --system-7: #e07a9c;
+  --system-8: #a99f93;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --color-brand-50: #fefaf0;
+  --color-brand-100: #fcf1d4;
+  --color-brand-200: #f8e0a3;
+  --color-brand-300: #f4cc6c;
+  --color-brand-400: #f2c44d;
+  --color-brand-500: #e4ad1c;
+  --color-brand-600: #c48b11;
+  --color-brand-700: #9c6710;
+  --color-brand-800: #7c5014;
+  --color-brand-900: #664215;
+  --color-brand-950: #1a1506;
+}
+
+@layer base {
+  body {
+    @apply bg-background text-foreground font-sans antialiased min-h-dvh;
+  }
+}

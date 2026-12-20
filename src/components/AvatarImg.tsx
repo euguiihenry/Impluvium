@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 
 interface AvatarImgProps {
   src?: string | null;
@@ -13,12 +13,17 @@ export function AvatarImg({ src, name, size }: AvatarImgProps) {
     setFailed(false);
   }, [src]);
 
-  const sizeStyle = size ? { width: `${size}px`, height: `${size}px` } : undefined;
+  const sizeVar = size ? ({ '--sz': `${size}px` } as CSSProperties) : undefined;
+  const sizeClass = size ? 'w-(--sz) h-(--sz)' : 'size-7';
   const initial = (name || '?')[0]?.toUpperCase() || '?';
 
   if (!src || failed) {
     return (
-      <span className="cal-avatar-fallback" style={sizeStyle} aria-hidden="true">
+      <span
+        style={sizeVar}
+        aria-hidden="true"
+        className={`${sizeClass} inline-flex shrink-0 items-center justify-center rounded-full bg-accent/20 text-xs font-semibold text-foreground`}
+      >
         {initial}
       </span>
     );
@@ -28,8 +33,8 @@ export function AvatarImg({ src, name, size }: AvatarImgProps) {
     <img
       src={src}
       alt={name}
-      className="cal-avatar"
-      style={sizeStyle}
+      style={sizeVar}
+      className={`${sizeClass} shrink-0 rounded-full object-cover`}
       referrerPolicy="no-referrer"
       loading="eager"
       decoding="async"

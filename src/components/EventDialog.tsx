@@ -1,8 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Check, Clock, Copy, ExternalLink, MapPin, Trash2, UserPlus, Video, X } from 'lucide-react';
-import { useModalDialog } from '../hooks/useModalDialog';
+import { useEffect, useMemo, useState } from 'react';
+import { Check, Clock, Copy, ExternalLink, MapPin, Trash2, UserPlus, Video, X } from 'lucide-react';
+import {
+  Alert,
+  Button,
+  Chip,
+  Input,
+  Label,
+  Switch,
+  TextArea,
+  TextField,
+} from '@heroui/react';
+import { ResponsiveModal } from './dialogs/ResponsiveModal';
+import { ConfirmDialog } from './dialogs/ConfirmDialog';
+import { FormSection } from './dialogs/FormSection';
+import { FieldRow } from './dialogs/FieldRow';
 import {
   fetchAccountContacts,
+  getValidGoogleAccessToken,
   type CalendarEventPayload,
   type GoogleAccountConnection,
   type GoogleCalendarEventItem,
@@ -188,8 +202,6 @@ export function EventDialog({
   onSaveEvent,
   onDeleteEvent,
 }: EventDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-
   const accountsWithWritable = useMemo(() => {
     return accounts
       .map((acc) => ({
@@ -230,7 +242,7 @@ export function EventDialog({
     );
   }, [accountsWithWritable, selectedAccountId]);
 
-  useModalDialog(dialogRef, open, onClose);
+  // Modal lifecycle managed by ResponsiveModal
 
   useEffect(() => {
     if (!open) return;
@@ -316,14 +328,17 @@ export function EventDialog({
       return;
     }
     const acc = accounts.find((a) => a.id === selectedAccountId);
-    if (!acc?.accessToken) {
+    if (!acc) {
       setAccountContacts([]);
       return;
     }
     let cancelled = false;
-    void fetchAccountContacts(acc.accessToken, acc.email).then((items) => {
-      if (!cancelled) setAccountContacts(items);
-    });
+    void getValidGoogleAccessToken(acc)
+      .then((token) => fetchAccountContacts(token, acc.email))
+      .then((items) => {
+        if (!cancelled) setAccountContacts(items);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -454,7 +469,7 @@ export function EventDialog({
         setGeneratedMeetLink(meetUrl);
         setCreatedDoneWithMeet(true);
       } else {
-        dialogRef.current?.close();
+        onClose();
       }
     } finally {
       setSubmitting(false);
@@ -466,96 +481,135 @@ export function EventDialog({
     setSubmitting(true);
     try {
       await onDeleteEvent(editingEvent);
-      dialogRef.current?.close();
+      onClose();
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <dialog ref={dialogRef} closedby="any" aria-labelledby="event-dialog-title">
-      <form className="dialog-inner" onSubmit={handleSubmit}>
-        <div className="dialog-header">
-          <h1 id="event-dialog-title">
-            <Calendar size={17} style={{ verticalAlign: 'text-bottom', marginInlineEnd: '0.35rem' }} />
-            {editingEvent ? 'Editar Evento' : 'Novo Evento no Google Calendar'}
-          </h1>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => dialogRef.current?.close()}
-            aria-label="Fechar"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        {createdDoneWithMeet && generatedMeetLink ? (
-          <div className="event-meet-created-view">
-            <div className="event-meet-link-box">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                <Video size={16} style={{ color: '#00897b', flexShrink: 0 }} />
-                <strong>Reunião do Google Meet gerada!</strong>
+    <>
+      <ResponsiveModal
+        isOpen={open}
+        onOpenChange={(next) => {
+          if (!next) onClose();
+        }}
+        title={editingEvent ? 'Editar Evento' : 'Novo Evento no Google Calendar'}
+        size="lg"
+        footer={
+          createdDoneWithMeet && generatedMeetLink ? (
+            <div className="flex w-full justify-end">
+              <Button variant="primary" onPress={onClose} className="rounded-xl font-semibold">
+                Concluir
+              </Button>
+            </div>
+          ) : accountsWithWritable.length > 0 ? (
+            <div className="flex w-full items-center justify-between gap-2">
+              <div>
+                {editingEvent && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    isDisabled={submitting}
+                    onPress={() => setConfirmingDelete(true)}
+                    className="gap-1.5 rounded-xl text-danger hover:bg-danger/10"
+                  >
+                    <Trash2 size={14} />
+                    <span>Excluir</span>
+                  </Button>
+                )}
               </div>
-              <div className="event-meet-url-row">
-                <code className="event-meet-code">{generatedMeetLink}</code>
-                <button
+              <div className="flex items-center gap-2">
+                <Button
                   type="button"
-                  className="btn btn-sm"
-                  onClick={() => handleCopyMeetLink(generatedMeetLink)}
+                  variant="secondary"
+                  onPress={onClose}
+                  className="rounded-xl"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  form="event-dialog-form"
+                  variant="primary"
+                  isPending={submitting}
+                  isDisabled={submitting}
+                  className="rounded-xl font-semibold"
+                >
+                  {submitting
+                    ? 'Salvando…'
+                    : editingEvent
+                      ? 'Salvar alterações'
+                      : 'Criar evento'}
+                </Button>
+              </div>
+            </div>
+          ) : undefined
+        }
+      >
+        {createdDoneWithMeet && generatedMeetLink ? (
+          <div className="space-y-4">
+            <Alert status="success" className="rounded-lg">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Title>Reunião do Google Meet gerada!</Alert.Title>
+                <Alert.Description>
+                  Código da reunião: <strong>{generatedMeetLink.split('/').pop()}</strong>
+                </Alert.Description>
+              </Alert.Content>
+            </Alert>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-secondary p-3">
+              <code className="truncate text-xs font-mono text-foreground">
+                {generatedMeetLink}
+              </code>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => handleCopyMeetLink(generatedMeetLink)}
+                  className="gap-1.5 rounded-xl"
                 >
                   {copiedMeet ? <Check size={13} /> : <Copy size={13} />}
-                  {copiedMeet ? 'Copiado' : 'Copiar'}
-                </button>
+                  <span>{copiedMeet ? 'Copiado' : 'Copiar'}</span>
+                </Button>
                 <a
                   href={generatedMeetLink}
                   target="_blank"
-                  rel="noreferrer"
-                  className="btn btn-sm btn-primary"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-accent-foreground"
                 >
-                  <ExternalLink size={13} /> Abrir
+                  <ExternalLink size={13} />
+                  <span>Abrir</span>
                 </a>
               </div>
-              <span className="hint-text">
-                Código da reunião: <strong>{generatedMeetLink.split('/').pop()}</strong>
-              </span>
-            </div>
-            <div className="dialog-footer" style={{ justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => dialogRef.current?.close()}
-              >
-                Concluir
-              </button>
             </div>
           </div>
         ) : accountsWithWritable.length === 0 ? (
-          <p className="hint-text">
+          <p className="text-sm text-muted">
             Conecte pelo menos uma conta Google na barra lateral do Calendário para criar ou editar eventos.
           </p>
         ) : (
-          <>
-            <div className="field">
-              <label htmlFor="event-summary">Título do evento</label>
-              <input
+          <form id="event-dialog-form" onSubmit={handleSubmit} className="space-y-5">
+            <TextField isRequired value={summary} onChange={setSummary}>
+              <Label htmlFor="event-summary">Título do evento</Label>
+              <Input
                 id="event-summary"
-                type="text"
-                className="notion-title-input"
-                placeholder="Ex: Daily, Alinhamento, Revisão RDM..."
-                value={summary}
-                onChange={(e) => setSummary(e.target.value)}
-                required
                 autoFocus
+                placeholder="Ex: Daily, Alinhamento, Revisão RDM…"
+                className="w-full text-base font-medium"
               />
-            </div>
+            </TextField>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
-              <div className="field">
-                <label htmlFor="event-account-select">Conta Google</label>
+            <FieldRow cols={2}>
+              <div className="space-y-1">
+                <label htmlFor="event-account-select" className="text-xs font-medium text-muted">
+                  Conta Google
+                </label>
                 <select
                   id="event-account-select"
-                  className="text-input"
+                  className="h-9 w-full rounded-lg border border-field-border bg-field px-3 text-sm text-foreground disabled:opacity-60"
                   value={selectedAccountId}
                   onChange={(e) => handleAccountChange(e.target.value)}
                   disabled={Boolean(editingEvent)}
@@ -568,11 +622,13 @@ export function EventDialog({
                 </select>
               </div>
 
-              <div className="field">
-                <label htmlFor="event-calendar-target">Calendário</label>
+              <div className="space-y-1">
+                <label htmlFor="event-calendar-target" className="text-xs font-medium text-muted">
+                  Calendário
+                </label>
                 <select
                   id="event-calendar-target"
-                  className="text-input"
+                  className="h-9 w-full rounded-lg border border-field-border bg-field px-3 text-sm text-foreground disabled:opacity-60"
                   value={selectedCalendarId}
                   onChange={(e) => setSelectedCalendarId(e.target.value)}
                   disabled={Boolean(editingEvent)}
@@ -584,282 +640,276 @@ export function EventDialog({
                   ))}
                 </select>
               </div>
-            </div>
+            </FieldRow>
 
-            <div className="dialog-section">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span className="hint-text" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                  <Clock size={14} /> Horário
-                </span>
-                <label className="ocr-chip-toggle">
-                  <input
-                    type="checkbox"
-                    checked={allDay}
-                    onChange={(e) => handleToggleAllDay(e.target.checked)}
-                  />
-                  Dia inteiro
-                </label>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
-                <div className="field">
-                  <label htmlFor="event-start">Início</label>
-                  <input
-                    id="event-start"
-                    type={allDay ? 'date' : 'datetime-local'}
-                    className="text-input"
-                    value={startLocal}
-                    onChange={(e) => handleStartLocalChange(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="event-end">Fim</label>
-                  <input
-                    id="event-end"
-                    type={allDay ? 'date' : 'datetime-local'}
-                    className="text-input"
-                    value={endLocal}
-                    onChange={(e) => setEndLocal(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="field" style={{ position: 'relative' }}>
-              <label htmlFor="event-location">
-                <MapPin size={13} style={{ verticalAlign: 'text-bottom', marginInlineEnd: '0.25rem' }} />
-                Localização (opcional)
-              </label>
-              <input
-                id="event-location"
-                type="text"
-                className="text-input"
-                placeholder="Buscar endereço ou local..."
-                autoComplete="off"
-                value={location}
-                onFocus={() => setShowLocationSuggestions(true)}
-                onBlur={() => {
-                  window.setTimeout(() => setShowLocationSuggestions(false), 180);
-                }}
-                onChange={(e) => {
-                  setLocation(e.target.value);
-                  setShowLocationSuggestions(true);
-                }}
-              />
-              {showLocationSuggestions && locationSuggestions.length > 0 && (
-                <ul className="location-suggestions-menu" role="listbox" aria-label="Sugestões de endereço">
-                  {locationSuggestions.map((s) => (
-                    <li key={s.id}>
-                      <button
-                        type="button"
-                        className="location-suggestion-item"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          const full =
-                            s.fullText || (s.secondary ? `${s.label}, ${s.secondary}` : s.label);
-                          setLocation(full);
-                          setLocationSuggestions([]);
-                          setShowLocationSuggestions(false);
-                        }}
-                      >
-                        <MapPin size={13} style={{ flexShrink: 0, color: 'var(--brand)' }} />
-                        <div className="location-suggestion-text">
-                          <span className="location-suggestion-main">{s.label}</span>
-                          {s.secondary && (
-                            <span className="location-suggestion-sub">{s.secondary}</span>
-                          )}
-                        </div>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="field">
-              <label className="event-meet-toggle">
-                <input
-                  type="checkbox"
-                  checked={addGoogleMeet}
-                  disabled={Boolean(editingEvent?.hangoutLink)}
-                  onChange={(e) => setAddGoogleMeet(e.target.checked)}
-                />
-                <Video size={15} style={{ color: '#00897b' }} />
-                <span>
-                  {editingEvent?.hangoutLink
-                    ? 'Videoconferência do Google Meet vinculada'
-                    : 'Adicionar videoconferência do Google Meet'}
-                </span>
-              </label>
-
-              {generatedMeetLink && (
-                <div className="event-meet-link-box" style={{ marginTop: '0.45rem' }}>
-                  <div className="event-meet-url-row">
-                    <code className="event-meet-code">{generatedMeetLink}</code>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => handleCopyMeetLink(generatedMeetLink)}
-                    >
-                      {copiedMeet ? <Check size={13} /> : <Copy size={13} />}
-                      {copiedMeet ? 'Copiado' : 'Copiar'}
-                    </button>
-                  </div>
-                  <span className="hint-text">
-                    Código: <strong>{generatedMeetLink.split('/').pop()}</strong>
+            <FormSection title="Quando">
+              <div className="rounded-xl bg-surface-secondary p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+                    <Clock size={14} /> Horário
                   </span>
+                  <Switch isSelected={allDay} onChange={handleToggleAllDay}>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
+                    <Switch.Content>
+                      <Label className="text-xs">Dia inteiro</Label>
+                    </Switch.Content>
+                  </Switch>
                 </div>
-              )}
 
-              {addGoogleMeet && !generatedMeetLink && (
-                <span className="hint-text" style={{ marginTop: '0.35rem', display: 'block' }}>
-                  O link e código do Google Meet serão gerados e exibidos logo após criar o evento.
-                </span>
-              )}
-            </div>
+                <FieldRow cols={2}>
+                  <div className="space-y-1">
+                    <label htmlFor="event-start" className="text-xs font-medium text-muted">
+                      Início
+                    </label>
+                    <input
+                      id="event-start"
+                      type={allDay ? 'date' : 'datetime-local'}
+                      className="h-9 w-full rounded-lg border border-field-border bg-field px-3 text-sm text-foreground"
+                      value={startLocal}
+                      onChange={(e) => handleStartLocalChange(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="event-end" className="text-xs font-medium text-muted">
+                      Fim
+                    </label>
+                    <input
+                      id="event-end"
+                      type={allDay ? 'date' : 'datetime-local'}
+                      className="h-9 w-full rounded-lg border border-field-border bg-field px-3 text-sm text-foreground"
+                      value={endLocal}
+                      onChange={(e) => setEndLocal(e.target.value)}
+                      required
+                    />
+                  </div>
+                </FieldRow>
+              </div>
+            </FormSection>
 
-            <div className="field" style={{ position: 'relative' }}>
-              <label htmlFor="event-attendees">
-                <UserPlus size={13} style={{ verticalAlign: 'text-bottom', marginInlineEnd: '0.25rem' }} />
-                Convidados (opcional)
-              </label>
-              <div style={{ display: 'flex', gap: '0.45rem' }}>
-                <input
-                  id="event-attendees"
+            <FormSection title="Onde e Videoconferência">
+              <div className="relative space-y-1">
+                <label htmlFor="event-location" className="inline-flex items-center gap-1 text-xs font-medium text-muted">
+                  <MapPin size={13} /> Localização (opcional)
+                </label>
+                <Input
+                  id="event-location"
                   type="text"
-                  className="text-input"
+                  placeholder="Buscar endereço ou local…"
                   autoComplete="off"
-                  placeholder="Buscar contato ou digitar e-mail..."
-                  value={attendeeInput}
-                  onFocus={() => setShowAttendeeSuggestions(true)}
+                  value={location}
+                  onFocus={() => setShowLocationSuggestions(true)}
                   onBlur={() => {
-                    window.setTimeout(() => setShowAttendeeSuggestions(false), 180);
+                    window.setTimeout(() => setShowLocationSuggestions(false), 180);
                   }}
                   onChange={(e) => {
-                    setAttendeeInput(e.target.value);
-                    setShowAttendeeSuggestions(true);
+                    setLocation(e.target.value);
+                    setShowLocationSuggestions(true);
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ',') {
-                      e.preventDefault();
-                      handleAddAttendee();
-                    }
-                  }}
+                  className="w-full"
                 />
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={handleAddAttendee}
-                  disabled={!attendeeInput.trim()}
-                >
-                  Adicionar
-                </button>
+                {showLocationSuggestions && locationSuggestions.length > 0 && (
+                  <ul
+                    role="listbox"
+                    aria-label="Sugestões de endereço"
+                    className="absolute inset-x-0 top-full z-30 mt-1 max-h-48 overflow-y-auto rounded-xl bg-overlay p-1.5 shadow-lg"
+                  >
+                    {locationSuggestions.map((s) => (
+                      <li key={s.id}>
+                        <button
+                          type="button"
+                          className="flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-surface-secondary"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            const full =
+                              s.fullText || (s.secondary ? `${s.label}, ${s.secondary}` : s.label);
+                            setLocation(full);
+                            setLocationSuggestions([]);
+                            setShowLocationSuggestions(false);
+                          }}
+                        >
+                          <MapPin size={14} className="mt-0.5 shrink-0 text-accent" />
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-foreground">{s.label}</p>
+                            {s.secondary && (
+                              <p className="truncate text-xs text-muted">{s.secondary}</p>
+                            )}
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
-              {showAttendeeSuggestions && filteredContactSuggestions.length > 0 && (
-                <ul className="location-suggestions-menu" role="listbox" aria-label="Sugestões de contatos">
-                  {filteredContactSuggestions.map((contact) => (
-                    <li key={contact.email}>
-                      <button
-                        type="button"
-                        className="location-suggestion-item"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          setAttendeeEmails((prev) =>
-                            prev.some((em) => em.toLowerCase() === contact.email.toLowerCase())
-                              ? prev
-                              : [...prev, contact.email]
-                          );
-                          setAttendeeInput('');
-                        }}
-                      >
-                        <UserPlus size={13} style={{ flexShrink: 0, color: 'var(--brand)' }} />
-                        <div className="location-suggestion-text">
-                          <span className="location-suggestion-main">
-                            {contact.name || contact.email}
-                          </span>
-                          {contact.name && (
-                            <span className="location-suggestion-sub">{contact.email}</span>
-                          )}
-                        </div>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {attendeeEmails.length > 0 && (
-                <div className="event-attendees-chips">
-                  {attendeeEmails.map((email) => (
-                    <span key={email} className="event-attendee-chip">
-                      <span>{email}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveAttendee(email)}
-                        aria-label={`Remover ${email}`}
-                      >
-                        <X size={12} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
 
-            <div className="field">
-              <label htmlFor="event-desc">Descrição (opcional)</label>
-              <textarea
-                id="event-desc"
-                className="text-input"
-                rows={3}
-                style={{ minHeight: '76px', resize: 'vertical' }}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </div>
-
-            <div className="dialog-footer" style={{ justifyContent: editingEvent ? 'space-between' : 'flex-end' }}>
-              {editingEvent && (
-                <div>
-                  {confirmingDelete ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
-                      onClick={handleDelete}
-                      disabled={submitting}
-                    >
-                      <Trash2 size={14} /> Confirmar exclusão
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      style={{ color: 'var(--danger)' }}
-                      onClick={() => setConfirmingDelete(true)}
-                    >
-                      <Trash2 size={14} /> Excluir
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => dialogRef.current?.close()}
+              <div className="space-y-2">
+                <Switch
+                  isSelected={addGoogleMeet}
+                  isDisabled={Boolean(editingEvent?.hangoutLink)}
+                  onChange={setAddGoogleMeet}
                 >
-                  Cancelar
-                </button>
-                <button type="submit" className="btn btn-primary" disabled={submitting}>
-                  {submitting ? 'Salvando...' : editingEvent ? 'Salvar alterações' : 'Criar evento'}
-                </button>
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
+                  <Switch.Content>
+                    <Label className="inline-flex items-center gap-1.5 text-sm">
+                      <Video size={15} className="text-success" />
+                      <span>
+                        {editingEvent?.hangoutLink
+                          ? 'Videoconferência do Google Meet vinculada'
+                          : 'Adicionar videoconferência do Google Meet'}
+                      </span>
+                    </Label>
+                  </Switch.Content>
+                </Switch>
+
+                {generatedMeetLink && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-secondary p-2.5">
+                    <code className="truncate text-xs font-mono text-foreground">
+                      {generatedMeetLink}
+                    </code>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => handleCopyMeetLink(generatedMeetLink)}
+                      className="gap-1 rounded-xl"
+                    >
+                      {copiedMeet ? <Check size={13} /> : <Copy size={13} />}
+                      <span>{copiedMeet ? 'Copiado' : 'Copiar'}</span>
+                    </Button>
+                  </div>
+                )}
+
+                {addGoogleMeet && !generatedMeetLink && (
+                  <p className="text-xs text-muted">
+                    O link e código do Google Meet serão gerados e exibidos logo após criar o evento.
+                  </p>
+                )}
               </div>
-            </div>
-          </>
+            </FormSection>
+
+            <FormSection title="Participantes e Descrição">
+              <div className="relative space-y-2">
+                <label htmlFor="event-attendees" className="inline-flex items-center gap-1 text-xs font-medium text-muted">
+                  <UserPlus size={13} /> Convidados (opcional)
+                </label>
+                <div className="flex gap-2">
+                  <Input
+                    id="event-attendees"
+                    type="text"
+                    autoComplete="off"
+                    placeholder="Buscar contato ou digitar e-mail…"
+                    value={attendeeInput}
+                    onFocus={() => setShowAttendeeSuggestions(true)}
+                    onBlur={() => {
+                      window.setTimeout(() => setShowAttendeeSuggestions(false), 180);
+                    }}
+                    onChange={(e) => {
+                      setAttendeeInput(e.target.value);
+                      setShowAttendeeSuggestions(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ',') {
+                        e.preventDefault();
+                        handleAddAttendee();
+                      }
+                    }}
+                    className="flex-1"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onPress={handleAddAttendee}
+                    isDisabled={!attendeeInput.trim()}
+                    className="rounded-xl"
+                  >
+                    Adicionar
+                  </Button>
+                </div>
+
+                {showAttendeeSuggestions && filteredContactSuggestions.length > 0 && (
+                  <ul
+                    role="listbox"
+                    aria-label="Sugestões de contatos"
+                    className="absolute inset-x-0 top-full z-30 mt-1 max-h-48 overflow-y-auto rounded-xl bg-overlay p-1.5 shadow-lg"
+                  >
+                    {filteredContactSuggestions.map((contact) => (
+                      <li key={contact.email}>
+                        <button
+                          type="button"
+                          className="flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-surface-secondary"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setAttendeeEmails((prev) =>
+                              prev.some((em) => em.toLowerCase() === contact.email.toLowerCase())
+                                ? prev
+                                : [...prev, contact.email]
+                            );
+                            setAttendeeInput('');
+                          }}
+                        >
+                          <UserPlus size={14} className="mt-0.5 shrink-0 text-accent" />
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-foreground">
+                              {contact.name || contact.email}
+                            </p>
+                            {contact.name && (
+                              <p className="truncate text-xs text-muted">{contact.email}</p>
+                            )}
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {attendeeEmails.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {attendeeEmails.map((email) => (
+                      <Chip key={email} size="sm" variant="soft" className="gap-1 bg-surface-tertiary text-foreground">
+                        <span>{email}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAttendee(email)}
+                          aria-label={`Remover ${email}`}
+                          className="ml-0.5 rounded-full hover:text-danger"
+                        >
+                          <X size={12} />
+                        </button>
+                      </Chip>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <TextField value={description} onChange={setDescription}>
+                <Label htmlFor="event-desc">Descrição (opcional)</Label>
+                <TextArea
+                  id="event-desc"
+                  rows={3}
+                  placeholder="Pauta, links ou observações…"
+                  className="w-full"
+                />
+              </TextField>
+            </FormSection>
+          </form>
         )}
-      </form>
-    </dialog>
+      </ResponsiveModal>
+
+      <ConfirmDialog
+        isOpen={confirmingDelete}
+        onOpenChange={setConfirmingDelete}
+        title="Excluir evento?"
+        message="Esta ação removerá o evento do Google Calendar e não pode ser desfeita."
+        confirmLabel="Excluir evento"
+        variant="danger"
+        isPending={submitting}
+        onConfirm={handleDelete}
+      />
+    </>
   );
 }

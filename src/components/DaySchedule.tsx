@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Plus, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Calendar, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { Button, Card, Spinner } from '@heroui/react';
+import { cn } from '../lib/utils';
 import { EventDetailCard } from './EventDetailCard';
+import { ResponsiveModal } from './dialogs/ResponsiveModal';
 import {
   calculatePriority,
   type PriorityTask,
@@ -16,6 +19,7 @@ import {
   type GoogleCalendarEventItem,
 } from '../lib/googleCalendar';
 import { layoutOverlappingEvents } from '../lib/calendarLayout';
+import { isRatioMirrorEvent } from '../lib/ratioCalendarMirror';
 import {
   getBlockedStripeColors,
   mergeBlockedEvents,
@@ -129,12 +133,6 @@ export function DaySchedule({
     return () => window.clearInterval(id);
   }, []);
 
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const focusHour = Math.max(0, new Date().getHours() - 1);
-    el.scrollTop = focusHour * HOUR_HEIGHT;
-  }, []);
 
   useEffect(() => {
     if (accounts.length === 0) {
@@ -149,7 +147,7 @@ export function DaySchedule({
 
     const cached = getCachedCalendarEventsForRange(accounts, start, end);
     if (cached) {
-      setGcalEvents(cached);
+      setGcalEvents(cached.filter((ev) => !isRatioMirrorEvent(ev)));
     }
 
     let cancelled = false;
@@ -157,7 +155,7 @@ export function DaySchedule({
     void Promise.all(accounts.map((acc) => listCalendarEventsForRange(acc, start, end)))
       .then((chunks) => {
         if (cancelled) return;
-        const flat = chunks.flat();
+        const flat = chunks.flat().filter((ev) => !isRatioMirrorEvent(ev));
         setCachedCalendarEventsForRange(accounts, start, end, flat);
         setGcalEvents(flat);
       })
@@ -281,6 +279,27 @@ export function DaySchedule({
   const showNowLine =
     isToday && nowMinutes >= minTimelineMinutes && nowMinutes <= maxTimelineMinutes;
   const nowOffsetPx = ((nowMinutes - minTimelineMinutes) / 60) * HOUR_HEIGHT;
+
+  const scrolledDayKeyRef = useRef<string>('');
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const dayKey = `${selectedDay.getFullYear()}-${selectedDay.getMonth()}-${selectedDay.getDate()}`;
+    if (scrolledDayKeyRef.current === dayKey) return;
+    scrolledDayKeyRef.current = dayKey;
+
+    const firstBlockStart = blocks[0]?.startMinutes;
+    let targetMinutes: number;
+    if (isToday) {
+      targetMinutes = Math.max(minTimelineMinutes, nowMinutes - 60);
+    } else if (typeof firstBlockStart === 'number') {
+      targetMinutes = Math.max(minTimelineMinutes, firstBlockStart - 30);
+    } else {
+      targetMinutes = 7 * 60;
+    }
+
+    el.scrollTop = Math.max(0, ((targetMinutes - minTimelineMinutes) / 60) * HOUR_HEIGHT);
+  }, [selectedDay, blocks, isToday, nowMinutes, minTimelineMinutes]);
 
   const selectedBlock = useMemo(
     () => blocks.find((b) => b.id === selectedBlockId) ?? null,
@@ -410,96 +429,116 @@ export function DaySchedule({
   };
 
   return (
-    <section className="schedule-card" aria-label="Agenda do dia">
-      <div className="schedule-header">
-        <div className="schedule-title-wrap">
-          <Calendar size={16} className="schedule-icon" />
-          <div>
-            <h2 className="schedule-title">Agenda do Dia</h2>
-            <span className="hint-text" style={{ textTransform: 'capitalize' }}>
+    <Card
+      aria-label="Agenda do dia"
+      className="relative flex h-full flex-col overflow-hidden rounded-xl bg-surface"
+    >
+      <Card.Header className="flex flex-row items-center justify-between gap-3 border-b border-separator px-4 py-3 sm:px-5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
+            <Calendar size={16} />
+          </span>
+          <div className="min-w-0">
+            <Card.Title className="text-sm font-semibold text-foreground sm:text-base">
+              Agenda do Dia
+            </Card.Title>
+            <p className="truncate text-xs capitalize text-muted">
               {isToday ? `Hoje • ${dayHeading}` : dayHeading}
-            </span>
+            </p>
           </div>
         </div>
 
-        <div className="schedule-controls">
+        <div className="flex shrink-0 items-center gap-1">
           {syncing && (
-            <span className="cal-sync-pill" title="Sincronizando agenda em segundo plano">
-              <RefreshCw size={12} className="spin" />
+            <span
+              className="mr-1 flex items-center"
+              title="Sincronizando agenda em segundo plano"
+              aria-label="Sincronizando agenda"
+            >
+              <Spinner size="sm" />
             </span>
           )}
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => shiftDay(-1)}
+          <Button
+            isIconOnly
+            size="sm"
+            variant="ghost"
+            onPress={() => shiftDay(-1)}
             aria-label="Dia anterior"
+            className="rounded-full text-muted hover:text-foreground"
           >
             <ChevronLeft size={16} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setSelectedDay(new Date())}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onPress={() => setSelectedDay(new Date())}
+            className="rounded-full px-3 text-xs font-medium"
           >
             Hoje
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => shiftDay(1)}
+          </Button>
+          <Button
+            isIconOnly
+            size="sm"
+            variant="ghost"
+            onPress={() => shiftDay(1)}
             aria-label="Próximo dia"
+            className="rounded-full text-muted hover:text-foreground"
           >
             <ChevronRight size={16} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onScheduleNewTask}
-            title="Adicionar tarefa agendada"
+          </Button>
+          <Button
+            isIconOnly
+            size="sm"
+            variant="ghost"
+            onPress={onScheduleNewTask}
             aria-label="Adicionar tarefa agendada"
+            className="rounded-full text-muted hover:text-foreground"
           >
             <Plus size={16} />
-          </button>
+          </Button>
         </div>
-      </div>
+      </Card.Header>
 
-      <div className="schedule-scroll" ref={scrollRef}>
+      <div className="relative flex-1 min-h-[380px] max-h-[560px] overflow-y-auto px-2 py-2 sm:px-3" ref={scrollRef}>
         <div
-          className="schedule-timeline"
+          className="relative w-full select-none"
           style={{ height: `${hours.length * HOUR_HEIGHT}px` }}
         >
           {/* Hour grid lines */}
           {hours.map((h) => (
             <div
               key={h}
-              className="schedule-hour-row"
+              className="flex items-start"
               style={{ height: `${HOUR_HEIGHT}px` }}
             >
-              <span className="schedule-hour-label">{formatHour(h)}</span>
-              <div className="schedule-hour-line" />
+              <span className="w-12 shrink-0 -translate-y-2 pr-2 text-right text-xs font-medium tabular-nums text-muted">
+                {formatHour(h)}
+              </span>
+              <div className="h-px flex-1 bg-separator/80" />
             </div>
           ))}
 
           {/* Current time red indicator */}
           {showNowLine && (
             <div
-              className="schedule-now-line"
+              className="pointer-events-none absolute right-0 left-12 z-30 flex items-center"
               style={{ top: `${nowOffsetPx}px` }}
               aria-hidden="true"
             >
-              <span className="schedule-now-dot" />
+              <span className="-ml-1.5 size-2.5 rounded-full bg-danger shadow-xs" />
+              <div className="h-[1.5px] flex-1 bg-danger" />
             </div>
           )}
 
           {/* Event blocks */}
           <div
             ref={eventsLayerRef}
-            className="schedule-events-layer"
+            className="absolute inset-y-0 right-1 left-12"
             onPointerDown={(evt) => {
               if (evt.button !== 0) return;
               if (
                 (evt.target as HTMLElement).closest(
-                  '.schedule-event, .schedule-resize-handle, .schedule-popover'
+                  '[data-schedule-event], [data-schedule-resize]'
                 )
               ) {
                 return;
@@ -566,30 +605,30 @@ export function DaySchedule({
               const isSelected = selectedBlockId === block.id;
               const canResize = block.source === 'gcal' && Boolean(onSaveEvent);
 
+              const evColor = block.accentColor || 'var(--accent)';
+
               return (
                 <div
                   key={block.id}
+                  data-schedule-event="true"
                   role="button"
                   tabIndex={0}
-                  className={`schedule-event ${block.tierClass} ${isSelected ? 'is-selected' : ''} ${resizePreview?.blockId === block.id ? 'is-resizing' : ''}`}
-                  style={{
-                    top: `${topPx}px`,
-                    height: `${heightPx}px`,
-                    left: `${pos.leftPercent}%`,
-                    width: `${pos.widthPercent}%`,
-                    zIndex: isSelected || resizePreview?.blockId === block.id ? 40 : pos.zIndex,
-                    ...(block.accentColor
-                      ? {
-                          borderColor: isSelected
-                            ? block.accentColor
-                            : `color-mix(in srgb, ${block.accentColor} 42%, transparent)`,
-                          borderLeftColor: block.accentColor,
-                          backgroundColor: isSelected
-                            ? `color-mix(in srgb, ${block.accentColor} 45%, var(--bg-surface))`
-                            : `color-mix(in srgb, ${block.accentColor} 28%, var(--bg-surface))`,
-                        }
-                      : {}),
-                  }}
+                  className={cn(
+                    'group absolute flex cursor-pointer flex-col overflow-hidden rounded-xl border border-l-4 px-2.5 py-1 text-left transition-shadow focus-visible:outline-2 focus-visible:outline-focus',
+                    'border-(--ev)/40 border-l-(--ev) bg-[color-mix(in_srgb,var(--ev)_16%,var(--surface))] hover:bg-[color-mix(in_srgb,var(--ev)_24%,var(--surface))]',
+                    isSelected && 'ring-2 ring-(--ev) shadow-md',
+                    resizePreview?.blockId === block.id && 'opacity-90 shadow-lg'
+                  )}
+                  style={
+                    {
+                      '--ev': evColor,
+                      top: `${topPx}px`,
+                      height: `${heightPx}px`,
+                      left: `${pos.leftPercent}%`,
+                      width: `${pos.widthPercent}%`,
+                      zIndex: isSelected || resizePreview?.blockId === block.id ? 40 : pos.zIndex,
+                    } as CSSProperties
+                  }
                   onClick={() => {
                     if (suppressNextClickRef.current) return;
                     setSelectedBlockId(block.id);
@@ -604,16 +643,23 @@ export function DaySchedule({
                   }}
                   title={`${block.title} (${formatTimeRange(block.startMinutes, effectiveDuration)})`}
                 >
-                  {block.badgeText && (
-                    <span className="schedule-event-badge">{block.badgeText}</span>
-                  )}
-                  <span className="schedule-event-title">{block.title}</span>
-                  <span className="schedule-event-time">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {block.badgeText && (
+                      <span className="shrink-0 rounded bg-surface/80 px-1 py-0.5 text-[10px] font-semibold text-foreground">
+                        {block.badgeText}
+                      </span>
+                    )}
+                    <span className="truncate text-xs font-semibold text-foreground">
+                      {block.title}
+                    </span>
+                  </div>
+                  <span className="truncate text-[11px] tabular-nums text-muted">
                     {formatTimeRange(block.startMinutes, effectiveDuration)}
                   </span>
                   {canResize && (
                     <div
-                      className="schedule-resize-handle"
+                      data-schedule-resize="true"
+                      className="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize opacity-0 transition-opacity group-hover:opacity-100"
                       onPointerDown={(e) => startBlockResize(e, block)}
                       title="Arraste para redimensionar duração"
                       aria-hidden="true"
@@ -626,42 +672,56 @@ export function DaySchedule({
         </div>
       </div>
 
-      {selectedBlock?.gcalEvent && (
-        <EventDetailCard
-          event={selectedBlock.gcalEvent}
-          accounts={accounts}
-          dateLabel={dayHeading}
-          timeLabel={formatTimeRange(selectedBlock.startMinutes, selectedBlock.durationMinutes)}
-          onClose={() => setSelectedBlockId(null)}
-          onOpenInCalendar={onOpenEventInCalendar}
-          onSaveEvent={
-            onSaveEvent
-              ? async (params) => {
-                  const res = await onSaveEvent(params);
-                  invalidateCalendarEventsCache();
-                  setLocalRefreshNonce((n) => n + 1);
-                  return res;
-                }
-              : undefined
-          }
-          onDeleteEvent={
-            onDeleteEvent
-              ? async (ev) => {
-                  await onDeleteEvent(ev);
-                  invalidateCalendarEventsCache();
-                  setLocalRefreshNonce((n) => n + 1);
-                }
-              : undefined
-          }
-        />
-      )}
+      <ResponsiveModal
+        isOpen={Boolean(selectedBlock?.gcalEvent)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedBlockId(null);
+        }}
+        title={selectedBlock?.gcalEvent?.summary || 'Evento'}
+        description={
+          selectedBlock
+            ? `${dayHeading} · ${formatTimeRange(selectedBlock.startMinutes, selectedBlock.durationMinutes)}`
+            : undefined
+        }
+        size="md"
+      >
+        {selectedBlock?.gcalEvent && (
+          <EventDetailCard
+            event={selectedBlock.gcalEvent}
+            accounts={accounts}
+            dateLabel={dayHeading}
+            timeLabel={formatTimeRange(selectedBlock.startMinutes, selectedBlock.durationMinutes)}
+            onClose={() => setSelectedBlockId(null)}
+            onOpenInCalendar={onOpenEventInCalendar}
+            onSaveEvent={
+              onSaveEvent
+                ? async (params) => {
+                    const res = await onSaveEvent(params);
+                    invalidateCalendarEventsCache();
+                    setLocalRefreshNonce((n) => n + 1);
+                    return res;
+                  }
+                : undefined
+            }
+            onDeleteEvent={
+              onDeleteEvent
+                ? async (ev) => {
+                    await onDeleteEvent(ev);
+                    invalidateCalendarEventsCache();
+                    setLocalRefreshNonce((n) => n + 1);
+                  }
+                : undefined
+            }
+            className="max-w-none border-0 bg-transparent p-0 shadow-none"
+          />
+        )}
+      </ResponsiveModal>
 
       {blocks.length === 0 && (
-        <div className="schedule-empty-note">
-          Nenhum compromisso agendado neste dia. Agende RDMs ou tarefas pelo botão{' '}
-          <strong>Agendar</strong>.
+        <div className="border-t border-separator bg-surface-secondary/50 px-4 py-3 text-center text-xs text-muted">
+          Nenhum compromisso agendado neste dia.
         </div>
       )}
-    </section>
+    </Card>
   );
 }

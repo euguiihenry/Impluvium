@@ -163,6 +163,8 @@ interface PluggyPaginated<T> {
 const PLUGGY_BASE = '/api/pluggy';
 const PLUGGY_CONNECT_CDN =
   'https://cdn.pluggy.ai/pluggy-connect/v2.8.0/pluggy-connect.js';
+const PLUGGY_CONNECT_SRI =
+  'sha384-aQSYduyVWYaqPztH1PQ94RBBOh2s6ccDcJ8HevSnwdLib0MPESxqTcE9Sh1Gy6F8';
 
 const apiKeyCache = new Map<string, { apiKey: string; expiresAt: number }>();
 
@@ -397,6 +399,8 @@ export function loadPluggyConnectWidget(): Promise<PluggyConnectConstructor> {
   pluggyScriptPromise = new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = PLUGGY_CONNECT_CDN;
+    script.integrity = PLUGGY_CONNECT_SRI;
+    script.crossOrigin = 'anonymous';
     script.async = true;
     script.onload = () => {
       if (window.PluggyConnect) {
@@ -485,6 +489,27 @@ export async function testPluggyCredentials(
 
   await authenticatePluggy(clientId, clientSecret, true);
   return { ok: true, source: 'local' };
+}
+
+/**
+ * Validates and persists Pluggy credentials write-only on the server (AES-256-GCM encrypted).
+ * The secret is never returned by the server.
+ */
+export async function savePluggyCredentialsSecure(
+  clientId: string,
+  clientSecret: string
+): Promise<{ ok: boolean; hasPluggySecret: boolean }> {
+  const serverRes = await callFinanceApi<{ ok: boolean; hasPluggySecret: boolean }>({
+    action: 'save-credentials',
+    clientId: clientId.trim(),
+    clientSecret: clientSecret.trim(),
+  });
+  if (!serverRes) {
+    throw new Error(
+      'Endpoint /api/finance indisponível neste ambiente. Use o app em produção ou com vercel dev.'
+    );
+  }
+  return serverRes;
 }
 
 export async function fetchConnectTokenSecure(

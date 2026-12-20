@@ -1,4 +1,5 @@
-import { ArrowLeft, ShieldCheck, FileText } from 'lucide-react';
+import { Card, Separator } from '@heroui/react';
+import { ArrowLeft, FileText, ShieldCheck } from 'lucide-react';
 import { ImpluviumLogo } from './ImpluviumLogo';
 
 interface LegalPageProps {
@@ -9,32 +10,43 @@ export function LegalPage({ kind }: LegalPageProps) {
   const isPrivacy = kind === 'privacy';
 
   return (
-    <div className="legal-shell">
-      <div className="legal-card">
-        <header className="legal-header">
-          <div className="legal-brand">
+    <div className="min-h-dvh bg-background text-foreground px-4 py-8 sm:px-6">
+      <Card className="mx-auto max-w-2xl rounded-xl bg-surface p-5 sm:p-6">
+        <header className="flex flex-wrap items-center justify-between gap-4 pb-5">
+          <div className="flex items-center gap-3">
             <ImpluviumLogo size={32} />
             <div>
-              <h1>Impluvium</h1>
-              <span>Organização pessoal, agenda, finanças e diário de humor</span>
+              <h1 className="text-base font-bold text-foreground">Impluvium</h1>
+              <p className="text-xs text-muted">
+                Organização pessoal, agenda, finanças e diário de humor
+              </p>
             </div>
           </div>
-          <a href="/" className="btn btn-sm">
+          <a
+            href="/"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-surface-secondary px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-tertiary"
+          >
             <ArrowLeft size={14} />
             <span>Voltar ao app</span>
           </a>
         </header>
 
-        <div className="legal-title-row">
-          {isPrivacy ? <ShieldCheck size={22} /> : <FileText size={22} />}
-          <h2>{isPrivacy ? 'Política de Privacidade' : 'Termos de Serviço'}</h2>
+        <Separator />
+
+        <div className="space-y-2 pt-5 pb-4">
+          <div className="flex items-center gap-2 text-accent">
+            {isPrivacy ? <ShieldCheck size={22} /> : <FileText size={22} />}
+            <h2 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+              {isPrivacy ? 'Política de Privacidade' : 'Termos de Serviço'}
+            </h2>
+          </div>
+          <p className="text-xs text-muted">Última atualização: 14 de dezembro de 2026</p>
         </div>
-        <p className="legal-updated">Última atualização: 14 de dezembro de 2026</p>
 
         {isPrivacy ? (
-          <div className="legal-content">
-            <section>
-              <h3>1. Sobre o Impluvium</h3>
+          <div className="space-y-5 text-sm leading-relaxed text-foreground/90">
+            <section className="space-y-2">
+              <h3 className="text-base font-semibold text-foreground">1. Sobre o Impluvium</h3>
               <p>
                 O <strong>Impluvium</strong> é uma plataforma pessoal de produtividade e bem-estar
                 que reúne gerenciamento de tarefas, agenda integrada ao Google Calendar, finanças
@@ -42,13 +54,15 @@ export function LegalPage({ kind }: LegalPageProps) {
               </p>
             </section>
 
-            <section>
-              <h3>2. Dados coletados e APIs do Google</h3>
+            <section className="space-y-2">
+              <h3 className="text-base font-semibold text-foreground">
+                2. Dados coletados e APIs do Google
+              </h3>
               <p>
                 Quando você conecta sua conta Google ao Impluvium, solicitamos apenas as
                 permissões necessárias para os recursos que você escolhe utilizar:
               </p>
-              <ul>
+              <ul className="list-disc space-y-1.5 pl-5">
                 <li>
                   <strong>Identificação básica (nome, e-mail e foto de perfil):</strong> usada para
                   autenticar sua sessão e exibir sua conta conectada na interface.
@@ -59,10 +73,12 @@ export function LegalPage({ kind }: LegalPageProps) {
                   Google Meet diretamente a partir do app.
                 </li>
                 <li>
-                  <strong>Google People / Contatos (<code>contacts.readonly</code>,{' '}
-                  <code>contacts.other.readonly</code>):</strong> usado exclusivamente para sugerir
-                  destinatários e participantes ao criar eventos ou enviar relatórios de humor por
-                  e-mail.
+                  <strong>
+                    Google People / Contatos (<code>contacts.readonly</code>,{' '}
+                    <code>contacts.other.readonly</code>):
+                  </strong>{' '}
+                  usado exclusivamente para sugerir destinatários e participantes ao criar eventos ou
+                  enviar relatórios de humor por e-mail.
                 </li>
                 <li>
                   <strong>Google Drive (<code>drive.file</code>):</strong> usado apenas para criar e
@@ -70,22 +86,26 @@ export function LegalPage({ kind }: LegalPageProps) {
                   pelo próprio aplicativo. O Impluvium não acessa outros arquivos do seu Drive.
                 </li>
                 <li>
-                  <strong>Gmail (<code>gmail.send</code>):</strong> usado exclusivamente para enviar
-                  os relatórios em PDF do Diário de Humor para os destinatários configurados e
-                  autorizados por você.
+                  <strong>Gmail (<code>gmail.send</code> e <code>gmail.modify</code>):</strong> usado
+                  para exibir, organizar (ler, arquivar, marcar como lido/spam/lixeira) e enviar
+                  e-mails diretamente da sua conta no módulo E-mail, além do envio opcional de
+                  relatórios em PDF do Diário de Humor para os destinatários configurados por você.
                 </li>
               </ul>
             </section>
 
-            <section>
-              <h3>3. Uso Limitado de Dados do Google (Limited Use)</h3>
+            <section className="space-y-2">
+              <h3 className="text-base font-semibold text-foreground">
+                3. Uso Limitado de Dados do Google (Limited Use)
+              </h3>
               <p>
                 O uso e a transferência pelo Impluvium para qualquer outro aplicativo de informações
                 recebidas das APIs do Google seguem integralmente a{' '}
                 <a
                   href="https://developers.google.com/terms/api-services-user-data-policy"
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
+                  className="text-accent underline"
                 >
                   Google API Services User Data Policy
                 </a>
@@ -95,17 +115,25 @@ export function LegalPage({ kind }: LegalPageProps) {
               </p>
             </section>
 
-            <section>
-              <h3>4. Armazenamento, segurança e revogação</h3>
+            <section className="space-y-2">
+              <h3 className="text-base font-semibold text-foreground">
+                4. Armazenamento, Drive appDataFolder, segurança e revogação
+              </h3>
               <p>
-                As preferências e tokens de integração necessários para manter sua sincronização são
-                armazenados com criptografia em trânsito (HTTPS) e controle de acesso por usuário no
-                Supabase. Você pode desconectar sua conta a qualquer momento dentro do Impluvium ou
-                revogar o acesso diretamente em{' '}
+                Seus dados do aplicativo (notas, filtros, categorias, alarmes, preferências, humor e
+                conexões) são salvos na pasta oculta privada (<code>appDataFolder</code>) do seu
+                próprio Google Drive — apenas o Impluvium tem acesso e ela não aparece entre seus
+                arquivos comuns. Suas tarefas do Ratio ficam nessa pasta oculta do Drive e são espelhadas no calendário &apos;RA - Ratio&apos; do seu Google Calendar. O
+                servidor (Supabase/Vercel) armazena apenas sua autenticação, lista de acesso Beta e
+                tokens OAuth criptografados para renovação silenciosa do acesso Google. Você pode
+                exportar ou apagar seus dados ocultos em <em>Configurações → Sincronização</em>,
+                diretamente em Google Drive → Configurações → Gerenciar apps →{' '}
+                <em>Excluir dados ocultos do app</em>, ou revogar o acesso em{' '}
                 <a
                   href="https://myaccount.google.com/permissions"
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
+                  className="text-accent underline"
                 >
                   myaccount.google.com/permissions
                 </a>
@@ -113,8 +141,8 @@ export function LegalPage({ kind }: LegalPageProps) {
               </p>
             </section>
 
-            <section>
-              <h3>5. Contato</h3>
+            <section className="space-y-2">
+              <h3 className="text-base font-semibold text-foreground">5. Contato</h3>
               <p>
                 Para dúvidas sobre privacidade ou solicitação de exclusão de dados, entre em contato
                 pelo e-mail de suporte exibido na tela de consentimento OAuth do Google.
@@ -122,17 +150,21 @@ export function LegalPage({ kind }: LegalPageProps) {
             </section>
           </div>
         ) : (
-          <div className="legal-content">
-            <section>
-              <h3>1. Aceitação dos Termos</h3>
+          <div className="space-y-5 text-sm leading-relaxed text-foreground/90">
+            <section className="space-y-2">
+              <h3 className="text-base font-semibold text-foreground">1. Aceitação dos Termos</h3>
               <p>
                 Ao acessar e utilizar o <strong>Impluvium</strong>, você concorda com estes Termos
-                de Serviço e com a nossa <a href="/privacidade">Política de Privacidade</a>.
+                de Serviço e com a nossa{' '}
+                <a href="/privacidade" className="text-accent underline">
+                  Política de Privacidade
+                </a>
+                .
               </p>
             </section>
 
-            <section>
-              <h3>2. Descrição do Serviço</h3>
+            <section className="space-y-2">
+              <h3 className="text-base font-semibold text-foreground">2. Descrição do Serviço</h3>
               <p>
                 O Impluvium oferece ferramentas pessoais de organização (priorização de tarefas,
                 calendário integrado, finanças, notas, alarmes e diário de humor). As integrações
@@ -141,8 +173,10 @@ export function LegalPage({ kind }: LegalPageProps) {
               </p>
             </section>
 
-            <section>
-              <h3>3. Responsabilidades do Usuário</h3>
+            <section className="space-y-2">
+              <h3 className="text-base font-semibold text-foreground">
+                3. Responsabilidades do Usuário
+              </h3>
               <p>
                 Você é responsável pelas informações registradas no aplicativo e pelos destinatários
                 configurados para receber seus relatórios por e-mail. Você pode revogar as
@@ -150,8 +184,10 @@ export function LegalPage({ kind }: LegalPageProps) {
               </p>
             </section>
 
-            <section>
-              <h3>4. Disponibilidade e Alterações</h3>
+            <section className="space-y-2">
+              <h3 className="text-base font-semibold text-foreground">
+                4. Disponibilidade e Alterações
+              </h3>
               <p>
                 O serviço é fornecido &quot;como está&quot;, podendo receber melhorias e atualizações
                 contínuas para segurança e estabilidade.
@@ -160,14 +196,22 @@ export function LegalPage({ kind }: LegalPageProps) {
           </div>
         )}
 
-        <footer className="legal-footer">
-          <a href="/privacidade">Política de Privacidade</a>
-          <span>·</span>
-          <a href="/termos">Termos de Serviço</a>
-          <span>·</span>
-          <a href="/">Entrar no Impluvium</a>
+        <Separator className="my-6" />
+
+        <footer className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted">
+          <a href="/privacidade" className="hover:text-foreground">
+            Política de Privacidade
+          </a>
+          <span aria-hidden="true">·</span>
+          <a href="/termos" className="hover:text-foreground">
+            Termos de Serviço
+          </a>
+          <span aria-hidden="true">·</span>
+          <a href="/" className="hover:text-foreground">
+            Entrar no Impluvium
+          </a>
         </footer>
-      </div>
+      </Card>
     </div>
   );
 }

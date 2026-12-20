@@ -65,7 +65,9 @@ create table if not exists public.google_calendar_accounts (
 );
 
 alter table public.google_calendar_accounts
-  add column if not exists refresh_token text;
+  add column if not exists refresh_token text,
+  add column if not exists access_token text,
+  add column if not exists expires_at bigint;
 
 create table if not exists public.open_finance_connections (
   user_id uuid not null references auth.users(id) on delete cascade,
