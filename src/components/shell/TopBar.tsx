@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
-import { Kbd, Tooltip } from '@heroui/react';
-import { Search } from 'lucide-react';
+import { Tooltip } from '@heroui/react';
 import type { HubModuleMeta } from '../../modules/registry';
 import { useCloudStatus } from '../../lib/cloud/useCloudStatus';
 import type { ThemePreference } from '../SettingsDialog';
@@ -22,7 +21,7 @@ interface TopBarProps {
 
 export function TopBar({
   activeModuleMeta,
-  onOpenCommandPalette,
+  onOpenCommandPalette: _onOpenCommandPalette,
   cloudStatus,
   googleReconnectRequired,
   onReconnectGoogle,
@@ -77,19 +76,8 @@ export function TopBar({
         )}
       </div>
 
-      {/* Right: Command Palette + Sync Dot + Theme + Clock */}
+      {/* Right: Sync Dot + Theme + Clock */}
       <div className="flex items-center gap-1 sm:gap-2">
-        <button
-          type="button"
-          onClick={onOpenCommandPalette}
-          aria-label="Buscar ou ir para módulo (Ctrl/Cmd + K)"
-          className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-lg border border-transparent bg-transparent text-xs text-muted transition-colors hover:bg-surface-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-focus sm:h-8 sm:min-h-0 sm:min-w-0 sm:border-border sm:bg-surface-secondary sm:px-2.5"
-        >
-          <Search size={18} className="shrink-0 sm:size-3.5" />
-          <span className="hidden sm:inline">Buscar ou ir para…</span>
-          <Kbd className="hidden md:inline-flex text-[10px]">⌘K</Kbd>
-        </button>
-
         <Tooltip delay={150}>
           <button
             type="button"

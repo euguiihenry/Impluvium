@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   DEFAULT_PRIORITY_FILTERS,
-  DEFAULT_USER_CATEGORIES,
   type PriorityFilter,
   type PriorityTask,
   type TagColorKey,
@@ -68,7 +67,7 @@ export function usePriorityStore() {
   );
 
   const [categories, setCategories] = useState<UserCategory[]>(() =>
-    loadJson<UserCategory[]>(CATEGORIES_STORAGE_KEY, DEFAULT_USER_CATEGORIES)
+    loadJson<UserCategory[]>(CATEGORIES_STORAGE_KEY, [])
   );
 
   const [notes, setNotes] = useState<QuickNote[]>(() =>

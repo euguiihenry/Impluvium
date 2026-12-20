@@ -3,6 +3,7 @@ import {
   extractWikiLinks,
   normalizeGravitusText,
 } from './parser';
+import { createEmptyDerivedCache } from './engineTypes';
 import type {
   AutomationLease,
   DerivedNoteState,
@@ -208,22 +209,23 @@ function canAcquireLease(
   return lease.deviceId === deviceId;
 }
 
-function cloneCache(cache: GravitusDerivedCache): GravitusDerivedCache {
+function cloneCache(cache?: GravitusDerivedCache | null): GravitusDerivedCache {
+  if (!cache) return createEmptyDerivedCache();
   return {
-    evaluatedAt: cache.evaluatedAt,
-    orbitsByNote: { ...cache.orbitsByNote },
+    evaluatedAt: cache.evaluatedAt ?? 0,
+    orbitsByNote: { ...(cache.orbitsByNote ?? {}) },
     sunBySystem: Object.fromEntries(
-      Object.entries(cache.sunBySystem).map(([k, v]) => [k, { ...v, candidate: v.candidate ? { ...v.candidate } : undefined }]),
+      Object.entries(cache.sunBySystem ?? {}).map(([k, v]) => [k, { ...v, candidate: v.candidate ? { ...v.candidate } : undefined }]),
     ),
     pendingReclassify: Object.fromEntries(
-      Object.entries(cache.pendingReclassify).map(([k, v]) => [k, { ...v }]),
+      Object.entries(cache.pendingReclassify ?? {}).map(([k, v]) => [k, { ...v }]),
     ),
-    pendingSupernovaSince: { ...cache.pendingSupernovaSince },
-    pendingFrontierSince: { ...cache.pendingFrontierSince },
+    pendingSupernovaSince: { ...(cache.pendingSupernovaSince ?? {}) },
+    pendingFrontierSince: { ...(cache.pendingFrontierSince ?? {}) },
     lastStructuralChangeBySystem: Object.fromEntries(
-      Object.entries(cache.lastStructuralChangeBySystem).map(([k, v]) => [k, { ...v }]),
+      Object.entries(cache.lastStructuralChangeBySystem ?? {}).map(([k, v]) => [k, { ...v }]),
     ),
-    blockedProposals: [...cache.blockedProposals],
+    blockedProposals: [...(cache.blockedProposals ?? [])],
     lease: cache.lease ? { ...cache.lease } : null,
   };
 }

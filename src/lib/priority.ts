@@ -55,7 +55,7 @@ export interface PriorityFilter {
 export const DEFAULT_PRIORITY_FILTERS: PriorityFilter[] = [
   {
     id: 'preset-critical',
-    name: 'Prioridade Crítica (P9–P10)',
+    name: 'Crítica',
     color: 'red',
     scores: [10, 9],
     includeFixed: false,
@@ -65,7 +65,7 @@ export const DEFAULT_PRIORITY_FILTERS: PriorityFilter[] = [
   },
   {
     id: 'preset-high',
-    name: 'Prioridade Alta (P7–P8)',
+    name: 'Alta',
     color: 'orange',
     scores: [8, 7],
     includeFixed: false,
@@ -75,7 +75,7 @@ export const DEFAULT_PRIORITY_FILTERS: PriorityFilter[] = [
   },
   {
     id: 'preset-medium',
-    name: 'Prioridade Média T1 (P4–P6)',
+    name: 'Média',
     color: 'blue',
     scores: [6, 5, 4],
     includeFixed: false,
@@ -85,7 +85,7 @@ export const DEFAULT_PRIORITY_FILTERS: PriorityFilter[] = [
   },
   {
     id: 'preset-t2',
-    name: 'Trabalho 2 — APEX (P1–P3)',
+    name: 'Baixa',
     color: 'gray',
     scores: [3, 2, 1],
     includeFixed: false,

@@ -138,12 +138,12 @@ export function AppShell({
           />
           <div
             className={cn(
-              'min-h-0 flex-1',
+              'flex-1',
               (activeModule === 'calendar' ||
                 activeModule === 'mail' ||
                 activeModule === 'notes' ||
                 activeModule === 'priority') &&
-                'lg:flex lg:flex-col lg:overflow-hidden',
+                'min-h-0 lg:flex lg:flex-col lg:overflow-hidden',
             )}
           >
             {children}

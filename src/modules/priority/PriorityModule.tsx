@@ -156,12 +156,6 @@ export function PriorityModule({
   });
 
   useEffect(() => {
-    if (prefs?.activeNav) setActiveNav(prefs.activeNav);
-    if (typeof prefs?.showMatrix === 'boolean') setShowMatrix(prefs.showMatrix);
-    if (prefs?.sortPrefs) setSortPrefs(prefs.sortPrefs);
-  }, [prefs?.activeNav, prefs?.showMatrix, prefs?.sortPrefs]);
-
-  useEffect(() => {
     try {
       localStorage.setItem(
         'impluvium-ratio-prefs-v1',
