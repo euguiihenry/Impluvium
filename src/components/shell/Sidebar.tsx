@@ -116,6 +116,7 @@ export function Sidebar({
                   const navButton = (
                     <button
                       type="button"
+                      aria-label={collapsed ? mod.name : undefined}
                       aria-current={isActive ? 'page' : undefined}
                       onClick={() => onSelectModule(mod.id)}
                       className={cn(

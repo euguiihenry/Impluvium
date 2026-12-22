@@ -9,14 +9,13 @@ import {
   Kbd,
   TextField,
 } from '@heroui/react';
-import { Check, Hash, Layers, Plus, Tag, X } from 'lucide-react';
+import { Check, Layers, Plus, Tag, X } from 'lucide-react';
 import { SchedulePicker } from './SchedulePicker';
 import { ResponsiveModal } from './dialogs/ResponsiveModal';
 import { FormSection } from './dialogs/FormSection';
 import {
   CATEGORY_META,
   TAG_COLORS,
-  buildSubtasksForCount,
   calculatePriority,
   matchCategoryByText,
   parseTaskInput,
@@ -26,11 +25,13 @@ import {
   type UserCategory,
 } from '../lib/priority';
 import { cn } from '../lib/utils';
+import type { ProjectsGoalsState } from '../lib/projectsGoals';
 
 interface QuickAddDialogProps {
   open: boolean;
   labels: TaskLabel[];
   categories: UserCategory[];
+  projectsGoals?: ProjectsGoalsState;
   onClose: () => void;
   onCreateTask: (
     task: PriorityTask,
@@ -50,6 +51,7 @@ export function QuickAddDialog({
   open,
   labels,
   categories,
+  projectsGoals,
   onClose,
   onCreateTask,
   onOpenNewLabel,
@@ -57,11 +59,11 @@ export function QuickAddDialog({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [titleInput, setTitleInput] = useState('');
-  const [taskCount, setTaskCount] = useState(0);
-  const [manualSubtasks, setManualSubtasks] = useState(false);
   const [manualCategory, setManualCategory] = useState<TaskCategory | null>(null);
   const [manualSelection, setManualSelection] = useState<{ categoryId: string; scaleId: string } | null>(null);
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
+  const [selectedProjectName, setSelectedProjectName] = useState<string>('');
+  const [selectedGoalId, setSelectedGoalId] = useState<string | undefined>(undefined);
   const [scheduledAt, setScheduledAt] = useState('');
   const [manualSchedule, setManualSchedule] = useState(false);
   const [durationMinutes, setDurationMinutes] = useState<number | undefined>(undefined);
@@ -81,11 +83,11 @@ export function QuickAddDialog({
       requestAnimationFrame(() => inputRef.current?.focus());
     } else {
       setTitleInput('');
-      setTaskCount(0);
-      setManualSubtasks(false);
       setManualCategory(null);
       setManualSelection(null);
       setSelectedLabels([]);
+      setSelectedProjectName('');
+      setSelectedGoalId(undefined);
       setScheduledAt('');
       setManualSchedule(false);
       setDurationMinutes(undefined);
@@ -100,46 +102,105 @@ export function QuickAddDialog({
     }
   }, [open]);
 
+  type TriggerSuggestion =
+    | { kind: 'dept-big'; id: string; label: string; sub: string }
+    | { kind: 'dept-sub'; id: string; code: string; label: string; parentLabel: string }
+    | { kind: 'project'; id: string; label: string }
+    | { kind: 'goal'; id: string; label: string };
+
   const activeMention = useMemo(() => {
-    const m = titleInput.match(/(^|\s)@([^@]*)$/);
-    if (!m) return null;
-    const prefixStart = titleInput.length - m[0].length + m[1].length;
-    return { query: m[2], start: prefixStart };
+    const goalMatch = titleInput.match(/(^|\s)!!([^!]*)$/);
+    if (goalMatch) {
+      const start = titleInput.length - goalMatch[0].length + goalMatch[1].length;
+      return { kind: 'goal' as const, query: goalMatch[2], start };
+    }
+    const projMatch = titleInput.match(/(^|\s)@([^@]*)$/);
+    if (projMatch) {
+      const start = titleInput.length - projMatch[0].length + projMatch[1].length;
+      return { kind: 'project' as const, query: projMatch[2], start };
+    }
+    const deptMatch = titleInput.match(/(^|\s)#([^#]*)$/);
+    if (deptMatch) {
+      const start = titleInput.length - deptMatch[0].length + deptMatch[1].length;
+      return { kind: 'dept' as const, query: deptMatch[2], start };
+    }
+    return null;
   }, [titleInput]);
 
-  const mentionSuggestions = useMemo(() => {
+  const mentionSuggestions = useMemo<TriggerSuggestion[]>(() => {
     if (!activeMention || mentionDismissed) return [];
     const q = activeMention.query.trim().toLowerCase();
-    return labels
-      .filter((lbl) => {
-        if (selectedLabels.some((s) => s.toLowerCase() === lbl.name.toLowerCase())) {
-          return false;
-        }
-        return !q || lbl.name.toLowerCase().includes(q);
-      })
-      .slice(0, 8);
-  }, [activeMention, mentionDismissed, labels, selectedLabels]);
+    if (activeMention.kind === 'dept') {
+      const bigs: TriggerSuggestion[] = labels
+        .filter((lbl) => !q || lbl.name.toLowerCase().includes(q))
+        .map((lbl) => ({
+          kind: 'dept-big',
+          id: `big-${lbl.id}`,
+          label: lbl.name,
+          sub: 'Grande',
+        }));
+      const subs: TriggerSuggestion[] = (projectsGoals?.subDepartments ?? [])
+        .filter(
+          (sd) =>
+            !q ||
+            sd.code.toLowerCase().includes(q) ||
+            sd.name.toLowerCase().includes(q) ||
+            sd.parentLabelName.toLowerCase().includes(q),
+        )
+        .map((sd) => ({
+          kind: 'dept-sub',
+          id: `sub-${sd.id}`,
+          code: sd.code,
+          label: `${sd.code} — ${sd.name}`,
+          parentLabel: sd.parentLabelName,
+        }));
+      return [...subs, ...bigs];
+    }
+    if (activeMention.kind === 'project') {
+      return (projectsGoals?.projects ?? [])
+        .filter((p) => !q || p.name.toLowerCase().includes(q))
+        .map((p) => ({ kind: 'project', id: p.id, label: p.name }));
+    }
+    return (projectsGoals?.goals ?? [])
+      .filter((g) => !q || g.name.toLowerCase().includes(q))
+      .map((g) => ({ kind: 'goal', id: g.id, label: g.name }));
+  }, [activeMention, mentionDismissed, labels, projectsGoals]);
 
   useEffect(() => {
     setMentionIdx(0);
-  }, [activeMention?.query]);
+  }, [activeMention?.query, activeMention?.kind]);
 
-  const pickMentionLabel = (lblName: string) => {
+  const pickTriggerSuggestion = (item: TriggerSuggestion) => {
     if (!activeMention) return;
-    setSelectedLabels((prev) => (prev.includes(lblName) ? prev : [...prev, lblName]));
     const before = titleInput.slice(0, activeMention.start).replace(/\s+$/, '');
-    setTitleInput(before ? `${before} ` : '');
+    if (item.kind === 'dept-big') {
+      setSelectedLabels((prev) => (prev.includes(item.label) ? prev : [...prev, item.label]));
+      setTitleInput(before ? `${before} ` : '');
+    } else if (item.kind === 'dept-sub') {
+      if (item.parentLabel) {
+        setSelectedLabels((prev) =>
+          prev.includes(item.parentLabel) ? prev : [...prev, item.parentLabel],
+        );
+      }
+      const hasPrefix = new RegExp(`^${item.code}\\s*-\\s*`, 'i').test(before);
+      const nextTitle = hasPrefix
+        ? `${before} `
+        : before
+          ? `${item.code} - ${before} `
+          : `${item.code} - `;
+      setTitleInput(nextTitle);
+    } else if (item.kind === 'project') {
+      setSelectedProjectName(item.label);
+      setTitleInput(before ? `${before} ` : '');
+    } else if (item.kind === 'goal') {
+      setSelectedGoalId(item.id);
+      setTitleInput(before ? `${before} ` : '');
+    }
     setMentionDismissed(false);
     requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   const parsed = useMemo(() => parseTaskInput(titleInput), [titleInput]);
-
-  useEffect(() => {
-    if (!manualSubtasks) {
-      setTaskCount(parsed.detectedSubtasks ?? 0);
-    }
-  }, [parsed.detectedSubtasks, manualSubtasks]);
 
   useEffect(() => {
     if (!manualSchedule) {
@@ -201,11 +262,11 @@ export function QuickAddDialog({
     () =>
       calculatePriority(
         effectiveCategory,
-        taskCount,
+        0,
         liveLabels,
         scheduledAt ? null : activeCategoryAndScale?.scale.baseScore
       ),
-    [effectiveCategory, taskCount, liveLabels, activeCategoryAndScale, scheduledAt]
+    [effectiveCategory, liveLabels, activeCategoryAndScale, scheduledAt]
   );
 
   const handleSelectCategoryScale = (value: string) => {
@@ -256,9 +317,11 @@ export function QuickAddDialog({
       categoryId: activeCategoryAndScale?.category.id,
       scaleId: activeCategoryAndScale?.scale.id,
       inpSubtype: null,
-      taskCount,
-      subtasks: buildSubtasksForCount(taskCount),
+      taskCount: 0,
+      subtasks: [],
       labels: combinedLabels,
+      goalId: selectedGoalId,
+      notes: selectedProjectName ? `Projeto: ${selectedProjectName}` : undefined,
       completed: false,
       createdAt: new Date().toISOString(),
       scheduledAt: scheduledAt || undefined,
@@ -290,7 +353,7 @@ export function QuickAddDialog({
         if (!next) onClose();
       }}
       title="Nova tarefa"
-      description="Digite naturalmente: código (OCR, INP, RDM), @departamento, st-N ou data/hora."
+      description="Digite naturalmente: #departamento, @projeto, !!meta ou data/hora."
       size="md"
       footer={
         <div className="flex w-full items-center justify-between gap-3">
@@ -355,8 +418,9 @@ export function QuickAddDialog({
               <Input
                 ref={inputRef}
                 id="quick-add-input"
+                autoComplete="off"
                 aria-label="Nome da tarefa ou código"
-                placeholder="Ex: OCR012 Revisar relatório @work st-2 amanhã 14:00"
+                placeholder="Ex: Revisar relatório #dept @projeto !!meta amanhã 14:00"
                 className="w-full text-base"
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing) {
@@ -378,7 +442,7 @@ export function QuickAddDialog({
                     }
                     if (e.key === 'Enter' || e.key === 'Tab') {
                       e.preventDefault();
-                      pickMentionLabel(mentionSuggestions[mentionIdx].name);
+                      pickTriggerSuggestion(mentionSuggestions[mentionIdx]);
                       return;
                     }
                     if (e.key === 'Escape') {
@@ -409,33 +473,38 @@ export function QuickAddDialog({
             </Chip>
           </div>
 
-          {/* @mention autocomplete dropdown */}
+          {/* #dept, @project, !!goal autocomplete dropdown */}
           {mentionSuggestions.length > 0 && (
             <div
               role="listbox"
-              aria-label="Sugestões de departamentos"
+              aria-label="Sugestões de departamento, projeto ou meta"
               className="z-20 max-h-48 overflow-y-auto rounded-xl bg-overlay p-1.5 shadow-lg"
             >
-              {mentionSuggestions.map((lbl, idx) => (
+              {mentionSuggestions.map((item, idx) => (
                 <button
-                  key={lbl.id}
+                  key={item.id}
                   type="button"
                   role="option"
                   aria-selected={idx === mentionIdx}
                   onMouseDown={(ev) => {
                     ev.preventDefault();
-                    pickMentionLabel(lbl.name);
+                    pickTriggerSuggestion(item);
                   }}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-sm text-foreground transition-colors',
+                    'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-foreground transition-colors',
                     idx === mentionIdx ? 'bg-surface-tertiary' : 'hover:bg-surface-secondary'
                   )}
                 >
-                  <span
-                    style={{ '--dot': TAG_COLORS[lbl.color]?.dot ?? '#787774' } as CSSProperties}
-                    className="size-2.5 shrink-0 rounded-full bg-(--dot)"
-                  />
-                  <span>{lbl.name}</span>
+                  <span className="truncate">{item.label}</span>
+                  <span className="shrink-0 text-[10px] text-muted">
+                    {item.kind === 'dept-big'
+                      ? item.sub
+                      : item.kind === 'dept-sub'
+                        ? item.parentLabel
+                        : item.kind === 'project'
+                          ? 'Projeto'
+                          : 'Meta'}
+                  </span>
                 </button>
               ))}
             </div>
@@ -443,8 +512,36 @@ export function QuickAddDialog({
         </div>
 
         {/* Parsed / detected chips */}
-        {(parsed.code || scheduledAt || liveLabels.length > 0) && (
+        {(parsed.code || scheduledAt || liveLabels.length > 0 || selectedProjectName || selectedGoalId) && (
           <div className="flex flex-wrap items-center gap-1.5">
+            {selectedProjectName && (
+              <Chip size="sm" variant="soft" className="gap-1 bg-surface-secondary text-foreground">
+                <span>@{selectedProjectName}</span>
+                <button
+                  type="button"
+                  aria-label="Remover projeto"
+                  onClick={() => setSelectedProjectName('')}
+                  className="ml-0.5 text-muted hover:text-foreground"
+                >
+                  <X size={11} />
+                </button>
+              </Chip>
+            )}
+            {selectedGoalId && (
+              <Chip size="sm" variant="soft" className="gap-1 bg-accent/15 text-foreground">
+                <span>
+                  !! {projectsGoals?.goals.find((g) => g.id === selectedGoalId)?.name ?? 'Meta'}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Remover meta"
+                  onClick={() => setSelectedGoalId(undefined)}
+                  className="ml-0.5 text-muted hover:text-foreground"
+                >
+                  <X size={11} />
+                </button>
+              </Chip>
+            )}
             {parsed.code && (
               <Chip size="sm" variant="soft" className="bg-accent/15 text-foreground font-semibold">
                 {parsed.code}
@@ -551,45 +648,6 @@ export function QuickAddDialog({
                           </optgroup>
                         ))}
                       </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <span className="text-xs font-medium text-muted flex items-center gap-1">
-                        <Hash size={12} /> Subtarefas (ST)
-                      </span>
-                      <div className="flex h-9 items-center gap-2 rounded-lg border border-field-border bg-field px-2.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          isIconOnly
-                          aria-label="Diminuir subtarefas"
-                          onPress={() => {
-                            setManualSubtasks(true);
-                            setTaskCount((c) => Math.max(0, c - 1));
-                          }}
-                          className="h-6 w-6 rounded-lg"
-                        >
-                          −
-                        </Button>
-                        <span className="flex-1 text-center text-sm font-semibold tabular-nums">
-                          {taskCount}
-                        </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          isIconOnly
-                          aria-label="Aumentar subtarefas"
-                          onPress={() => {
-                            setManualSubtasks(true);
-                            setTaskCount((c) => Math.min(99, c + 1));
-                          }}
-                          className="h-6 w-6 rounded-lg"
-                        >
-                          +
-                        </Button>
-                      </div>
                     </div>
                   </div>
                 </FormSection>

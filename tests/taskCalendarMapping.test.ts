@@ -69,7 +69,7 @@ describe('taskToCalendarEvent (RA - Ratio mirror)', () => {
       scheduledAt: '2026-12-22',
       completed: true,
     });
-    expect(completed?.summary).toBe('✓ Revisar entrega do trimestre');
+    expect(completed?.summary).toBe('✅ Revisar entrega do trimestre');
     expect(completed?.colorId).toBe(COMPLETED_EVENT_COLOR_ID);
 
     const reopened = taskToCalendarEvent({

@@ -189,8 +189,25 @@ export function DaySchedule({
     const list: ScheduleBlock[] = [];
     const seenGcalIds = new Set<string>();
 
+    const cronosEventTitles = new Set(
+      gcalEvents
+        .filter((ev) => ev.extendedProperties?.private?.impluviumKind === 'cronos-entry')
+        .map((ev) =>
+          (ev.summary || '')
+            .replace(/^⏱\s*/, '')
+            .trim()
+            .toLowerCase(),
+        )
+        .filter(Boolean),
+    );
+
     for (const task of tasks) {
-      if (task.completed || !task.scheduledAt) continue;
+      if (!task.scheduledAt) continue;
+      // Tarefas apenas com data (YYYY-MM-DD, sem horário) não têm bloco horário
+      // e não devem ser interpretadas como UTC 00:00 (que vira 21:00 do dia anterior em UTC-3).
+      if (/^\d{4}-\d{2}-\d{2}$/.test(task.scheduledAt.trim())) continue;
+      // Se já existe um registro do Cronos para esta tarefa hoje, o registro do Cronos substitui a tarefa agendada
+      if (cronosEventTitles.has(task.title.trim().toLowerCase())) continue;
       const d = new Date(task.scheduledAt);
       if (Number.isNaN(d.getTime()) || !isSameLocalDay(d, selectedDay)) continue;
 
@@ -198,10 +215,15 @@ export function DaySchedule({
       const calc = calculatePriority(task.category, task.taskCount, task.labels);
       const startMinutes = d.getHours() * 60 + d.getMinutes();
       const duration = task.durationMinutes ?? 45;
+      const displayTitle = task.completed
+        ? task.title.startsWith('✅ ')
+          ? task.title
+          : `✅ ${task.title}`
+        : task.title;
 
       list.push({
         id: `task-${task.id}`,
-        title: task.title,
+        title: displayTitle,
         startMinutes,
         durationMinutes: Math.max(25, duration),
         tierClass: getTierClass(calc.score),

@@ -14,12 +14,14 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Image as ImageIcon,
   Italic,
   Layers,
   Link2,
   List,
   ListOrdered,
   Minus,
+  Paperclip,
   Quote,
   Strikethrough,
   Sun,
@@ -137,6 +139,66 @@ export function GravitusEditor({
   const initialTitleRef = useRef<string>(note.title);
   const lastNoteIdRef = useRef<string>(note.id);
   const lastEmittedMdRef = useRef<string>(note.body);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleInsertImageFile = (file: File | undefined) => {
+    if (!file || !editor) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const alt = file.name.replace(/[[\]()]/g, '');
+      const insertDataUrl = (url: string) => {
+        editor.chain().focus().insertContent(`\n![${alt}](${url})\n`).run();
+      };
+      // Redimensiona imagens grandes (> 400KB) para manter o arquivo leve no Google Drive
+      if (file.size > 400 * 1024 && file.type.startsWith('image/')) {
+        const img = new window.Image();
+        img.onload = () => {
+          const maxW = 1200;
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            insertDataUrl(canvas.toDataURL('image/jpeg', 0.82));
+          } else {
+            insertDataUrl(dataUrl);
+          }
+        };
+        img.onerror = () => insertDataUrl(dataUrl);
+        img.src = dataUrl;
+      } else {
+        insertDataUrl(dataUrl);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleInsertAttachmentFile = (file: File | undefined) => {
+    if (!file || !editor) return;
+    if (file.type.startsWith('image/')) {
+      handleInsertImageFile(file);
+      return;
+    }
+    const maxBytes = 2 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      window.alert('Arquivo muito grande para embutir na nota (limite: 2 MB).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const kb = Math.max(1, Math.round(file.size / 1024));
+      const safeName = file.name.replace(/[[\]()]/g, '');
+      editor.chain().focus().insertContent(`\n[📎 ${safeName} (${kb} KB)](${dataUrl})\n`).run();
+    };
+    reader.readAsDataURL(file);
+  };
 
   // Slash command menu (/)
   const [slashState, setSlashState] = useState<{
@@ -772,6 +834,50 @@ export function GravitusEditor({
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-foreground/80 hover:bg-surface-secondary"
             >
               <Minus size={14} />
+            </button>
+            <span className="mx-1 h-4 w-px shrink-0 bg-separator" />
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                handleInsertImageFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="hidden"
+              onChange={(e) => {
+                handleInsertAttachmentFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              title="Inserir imagem"
+              aria-label="Inserir imagem"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                imageInputRef.current?.click();
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-foreground/80 hover:bg-surface-secondary"
+            >
+              <ImageIcon size={14} />
+            </button>
+            <button
+              type="button"
+              title="Anexar arquivo"
+              aria-label="Anexar arquivo"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-foreground/80 hover:bg-surface-secondary"
+            >
+              <Paperclip size={14} />
             </button>
             <button
               type="button"

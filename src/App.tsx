@@ -1570,25 +1570,63 @@ export default function App() {
     merge: (local, remote) => mergeEntityLists(local, remote).items,
   });
 
+  const [ratioDeletedIds, setRatioDeletedIds] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem('impluvium-ratio-deleted-ids-v1');
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('impluvium-ratio-deleted-ids-v1', JSON.stringify(ratioDeletedIds));
+    } catch {
+      // ignore
+    }
+  }, [ratioDeletedIds]);
+
   useDriveDomain({
     domain: 'ratio.json',
     account: dataAccount,
     enabled: driveMigrationReady,
-    state: { filters, labels, categories, priorityPrefs: modulePrefs.priority },
+    state: {
+      filters,
+      labels,
+      categories,
+      deletedIds: ratioDeletedIds,
+      priorityPrefs: modulePrefs.priority,
+    },
     setState: (next) => {
-      setFilters(next.filters);
-      setLabels(next.labels);
-      setCategories(next.categories);
+      const del = next.deletedIds ?? {};
+      setRatioDeletedIds(del);
+      setFilters(next.filters.filter((f) => !del[f.id]));
+      setLabels(next.labels.filter((l) => !del[l.id]));
+      setCategories(next.categories.filter((c) => !del[c.id]));
       if (next.priorityPrefs) {
         updateModuleSectionPrefs('priority', next.priorityPrefs);
       }
     },
-    merge: (local, remote) => ({
-      filters: mergeEntityLists(local.filters, remote.filters).items,
-      labels: mergeEntityLists(local.labels, remote.labels).items,
-      categories: mergeEntityLists(local.categories, remote.categories).items,
-      priorityPrefs: remote.priorityPrefs ?? local.priorityPrefs,
-    }),
+    merge: (local, remote) => {
+      const mergedDeleted: Record<string, number> = {
+        ...(remote.deletedIds ?? {}),
+        ...(local.deletedIds ?? {}),
+      };
+      return {
+        filters: mergeEntityLists(local.filters, remote.filters).items.filter(
+          (f) => !mergedDeleted[f.id],
+        ),
+        labels: mergeEntityLists(local.labels, remote.labels).items.filter(
+          (l) => !mergedDeleted[l.id],
+        ),
+        categories: mergeEntityLists(local.categories, remote.categories).items.filter(
+          (c) => !mergedDeleted[c.id],
+        ),
+        deletedIds: mergedDeleted,
+        priorityPrefs: remote.priorityPrefs ?? local.priorityPrefs,
+      };
+    },
   });
 
   useDriveDomain({
@@ -1884,6 +1922,7 @@ export default function App() {
   };
 
   const handleDeleteCategory = (categoryId: string) => {
+    setRatioDeletedIds((prev) => ({ ...prev, [categoryId]: Date.now() }));
     setCategories((prev) => prev.filter((c) => c.id !== categoryId));
   };
 
@@ -1905,6 +1944,7 @@ export default function App() {
   };
 
   const handleDeleteLabel = (lbl: TaskLabel) => {
+    setRatioDeletedIds((prev) => ({ ...prev, [lbl.id]: Date.now() }));
     setLabels((prev) => prev.filter((l) => l.id !== lbl.id));
     setTasks((prev) =>
       prev.map((t) => ({
@@ -2477,6 +2517,7 @@ export default function App() {
                 // ignore
               }
             }}
+            onEditTask={(t) => setEditingTask(t)}
             onShowToast={showToast}
             initialTab={activeModule === 'clock' ? 'alarms' : 'timer'}
           />
@@ -2588,6 +2629,7 @@ export default function App() {
           setGlobalEventDialogOpen(true);
         }}
         onCreateNote={() => setQuickNoteOpen(true)}
+        onStartCronos={() => setActiveModule('focus')}
       />
       <QuickNoteModal
         open={quickNoteOpen}
@@ -2628,6 +2670,7 @@ export default function App() {
         open={quickAddOpen}
         labels={labels}
         categories={categories}
+        projectsGoals={projectsGoals}
         onClose={() => setQuickAddOpen(false)}
         onCreateTask={handleCreateTask}
         onOpenNewLabel={() => {

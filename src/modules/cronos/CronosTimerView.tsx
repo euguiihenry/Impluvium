@@ -41,6 +41,7 @@ interface CronosTimerViewProps {
   ratioCalendarId?: string | null;
   onStartManual: (title: string, project?: string, goalName?: string, department?: string) => void;
   onStartFromTask: (task: PriorityTask) => void;
+  onEditTask?: (task: PriorityTask) => void;
   onStartFromEvent: (event: GoogleCalendarEventItem, calendarName?: string) => void;
   onPause: () => void;
   onResume: () => void;
@@ -75,6 +76,7 @@ export function CronosTimerView({
   ratioCalendarId,
   onStartManual,
   onStartFromTask,
+  onEditTask,
   onStartFromEvent,
   onPause,
   onResume,
@@ -131,7 +133,13 @@ export function CronosTimerView({
       if (!active) return;
       const merged = groups
         .flat()
-        .filter(({ ev }) => !isRatioMirrorEvent(ev, ratioCalendarId))
+        .filter(({ ev, calName }) => {
+          if (isRatioMirrorEvent(ev, ratioCalendarId)) return false;
+          if (ratioCalendarId && ev.calendarId === ratioCalendarId) return false;
+          if (calName.trim().toLowerCase() === 'impluvium') return false;
+          if (ev.extendedProperties?.private?.impluviumKind === 'cronos-entry') return false;
+          return true;
+        })
         .filter(({ ev }) => Boolean(ev.start?.dateTime))
         .sort(
           (a, b) =>
@@ -640,16 +648,30 @@ export function CronosTimerView({
                             </p>
                           )}
                         </div>
-                        <Button
-                          isIconOnly
-                          size="sm"
-                          variant={isThisActive ? 'primary' : 'secondary'}
-                          aria-label={`Iniciar cronômetro em ${task.title}`}
-                          onPress={() => onStartFromTask(task)}
-                          className="h-8 w-8 shrink-0 rounded-lg"
-                        >
-                          <Play size={13} />
-                        </Button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onEditTask && (
+                            <Button
+                              isIconOnly
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Editar tarefa ${task.title}`}
+                              onPress={() => onEditTask(task)}
+                              className="h-8 w-8 rounded-lg text-muted hover:text-foreground"
+                            >
+                              <Edit3 size={13} />
+                            </Button>
+                          )}
+                          <Button
+                            isIconOnly
+                            size="sm"
+                            variant={isThisActive ? 'primary' : 'secondary'}
+                            aria-label={`Iniciar cronômetro em ${task.title}`}
+                            onPress={() => onStartFromTask(task)}
+                            className="h-8 w-8 rounded-lg"
+                          >
+                            <Play size={13} />
+                          </Button>
+                        </div>
                       </li>
                     );
                   })}

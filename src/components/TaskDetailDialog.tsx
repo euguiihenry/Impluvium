@@ -15,7 +15,6 @@ import { FormSection } from './dialogs/FormSection';
 import { cn } from '../lib/utils';
 import {
   TAG_COLORS,
-  buildSubtasksForCount,
   calculatePriority,
   resolveTaskCategoryDisplay,
   type PriorityTask,
@@ -45,12 +44,12 @@ export function TaskDetailDialog({
   onDelete,
 }: TaskDetailDialogProps) {
   const notesRef = useRef<HTMLTextAreaElement>(null);
+  const loadedTaskIdRef = useRef<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [completed, setCompleted] = useState(false);
-  const [taskCount, setTaskCount] = useState(0);
   const [subtasks, setSubtasks] = useState<SubtaskItem[]>([]);
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [scheduledAt, setScheduledAt] = useState('');
@@ -64,16 +63,17 @@ export function TaskDetailDialog({
   // Modal lifecycle managed by ResponsiveModal
 
   useEffect(() => {
-    if (!task) return;
+    if (!task) {
+      loadedTaskIdRef.current = null;
+      return;
+    }
+    if (loadedTaskIdRef.current === task.id) return;
+    loadedTaskIdRef.current = task.id;
+
     setTitle(task.title);
     setNotes(task.notes || '');
     setCompleted(task.completed);
-    setTaskCount(task.taskCount);
-    setSubtasks(
-      task.subtasks && task.subtasks.length > 0
-        ? task.subtasks.map((s) => ({ ...s }))
-        : buildSubtasksForCount(task.taskCount)
-    );
+    setSubtasks(task.subtasks ? task.subtasks.map((s) => ({ ...s })) : []);
     setSelectedLabels(task.labels ?? []);
     setScheduledAt(toLocalScheduleString(task.scheduledAt) ?? '');
     setDurationMinutes(task.durationMinutes);
@@ -107,6 +107,8 @@ export function TaskDetailDialog({
     ? 'rdm_fixo'
     : activeSelection?.scale.legacyCategory ?? legacyCategory;
 
+  const taskCount = subtasks.length;
+
   const livePriority = useMemo(
     () =>
       calculatePriority(
@@ -122,25 +124,15 @@ export function TaskDetailDialog({
     return null;
   }
 
-  const handleCountChange = (nextCount: number) => {
-    const safe = Math.max(0, Math.min(99, nextCount));
-    setTaskCount(safe);
-    setSubtasks((prev) => buildSubtasksForCount(safe, prev));
-  };
-
   const handleAddSubtask = () => {
-    const nextCount = subtasks.length + 1;
-    setTaskCount(nextCount);
     setSubtasks((prev) => [
       ...prev,
-      { id: crypto.randomUUID(), title: `Subtarefa ${prev.length + 1}`, completed: false },
+      { id: crypto.randomUUID(), title: '', completed: false },
     ]);
   };
 
   const handleRemoveSubtask = (subId: string) => {
-    const next = subtasks.filter((s) => s.id !== subId);
-    setSubtasks(next);
-    setTaskCount(next.length);
+    setSubtasks((prev) => prev.filter((s) => s.id !== subId));
   };
 
   const handleToggleLabel = (name: string) => {
@@ -253,6 +245,7 @@ export function TaskDetailDialog({
             <Input
               id="task-detail-title"
               type="text"
+              autoComplete="off"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Nome da tarefa"
@@ -287,7 +280,9 @@ export function TaskDetailDialog({
             {/* Subtasks Section */}
             <div className="task-detail-subtasks">
               <div className="task-detail-subtasks-head">
-                <span className="task-detail-label">Subtarefas (ST: {taskCount})</span>
+                <span className="task-detail-label">
+                  Subtarefas{taskCount > 0 ? ` (${taskCount})` : ''}
+                </span>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
@@ -318,6 +313,7 @@ export function TaskDetailDialog({
                       </button>
                       <input
                         type="text"
+                        autoComplete="off"
                         className={`task-detail-subtask-input ${sub.completed ? 'is-done' : ''}`}
                         value={sub.title}
                         placeholder={`Subtarefa ${idx + 1}`}
@@ -399,37 +395,6 @@ export function TaskDetailDialog({
                     className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted"
                     aria-hidden="true"
                   />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs font-medium text-muted">Subtarefas (ST)</span>
-                <div className="flex items-center gap-2 rounded-lg border border-field-border bg-field px-2 py-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    isIconOnly
-                    aria-label="Diminuir subtarefas"
-                    onPress={() => handleCountChange(taskCount - 1)}
-                    className="h-6 w-6 rounded-lg"
-                  >
-                    −
-                  </Button>
-                  <span className="min-w-5 text-center text-xs font-semibold tabular-nums">
-                    {taskCount}
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    isIconOnly
-                    aria-label="Aumentar subtarefas"
-                    onPress={() => handleCountChange(taskCount + 1)}
-                    className="h-6 w-6 rounded-lg"
-                  >
-                    +
-                  </Button>
                 </div>
               </div>
 

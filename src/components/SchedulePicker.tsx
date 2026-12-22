@@ -93,7 +93,7 @@ export function SchedulePicker({
   const wrapRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
-  const [popoverCoords, setPopoverCoords] = useState<{ top: number; left: number } | null>(null);
+  const [popoverCoords, setPopoverCoords] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
 
   useEffect(() => {
     if (!open || isMobile) {
@@ -112,11 +112,16 @@ export function SchedulePicker({
         Math.min(rect.left, window.innerWidth - width - margin),
       );
       const spaceBelow = window.innerHeight - rect.bottom - margin;
-      const top =
-        spaceBelow >= 280 || spaceBelow >= rect.top - margin
-          ? Math.max(margin, rect.bottom + 8)
-          : Math.max(margin, rect.top - Math.min(estimatedHeight, rect.top - margin) - 8);
-      setPopoverCoords({ top, left });
+      const spaceAbove = rect.top - margin;
+      const openBelow = spaceBelow >= 280 || spaceBelow >= spaceAbove;
+      const top = openBelow
+        ? Math.max(margin, rect.bottom + 8)
+        : Math.max(margin, rect.top - Math.min(estimatedHeight, spaceAbove - 8) - 8);
+      const maxHeight = Math.max(
+        200,
+        Math.min(520, window.innerHeight - top - margin),
+      );
+      setPopoverCoords({ top, left, maxHeight });
     };
     updatePosition();
     window.addEventListener('resize', updatePosition);
@@ -634,9 +639,10 @@ export function SchedulePicker({
             {
               top: `${popoverCoords.top}px`,
               left: `${popoverCoords.left}px`,
+              maxHeight: `${popoverCoords.maxHeight}px`,
             } as CSSProperties
           }
-          className="fixed z-[120] max-h-[min(520px,calc(100dvh-24px))] w-[300px] overflow-y-auto rounded-xl bg-overlay p-3.5 text-overlay-foreground shadow-xl"
+          className="fixed z-[120] w-[300px] overflow-y-auto rounded-xl bg-overlay p-3.5 text-overlay-foreground shadow-xl"
         >
           {pickerContent}
         </div>

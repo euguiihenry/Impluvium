@@ -40,6 +40,7 @@ interface CronosModuleProps {
   dataAccount: GoogleAccountConnection | null;
   ratioCalendarId?: string | null;
   onUpdateRatioCalendarId?: (id: string) => void;
+  onEditTask?: (task: PriorityTask) => void;
   onShowToast?: (text: string, isError?: boolean) => void;
   initialTab?: CronosTab;
 }
@@ -67,6 +68,7 @@ export function CronosModule({
   dataAccount,
   ratioCalendarId,
   onUpdateRatioCalendarId,
+  onEditTask,
   onShowToast,
   initialTab = 'timer',
 }: CronosModuleProps) {
@@ -77,6 +79,19 @@ export function CronosModule({
     setActiveSession(null);
     setEntries((prev) => [entry, ...prev]);
 
+    // Item 8: ao concluir um timer associado a uma tarefa do Ratio, concluir a tarefa também
+    const linkedTask = session.taskId ? tasks.find((t) => t.id === session.taskId) : undefined;
+    if (session.taskId && setTasks) {
+      const nowIso = new Date().toISOString();
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === session.taskId && !t.completed
+            ? { ...t, completed: true, completedAt: nowIso, updatedAt: nowIso }
+            : t,
+        ),
+      );
+    }
+
     const mirrorAccount = dataAccount || googleAccounts[0] || null;
     if (mirrorAccount) {
       try {
@@ -85,6 +100,19 @@ export function CronosModule({
           const ensured = await ensureRatioCalendar(mirrorAccount, null);
           calId = ensured.calendarId;
           onUpdateRatioCalendarId?.(calId);
+        }
+        // Item 5: se a tarefa tinha evento agendado no calendário, remover para substituir pelo registro do Cronos sem duplicar
+        if (linkedTask?.calendarEventId && calId) {
+          await deleteCronosCalendarEvent(mirrorAccount, calId, linkedTask.calendarEventId).catch(() => {});
+          if (setTasks) {
+            setTasks((prev) =>
+              prev.map((t) =>
+                t.id === linkedTask.id
+                  ? { ...t, calendarEventId: undefined, googleEventId: undefined }
+                  : t,
+              ),
+            );
+          }
         }
         const mirrored = await mirrorCronosEntryToCalendar(mirrorAccount, calId, entry);
         setEntries((prev) =>
@@ -283,6 +311,7 @@ export function CronosModule({
           ratioCalendarId={ratioCalendarId}
           onStartManual={handleStartManual}
           onStartFromTask={handleStartFromTask}
+          onEditTask={onEditTask}
           onStartFromEvent={handleStartFromEvent}
           onPause={() =>
             setActiveSession((prev) => (prev ? pauseCronosSession(prev, Date.now()) : null))

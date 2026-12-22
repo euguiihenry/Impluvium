@@ -85,6 +85,28 @@ export function ProjectsGoalsModule({
   const [newDeptCode, setNewDeptCode] = useState('');
   const [newDeptName, setNewDeptName] = useState('');
 
+  // Edit SubDepartment inline state
+  const [editingDeptId, setEditingDeptId] = useState<string | null>(null);
+  const [editDeptCode, setEditDeptCode] = useState('');
+  const [editDeptName, setEditDeptName] = useState('');
+  const [editDeptParent, setEditDeptParent] = useState('');
+
+  const matchParentLabelByCode = (code: string): string | null => {
+    const upper = code.trim().toUpperCase();
+    if (upper.length < 2) return null;
+    // Procura label cujo prefixo antes de " - " (ou primeiras letras) bata com o início da sigla
+    let best: { name: string; len: number } | null = null;
+    for (const lbl of labels) {
+      const prefix = lbl.name.split(/\s*[-–]\s*/)[0].trim().toUpperCase();
+      if (prefix.length >= 2 && upper.startsWith(prefix)) {
+        if (!best || prefix.length > best.len) {
+          best = { name: lbl.name, len: prefix.length };
+        }
+      }
+    }
+    return best?.name ?? null;
+  };
+
   const projectById = useMemo(
     () => new Map(state.projects.map((p) => [p.id, p])),
     [state.projects],
@@ -643,7 +665,14 @@ export function ProjectsGoalsModule({
                     type="text"
                     maxLength={8}
                     value={newDeptCode}
-                    onChange={(e) => setNewDeptCode(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      const next = e.target.value.toUpperCase();
+                      setNewDeptCode(next);
+                      const matchedParent = matchParentLabelByCode(next);
+                      if (matchedParent) {
+                        setNewDeptParent(matchedParent);
+                      }
+                    }}
                     placeholder="FIPB"
                     className="h-9 w-full rounded-lg border border-field-border bg-field px-2.5 font-mono text-xs uppercase text-foreground placeholder:text-muted"
                   />
@@ -689,50 +718,149 @@ export function ProjectsGoalsModule({
               </p>
             ) : (
               <ul className="mt-3 divide-y divide-separator">
-                {state.subDepartments.map((sd) => (
-                  <li
-                    key={sd.id}
-                    className="flex min-h-[44px] items-center justify-between gap-2 py-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono font-semibold text-foreground">
-                        {sd.code}
-                      </span>
-                      <span className="ml-2 font-medium text-foreground">{sd.name}</span>
-                      <span className="ml-2 text-muted">· {sd.parentLabelName}</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        isIconOnly
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Copiar prefixo ${sd.code}`}
-                        onPress={() => {
-                          void navigator.clipboard?.writeText(`${sd.code} - `);
-                          onShowToast?.(`Prefixo "${sd.code} - " copiado!`);
-                        }}
-                        className="h-7 w-7 rounded-lg text-muted hover:text-foreground"
-                      >
-                        <Copy size={13} />
-                      </Button>
-                      <Button
-                        isIconOnly
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Remover ${sd.code}`}
-                        onPress={() =>
-                          setState((prev) => ({
-                            ...prev,
-                            subDepartments: prev.subDepartments.filter((d) => d.id !== sd.id),
-                          }))
-                        }
-                        className="h-7 w-7 rounded-lg text-muted hover:text-danger"
-                      >
-                        <Trash2 size={13} />
-                      </Button>
-                    </div>
-                  </li>
-                ))}
+                {state.subDepartments.map((sd) => {
+                  const isEditing = editingDeptId === sd.id;
+                  if (isEditing) {
+                    return (
+                      <li key={sd.id} className="space-y-2 py-2.5 text-xs">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                          <input
+                            type="text"
+                            maxLength={8}
+                            value={editDeptCode}
+                            onChange={(e) => {
+                              const next = e.target.value.toUpperCase();
+                              setEditDeptCode(next);
+                              const matched = matchParentLabelByCode(next);
+                              if (matched) setEditDeptParent(matched);
+                            }}
+                            placeholder="Sigla"
+                            className="h-8 rounded-lg border border-field-border bg-field px-2 font-mono text-xs uppercase text-foreground sm:col-span-3"
+                          />
+                          <input
+                            type="text"
+                            value={editDeptName}
+                            onChange={(e) => setEditDeptName(e.target.value)}
+                            placeholder="Atividade / Nome"
+                            className="h-8 rounded-lg border border-field-border bg-field px-2 text-xs text-foreground sm:col-span-5"
+                          />
+                          <select
+                            value={editDeptParent}
+                            onChange={(e) => setEditDeptParent(e.target.value)}
+                            className="h-8 rounded-lg border border-field-border bg-field px-2 text-xs text-foreground sm:col-span-4"
+                          >
+                            {labels.length === 0 ? (
+                              <option value="Geral">Geral</option>
+                            ) : (
+                              labels.map((l) => (
+                                <option key={l.id} value={l.name}>
+                                  {l.name}
+                                </option>
+                              ))
+                            )}
+                          </select>
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onPress={() => setEditingDeptId(null)}
+                            className="h-7 rounded-lg text-xs"
+                          >
+                            Cancelar
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            isDisabled={!editDeptCode.trim() || !editDeptName.trim()}
+                            onPress={() => {
+                              const cleanCode = editDeptCode.trim().toUpperCase();
+                              const cleanName = editDeptName.trim();
+                              if (!cleanCode || !cleanName) return;
+                              setState((prev) => ({
+                                ...prev,
+                                subDepartments: prev.subDepartments.map((d) =>
+                                  d.id === sd.id
+                                    ? {
+                                        ...d,
+                                        code: cleanCode,
+                                        name: cleanName,
+                                        parentLabelName: editDeptParent || d.parentLabelName,
+                                      }
+                                    : d,
+                                ),
+                              }));
+                              setEditingDeptId(null);
+                              onShowToast?.(`Departamento ${cleanCode} atualizado!`);
+                            }}
+                            className="h-7 rounded-lg text-xs font-semibold"
+                          >
+                            Salvar
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  }
+                  return (
+                    <li
+                      key={sd.id}
+                      className="flex min-h-[44px] items-center justify-between gap-2 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono font-semibold text-foreground">
+                          {sd.code}
+                        </span>
+                        <span className="ml-2 font-medium text-foreground">{sd.name}</span>
+                        <span className="ml-2 text-muted">· {sd.parentLabelName}</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          isIconOnly
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Editar ${sd.code}`}
+                          onPress={() => {
+                            setEditingDeptId(sd.id);
+                            setEditDeptCode(sd.code);
+                            setEditDeptName(sd.name);
+                            setEditDeptParent(sd.parentLabelName);
+                          }}
+                          className="h-7 w-7 rounded-lg text-muted hover:text-foreground"
+                        >
+                          <Edit3 size={13} />
+                        </Button>
+                        <Button
+                          isIconOnly
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Copiar prefixo ${sd.code}`}
+                          onPress={() => {
+                            void navigator.clipboard?.writeText(`${sd.code} - `);
+                            onShowToast?.(`Prefixo "${sd.code} - " copiado!`);
+                          }}
+                          className="h-7 w-7 rounded-lg text-muted hover:text-foreground"
+                        >
+                          <Copy size={13} />
+                        </Button>
+                        <Button
+                          isIconOnly
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Remover ${sd.code}`}
+                          onPress={() =>
+                            setState((prev) => ({
+                              ...prev,
+                              subDepartments: prev.subDepartments.filter((d) => d.id !== sd.id),
+                            }))
+                          }
+                          className="h-7 w-7 rounded-lg text-muted hover:text-danger"
+                        >
+                          <Trash2 size={13} />
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </Card>
@@ -863,7 +991,7 @@ export function ProjectsGoalsModule({
                 >
                   {[currentPlanningYear, currentPlanningYear + 1].map((y) => (
                     <option key={y} value={y}>
-                      Ano {y}
+                      {y}
                     </option>
                   ))}
                 </select>
@@ -880,7 +1008,7 @@ export function ProjectsGoalsModule({
                 >
                   {availableCyclesForYear(editingGoal.planningYear).map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.title} ({c.zodiac} / {c.season})
+                      {c.title}
                     </option>
                   ))}
                 </select>
@@ -1052,70 +1180,91 @@ export function ProjectsGoalsModule({
                   );
                 })()}
               </div>
-              {tasks.filter((t) => t.goalId === editingGoal.id).length > 0 && (
-                <ul className="divide-y divide-separator">
-                  {tasks
-                    .filter((t) => t.goalId === editingGoal.id)
-                    .map((t) => (
-                      <li
-                        key={t.id}
-                        className="flex min-h-[36px] items-center justify-between gap-2 py-1.5 text-xs"
+              {(() => {
+                const linked = tasks.filter((t) => t.goalId === editingGoal.id);
+                if (linked.length === 0) return null;
+                const openLinked = linked.filter((t) => !t.completed);
+                const doneLinked = linked.filter((t) => t.completed);
+
+                const renderLinkedRow = (t: PriorityTask) => (
+                  <li
+                    key={t.id}
+                    className="flex min-h-[36px] items-center justify-between gap-2 py-1.5 text-xs"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={t.completed}
+                        aria-label={
+                          t.completed
+                            ? `Desmarcar "${t.title}" como concluída`
+                            : `Marcar "${t.title}" como concluída`
+                        }
+                        onClick={() => {
+                          const nowIso = new Date().toISOString();
+                          setTasks((prev) =>
+                            prev.map((x) =>
+                              x.id === t.id
+                                ? {
+                                    ...x,
+                                    completed: !x.completed,
+                                    completedAt: !x.completed ? nowIso : undefined,
+                                    updatedAt: nowIso,
+                                  }
+                                : x,
+                            ),
+                          );
+                        }}
+                        className={cn(
+                          'flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-focus',
+                          t.completed
+                            ? 'border-success bg-success text-white'
+                            : 'border-muted/60 bg-transparent hover:border-accent',
+                        )}
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <button
-                            type="button"
-                            role="checkbox"
-                            aria-checked={t.completed}
-                            aria-label={
-                              t.completed
-                                ? `Desmarcar "${t.title}" como concluída`
-                                : `Marcar "${t.title}" como concluída`
-                            }
-                            onClick={() => {
-                              const nowIso = new Date().toISOString();
-                              setTasks((prev) =>
-                                prev.map((x) =>
-                                  x.id === t.id
-                                    ? {
-                                        ...x,
-                                        completed: !x.completed,
-                                        completedAt: !x.completed ? nowIso : undefined,
-                                        updatedAt: nowIso,
-                                      }
-                                    : x,
-                                ),
-                              );
-                            }}
-                            className={cn(
-                              'flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-focus',
-                              t.completed
-                                ? 'border-success bg-success text-white'
-                                : 'border-muted/60 bg-transparent hover:border-accent',
-                            )}
-                          >
-                            {t.completed && <Check size={12} strokeWidth={3} />}
-                          </button>
-                          <span className={cn('truncate', t.completed && 'line-through text-muted')}>
-                            {t.title}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setTasks((prev) =>
-                              prev.map((x) =>
-                                x.id === t.id ? { ...x, goalId: undefined } : x,
-                              ),
-                            )
-                          }
-                          className="shrink-0 text-[11px] text-muted hover:text-danger"
-                        >
-                          Desvincular
-                        </button>
-                      </li>
-                    ))}
-                </ul>
-              )}
+                        {t.completed && <Check size={12} strokeWidth={3} />}
+                      </button>
+                      <span className={cn('truncate', t.completed && 'line-through text-muted')}>
+                        {t.title}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTasks((prev) =>
+                          prev.map((x) =>
+                            x.id === t.id ? { ...x, goalId: undefined } : x,
+                          ),
+                        )
+                      }
+                      className="shrink-0 text-[11px] text-muted hover:text-danger"
+                    >
+                      Desvincular
+                    </button>
+                  </li>
+                );
+
+                return (
+                  <div className="space-y-2">
+                    {openLinked.length > 0 && (
+                      <ul className="divide-y divide-separator">
+                        {openLinked.map(renderLinkedRow)}
+                      </ul>
+                    )}
+                    {doneLinked.length > 0 && (
+                      <div className={cn(openLinked.length > 0 && 'border-t border-separator pt-2')}>
+                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                          Concluídas ({doneLinked.length})
+                        </p>
+                        <ul className="divide-y divide-separator">
+                          {doneLinked.map(renderLinkedRow)}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Markdown notes */}

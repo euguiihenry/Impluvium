@@ -313,15 +313,13 @@ export function SettingsDialog({
                     Gerencie contas usadas no Calendário, Tarefas, Drive e Gmail.
                   </p>
                   {onConnectGoogleAccount && (
-                    <Button
+                    <button
                       type="button"
-                      size="sm"
-                      variant="secondary"
-                      onPress={() => void onConnectGoogleAccount()}
-                      className="shrink-0 rounded-xl"
+                      onClick={() => void onConnectGoogleAccount()}
+                      className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-field-border bg-surface-secondary px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-tertiary focus-visible:outline-2 focus-visible:outline-focus"
                     >
                       + Conectar conta
-                    </Button>
+                    </button>
                   )}
                 </div>
 

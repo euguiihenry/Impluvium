@@ -340,7 +340,6 @@ export function PriorityModule({
                       <Icon size={15} />
                       <span className="sidebar-nav-text">{item.label}</span>
                     </span>
-                    <span className="sidebar-count">{item.count}</span>
                   </button>
                 </li>
               );
@@ -364,9 +363,6 @@ export function PriorityModule({
           <ul className="sidebar-nav-list">
             {categories.map((cat) => {
               const isActive = activeNav.kind === 'category' && activeNav.categoryId === cat.id;
-              const matchCount = pendingTasks.filter(
-                (t) => resolveTaskCategoryDisplay(t, categories).categoryId === cat.id
-              ).length;
               const Icon = cat.isDefaultPersonal ? User : Layers;
               return (
                 <li key={cat.id} className={`sidebar-item-row has-actions ${isActive ? 'is-active' : ''}`}>
@@ -379,7 +375,6 @@ export function PriorityModule({
                       <Icon size={15} />
                       <span className="sidebar-nav-text">{cat.name}</span>
                     </span>
-                    <span className="sidebar-count">{matchCount}</span>
                   </button>
                   <div className="sidebar-row-actions">
                     <button
@@ -424,7 +419,6 @@ export function PriorityModule({
           <ul className="sidebar-nav-list">
             {filters.map((flt) => {
               const isActive = activeNav.kind === 'filter' && activeNav.filterId === flt.id;
-              const matchCount = pendingTasks.filter((t) => matchesPriorityFilter(t, flt, categories)).length;
               const priorityFlag = formatFilterPriorityFlag(flt);
               return (
                 <li key={flt.id} className={`sidebar-item-row has-actions ${isActive ? 'is-active' : ''}`}>
@@ -448,7 +442,6 @@ export function PriorityModule({
                         )}
                       </span>
                     </span>
-                    <span className="sidebar-count">{matchCount}</span>
                   </button>
                   <div className="sidebar-row-actions">
                     <button
@@ -497,9 +490,6 @@ export function PriorityModule({
               const isActive =
                 activeNav.kind === 'label' &&
                 activeNav.labelName.toLowerCase() === lbl.name.toLowerCase();
-              const matchCount = pendingTasks.filter((t) =>
-                (t.labels ?? []).some((n) => n.toLowerCase() === lbl.name.toLowerCase())
-              ).length;
               return (
                 <li key={lbl.id} className={`sidebar-item-row ${isActive ? 'is-active' : ''}`}>
                   <button
@@ -514,7 +504,6 @@ export function PriorityModule({
                       />
                       <span className="sidebar-nav-text">{lbl.name}</span>
                     </span>
-                    <span className="sidebar-count">{matchCount}</span>
                   </button>
                 </li>
               );
@@ -523,7 +512,7 @@ export function PriorityModule({
         </section>
       </aside>
 
-      <div className="main-pane">
+      <div className="main-pane min-h-0 overflow-y-auto pb-24 lg:pb-6">
         <header className="topbar">
           <div className="topbar-left">
             <button

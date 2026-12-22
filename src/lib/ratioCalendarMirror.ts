@@ -132,9 +132,9 @@ export function taskToCalendarEvent(
 
   const cleanTitle = (task.title || 'Tarefa sem título').trim();
   const summary = task.completed
-    ? cleanTitle.startsWith('✓ ')
+    ? cleanTitle.startsWith('✅ ')
       ? cleanTitle
-      : `✓ ${cleanTitle}`
+      : `✅ ${cleanTitle}`
     : cleanTitle;
 
   const calc = calculateTaskPriority(task, options.categories);
