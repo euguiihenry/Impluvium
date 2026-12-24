@@ -237,7 +237,7 @@ export function CategoryDialog({
                     }}
                     className="h-9 w-full rounded-lg border border-field-border bg-field px-2.5 text-sm text-foreground"
                   >
-                    <option value="fixed">Horário Fixo</option>
+                    <option value="fixed">Agendado</option>
                     {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
                       <option key={n} value={String(n)}>
                         Base {n}

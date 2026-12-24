@@ -597,7 +597,7 @@ export function EventDialog({
               <Input
                 id="event-summary"
                 autoFocus
-                placeholder="Ex: Daily, Alinhamento, Revisão RDM…"
+                placeholder="Ex: Reunião, Alinhamento, Revisão…"
                 className="w-full text-base font-medium"
               />
             </TextField>

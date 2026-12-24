@@ -518,3 +518,36 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 ### Checklist de teste manual
 - [ ] Abrir **Novo Filtro de Prioridade** e confirmar que *Faixas de Prioridade* exibe apenas `P10` a `P01`.
 - [ ] No agrupamento por **Prioridade**, confirmar que tarefas agendadas sem score aparecem em **Agendada** (sem texto "Horário Fixo").
+
+---
+
+## 17. Cor da bolinha de checklist por prioridade no Ratio (2026-12-24)
+
+### O que foi feito
+- [PriorityModule.tsx](file:///g:/Dev/impluvium/src/modules/priority/PriorityModule.tsx): adicionado `getTierColor(score)` com os mesmos valores `light-dark(...)` de `.tier-*` em `app.css` e aplicada a variável CSS `--tier-color` em `.todoist-check` nas três renderizações de tarefa (lista agrupada, agendadas e lista plana). Zero CSS novo adicionado.
+
+### Decisões
+- Reutilizado `--tier-color`, que `.todoist-check` já consumia em `app.css`, mantendo o estado concluído (`aria-pressed="true"`) em `var(--success)` e suporte automático a tema claro e escuro.
+
+---
+
+## 18. Renomeação de `rdm_fixo` para `agendado` com exibição do horário (2026-12-24)
+
+### O que foi feito
+- [priority.ts](file:///g:/Dev/impluvium/src/lib/priority.ts): `TaskCategory` e `CATEGORY_META` atualizados de `rdm_fixo` para `agendado` (`tierLabel: 'Agendado'`), com `normalizeTaskCategory()` para compatibilidade retroativa com tarefas legadas salvas no Drive.
+- [PriorityModule.tsx](file:///g:/Dev/impluvium/src/modules/priority/PriorityModule.tsx): usa `normalizeTaskCategory`, exibe `Agendado HH:mm` (ou `Agendado DD/MM` / `Agendado`) na pílula quando `calc.score === null`.
+- [QuickAddDialog.tsx](file:///g:/Dev/impluvium/src/components/QuickAddDialog.tsx): usa `'agendado'` e exibe `Agendado HH:mm` no chip ao vivo.
+- [TaskDetailDialog.tsx](file:///g:/Dev/impluvium/src/components/TaskDetailDialog.tsx), [CategoryDialog.tsx](file:///g:/Dev/impluvium/src/components/CategoryDialog.tsx), [FocusModule.tsx](file:///g:/Dev/impluvium/src/modules/focus/FocusModule.tsx): atualizados de `rdm_fixo` / `Horário Fixo` para `agendado` / `Agendado` (com horário no FocusModule).
+- [priority.test.ts](file:///g:/Dev/impluvium/tests/priority.test.ts): atualizado para o novo ID `'agendado'`.
+
+---
+
+## 19. Generalização de textos particulares na interface (2026-12-24)
+
+### O que foi feito
+- [registry.ts](file:///g:/Dev/impluvium/src/modules/registry.ts#L66): tagline do módulo Ratio atualizada de `OCR/INP/RDM` para `'Prioridade 1–10, categorias, filtros, etiquetas e espelho no calendário RA - Ratio.'`.
+- [EventDialog.tsx](file:///g:/Dev/impluvium/src/components/EventDialog.tsx#L600): placeholder atualizado de `Ex: Daily, Alinhamento, Revisão RDM…` para `Ex: Reunião, Alinhamento, Revisão…`.
+- [priority.ts](file:///g:/Dev/impluvium/src/lib/priority.ts): `tierLabel` atualizado de `'Média (T1)'` / `'Trabalho 2'` para `'Média'` / `'Baixa'`.
+
+### Observação
+- A nota **"Rascunho do dia"** mostrada no print (`Use este espaço estilo Notion para anotar observações de OCRs, IDs de chamados ou pautas de RDM.`) já foi removida do código (`usePriorityStore.ts`) no commit `7cd774b`; se ainda aparece na conta do usuário, é porque ficou salva anteriormente em `notes.json` no Google Drive (pode ser editada ou excluída manualmente no Gravitus).

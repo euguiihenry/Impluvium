@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowUpDown,
   Calendar,
@@ -26,6 +26,7 @@ import {
   TASK_SORT_OPTIONS,
   calculateTaskPriority,
   matchesPriorityFilter,
+  normalizeTaskCategory,
   resolveTaskCategoryDisplay,
   sortTasksByMode,
   type PriorityFilter,
@@ -79,6 +80,14 @@ function getTierClass(score: number | null): string {
   if (score >= 7) return 'tier-high';
   if (score >= 4) return 'tier-medium';
   return 'tier-low';
+}
+
+function getTierColor(score: number | null): string {
+  if (score === null) return 'light-dark(#7c3aed, #c084fc)';
+  if (score >= 9) return 'light-dark(#c92a2a, #ff6b6b)';
+  if (score >= 7) return 'light-dark(#d97706, #fb923c)';
+  if (score >= 4) return 'light-dark(#246fe0, #60a5fa)';
+  return 'light-dark(#6b6a67, #9b9a97)';
 }
 
 export interface PriorityModuleProps {
@@ -218,7 +227,7 @@ export function PriorityModule({
         if (activeNav.id === 'pending' && (t.completed || isFutureTask(t))) return false;
         if (
           activeNav.id === 'scheduled' &&
-          (t.completed || (!t.scheduledAt && t.category !== 'rdm_fixo'))
+          (t.completed || (!t.scheduledAt && normalizeTaskCategory(t.category) !== 'agendado'))
         ) {
           return false;
         }
@@ -244,7 +253,7 @@ export function PriorityModule({
       }
 
       if (q) {
-        const hay = `${t.title} ${t.code ?? ''} ${CATEGORY_META[t.category].label} ${(t.labels ?? []).join(' ')}`.toLowerCase();
+        const hay = `${t.title} ${t.code ?? ''} ${CATEGORY_META[normalizeTaskCategory(t.category)].label} ${(t.labels ?? []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -253,7 +262,7 @@ export function PriorityModule({
 
   const counts = useMemo(() => {
     const scheduled = pendingTasks.filter(
-      (t) => Boolean(t.scheduledAt) || t.category === 'rdm_fixo'
+      (t) => Boolean(t.scheduledAt) || normalizeTaskCategory(t.category) === 'agendado'
     ).length;
     const done = tasks.filter((t) => t.completed).length;
     return {
@@ -729,7 +738,7 @@ export function PriorityModule({
                               <span
                                 className={`priority-pill ${grp.tierClass} px-1.5 py-0.5 text-[0.68rem]`}
                               >
-                                {grp.key === 'p-fixed' ? 'AGEND' : grp.key.replace('p-', 'P')}
+                                {grp.key === 'p-fixed' ? 'Agendado' : grp.key.replace('p-', 'P')}
                               </span>
                             )}
                             <span>{grp.label}</span>
@@ -785,6 +794,7 @@ export function PriorityModule({
                                     <button
                                       type="button"
                                       className="todoist-check"
+                                      style={{ '--tier-color': getTierColor(calc.score) } as CSSProperties}
                                       aria-pressed={task.completed}
                                       aria-label={task.completed ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
                                       onClick={() => onToggleComplete(task)}
@@ -807,7 +817,7 @@ export function PriorityModule({
                                           className={`priority-pill ${tierClass}`}
                                           style={{ fontSize: '0.68rem', padding: '0.02rem 0.36rem' }}
                                         >
-                                          {calc.score !== null ? `P${calc.score}` : 'AGEND'}
+                                          {calc.score !== null ? `P${calc.score}` : schedTimeLabel ? `Agendado ${schedTimeLabel}` : schedDateLabel ? `Agendado ${schedDateLabel}` : 'Agendado'}
                                         </span>
                                         <span>{resolved.categoryName}</span>
 
@@ -947,6 +957,7 @@ export function PriorityModule({
                       <button
                         type="button"
                         className="todoist-check"
+                        style={{ '--tier-color': getTierColor(calc.score) } as CSSProperties}
                         aria-pressed={task.completed}
                         aria-label={task.completed ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
                         onClick={() => onToggleComplete(task)}
@@ -969,7 +980,7 @@ export function PriorityModule({
                             className={`priority-pill ${tierClass}`}
                             style={{ fontSize: '0.68rem', padding: '0.02rem 0.36rem' }}
                           >
-                            {calc.score !== null ? `P${calc.score}` : 'AGEND'}
+                            {calc.score !== null ? `P${calc.score}` : schedTimeLabel ? `Agendado ${schedTimeLabel}` : schedDateLabel ? `Agendado ${schedDateLabel}` : 'Agendado'}
                           </span>
                           <span>{resolved.categoryName}</span>
 
@@ -1150,6 +1161,7 @@ export function PriorityModule({
                       <button
                         type="button"
                         className="todoist-check"
+                        style={{ '--tier-color': getTierColor(calc.score) } as CSSProperties}
                         aria-pressed={task.completed}
                         aria-label={task.completed ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
                         onClick={() => onToggleComplete(task)}
@@ -1172,7 +1184,7 @@ export function PriorityModule({
                             className={`priority-pill ${tierClass}`}
                             style={{ fontSize: '0.68rem', padding: '0.02rem 0.36rem' }}
                           >
-                            {calc.score !== null ? `P${calc.score}` : 'AGEND'}
+                            {calc.score !== null ? `P${calc.score}` : schedTimeLabel ? `Agendado ${schedTimeLabel}` : schedDateLabel ? `Agendado ${schedDateLabel}` : 'Agendado'}
                           </span>
                           <span>{resolved.categoryName}</span>
 

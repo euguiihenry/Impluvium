@@ -237,13 +237,13 @@ export function QuickAddDialog({
   const inferredFromLabels: TaskCategory | null =
     selectedLabels.length > 0 && !hasWorkLabel ? 'pessoal' : null;
   const effectiveCategory: TaskCategory = scheduledAt
-    ? 'rdm_fixo'
+    ? 'agendado'
     : manualCategory ??
       activeCategoryAndScale?.scale.legacyCategory ??
       parsed.detectedCategory ??
       inferredFromLabels ??
       (activeCategoryAndScale?.scale.baseScore === null
-        ? 'rdm_fixo'
+        ? 'agendado'
         : activeCategoryAndScale?.category.isDefaultPersonal
           ? 'pessoal'
           : 'tarefa_dev');
@@ -279,7 +279,7 @@ export function QuickAddDialog({
     setManualCategory(
       scale.legacyCategory ??
         (scale.baseScore === null
-          ? 'rdm_fixo'
+          ? 'agendado'
           : cat.isDefaultPersonal
             ? 'pessoal'
             : 'tarefa_dev')
@@ -469,7 +469,11 @@ export function QuickAddDialog({
                 getPriorityChipClass(livePriority.score)
               )}
             >
-              {livePriority.score !== null ? `P${livePriority.score}` : 'AGEND'}
+              {livePriority.score !== null
+                ? `P${livePriority.score}`
+                : scheduledAt && scheduledAt.includes('T')
+                  ? `Agendado ${scheduledAt.split('T')[1].slice(0, 5)}`
+                  : 'Agendado'}
             </Chip>
           </div>
 

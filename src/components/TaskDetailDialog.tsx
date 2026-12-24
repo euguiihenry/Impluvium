@@ -104,7 +104,7 @@ export function TaskDetailDialog({
   }, [categoryId, scaleId, categories]);
 
   const effectiveCategory: TaskCategory = scheduledAt
-    ? 'rdm_fixo'
+    ? 'agendado'
     : activeSelection?.scale.legacyCategory ?? legacyCategory;
 
   const taskCount = subtasks.length;
@@ -150,7 +150,7 @@ export function TaskDetailDialog({
     setScaleId(sc.id);
     setLegacyCategory(
       sc.legacyCategory ??
-        (sc.baseScore === null ? 'rdm_fixo' : cat.isDefaultPersonal ? 'pessoal' : 'tarefa_dev')
+        (sc.baseScore === null ? 'agendado' : cat.isDefaultPersonal ? 'pessoal' : 'tarefa_dev')
     );
   };
 

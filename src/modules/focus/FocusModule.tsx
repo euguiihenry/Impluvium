@@ -175,7 +175,14 @@ export function FocusModule({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBlockStart: '0.75rem' }}>
               <span className="hint-text">
                 Prioridade:{' '}
-                <strong>{activeCalc.score !== null ? `P${activeCalc.score}` : 'Horário Fixo'}</strong> •{' '}
+                <strong>
+                  {activeCalc.score !== null
+                    ? `P${activeCalc.score}`
+                    : activeTask.scheduledAt && activeTask.scheduledAt.includes('T')
+                      ? `Agendado ${activeTask.scheduledAt.split('T')[1].slice(0, 5)}`
+                      : 'Agendado'}
+                </strong>{' '}
+                •{' '}
                 {activeCalc.sizeLabel}
               </span>
               <button

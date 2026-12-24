@@ -40,7 +40,7 @@ describe('calculatePriority — full 1..10 table', () => {
   });
 
   it('keeps RDM / Reunião outside the 1..10 numeric scale', () => {
-    const res = calculatePriority('rdm_fixo', 2);
+    const res = calculatePriority('agendado', 2);
     expect(res.score).toBeNull();
     expect(res.base).toBeNull();
   });
@@ -70,10 +70,10 @@ describe('parseTaskInput — code and @label detection', () => {
     expect(res3.detectedInpSubtype).toBeNull();
   });
 
-  it('detects RDM34 as rdm_fixo', () => {
+  it('detects RDM34 as agendado', () => {
     const res = parseTaskInput('RDM34 Deploy produção');
     expect(res.code).toBe('RDM34');
-    expect(res.detectedCategory).toBe('rdm_fixo');
+    expect(res.detectedCategory).toBe('agendado');
   });
 });
 
@@ -104,7 +104,7 @@ describe('matchesPriorityFilter', () => {
     id: 'c',
     title: 'RDM34',
     code: 'RDM34',
-    category: 'rdm_fixo',
+    category: 'agendado',
     taskCount: 1,
     labels: [],
     completed: false,

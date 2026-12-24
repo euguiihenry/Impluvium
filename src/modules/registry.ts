@@ -63,7 +63,7 @@ export const HUB_MODULES: HubModuleMeta[] = [
   {
     id: 'priority',
     name: 'Ratio',
-    tagline: 'Cálculo 1–10, OCR/INP/RDM, filtros, labels e espelho no calendário RA - Ratio.',
+    tagline: 'Prioridade 1–10, categorias, filtros, etiquetas e espelho no calendário RA - Ratio.',
     group: 'produtividade',
     icon: ListChecks,
   },

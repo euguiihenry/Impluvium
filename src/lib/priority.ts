@@ -4,7 +4,22 @@ export type TaskCategory =
   | 'ocr'
   | 'apex'
   | 'pessoal'
-  | 'rdm_fixo';
+  | 'agendado';
+
+/** Maps legacy category IDs persisted in older Drive files to current ones. */
+export function normalizeTaskCategory(category: string | undefined | null): TaskCategory {
+  if (category === 'rdm_fixo' || category === 'agendado') return 'agendado';
+  if (
+    category === 'incidente_solicitacao' ||
+    category === 'tarefa_dev' ||
+    category === 'ocr' ||
+    category === 'apex' ||
+    category === 'pessoal'
+  ) {
+    return category;
+  }
+  return 'pessoal';
+}
 
 export type InpSubtype = 'solicitacao' | 'incidente';
 
@@ -145,10 +160,10 @@ export const CATEGORY_META: Record<TaskCategory, CategoryMeta> = {
     baseScore: 5,
     description: 'Tarefas da vida pessoal e demais departamentos (exceto WO - Work). Base 5.',
   },
-  rdm_fixo: {
-    id: 'rdm_fixo',
+  agendado: {
+    id: 'agendado',
     label: 'Agendadas',
-    shortLabel: 'Agendadas',
+    shortLabel: 'Agendado',
     workgroup: 'Agendadas',
     baseScore: null,
     description: 'Tarefas com horário definido na agenda.',
@@ -246,7 +261,8 @@ export function resolveTaskCategoryDisplay(
     }
   }
 
-  const meta = CATEGORY_META[task.category] ?? CATEGORY_META.pessoal;
+  const normalizedCat = normalizeTaskCategory(task.category);
+  const meta = CATEGORY_META[normalizedCat] ?? CATEGORY_META.pessoal;
   return {
     categoryName: meta.workgroup,
     scaleName: meta.shortLabel,
@@ -413,7 +429,7 @@ export function parseTaskInput(rawInput: string): ParsedCodeResult {
     } else if (prefix === 'INP') {
       detectedCategory = 'incidente_solicitacao';
     } else if (prefix === 'RDM') {
-      detectedCategory = 'rdm_fixo';
+      detectedCategory = 'agendado';
     }
 
     return {
@@ -454,7 +470,7 @@ export function parseTaskInput(rawInput: string): ParsedCodeResult {
   if (/\breuni[aã]o\b|\bdaily\b|\bmeeting\b/i.test(textForCode)) {
     return {
       code: null,
-      detectedCategory: 'rdm_fixo',
+      detectedCategory: 'agendado',
       detectedInpSubtype: null,
       detectedSubtasks,
       detectedScheduledAt,
@@ -518,7 +534,7 @@ export function calculatePriority(
   labels?: string[],
   baseScoreOverride?: number | null
 ): PriorityResult {
-  const meta = CATEGORY_META[category];
+  const meta = CATEGORY_META[normalizeTaskCategory(category)];
   const effectiveBase =
     baseScoreOverride !== undefined ? baseScoreOverride : meta.baseScore;
   const { adjustment, bucket, label } = getSizeAdjustment(taskCount);
@@ -530,7 +546,7 @@ export function calculatePriority(
       sizeAdjustment: adjustment,
       sizeBucket: bucket,
       sizeLabel: label,
-      tierLabel: 'Horário Fixo',
+      tierLabel: 'Agendado',
       todoistPriority: 3,
     };
   }
@@ -541,7 +557,7 @@ export function calculatePriority(
     ? Math.min(10, Math.max(9, raw))
     : Math.min(10, Math.max(1, raw));
 
-  let tierLabel = 'Trabalho 2';
+  let tierLabel = 'Baixa';
   let todoistPriority: 1 | 2 | 3 | 4 = 1;
 
   if (score >= 9) {
@@ -551,10 +567,10 @@ export function calculatePriority(
     tierLabel = 'Alta';
     todoistPriority = 3; // Todoist p2
   } else if (score >= 4) {
-    tierLabel = 'Média (T1)';
+    tierLabel = 'Média';
     todoistPriority = 2; // Todoist p3
   } else {
-    tierLabel = 'Trabalho 2';
+    tierLabel = 'Baixa';
     todoistPriority = 1; // Todoist p4
   }
 
