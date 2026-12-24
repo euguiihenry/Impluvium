@@ -501,3 +501,20 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 - [ ] Testar agrupamento no Ratio (`Sem grupo`, `Prioridade`, `Categoria`, `Departamento`) em tema claro e escuro, desktop e mobile.
 - [ ] Sair da conta A e entrar na conta B confirmando isolamento total de dados.
 - [ ] Conferir console sem os 14 erros antigos de CSP.
+
+---
+
+## 16. Remoção de "Horário Fixo" como nível de prioridade (2026-12-24)
+
+### O que foi feito
+- [FilterDialog.tsx](file:///g:/Dev/impluvium/src/components/FilterDialog.tsx): removido o botão/toggle **"Horário Fixo"** de *Faixas de Prioridade* e do `activeCount`; filtros salvos gravam `includeFixed: false`.
+- [PriorityModule.tsx](file:///g:/Dev/impluvium/src/modules/priority/PriorityModule.tsx): removido `'Horário Fixo'` de `formatFilterPriorityFlag` e ajustado o rótulo do grupo sem score (`calc.score === null`) de `'Horário Fixo / Agendada'` para `'Agendada'`.
+
+### Decisões e pendências
+- Modelo de dados (`rdm_fixo`, `baseScore: null`, `includeFixed` no tipo `PriorityFilter`) mantido por compatibilidade com tarefas já salvas no Drive e com os testes existentes (`tests/priority.test.ts`).
+- `CategoryDialog.tsx` ainda possui `<option value="fixed">Horário Fixo</option>` na base da escala de categoria (fora do escopo da lista de prioridades).
+- Se o usuário ainda tiver um filtro legado chamado `"Horário Fixo"` salvo no Drive (`ratio.json`), ele não é apagado automaticamente (pode ser excluído manualmente na barra lateral).
+
+### Checklist de teste manual
+- [ ] Abrir **Novo Filtro de Prioridade** e confirmar que *Faixas de Prioridade* exibe apenas `P10` a `P01`.
+- [ ] No agrupamento por **Prioridade**, confirmar que tarefas agendadas sem score aparecem em **Agendada** (sem texto "Horário Fixo").

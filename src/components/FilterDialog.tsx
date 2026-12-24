@@ -34,7 +34,6 @@ export function FilterDialog({
   const [name, setName] = useState('');
   const [color, setColor] = useState<TagColorKey>('red');
   const [scores, setScores] = useState<number[]>([10, 9]);
-  const [includeFixed, setIncludeFixed] = useState(false);
   const [categories, setCategories] = useState<string[]>([]);
   const [labelNames, setLabelNames] = useState<string[]>([]);
 
@@ -44,14 +43,12 @@ export function FilterDialog({
       setName(editingFilter.name);
       setColor(editingFilter.color);
       setScores(editingFilter.scores);
-      setIncludeFixed(editingFilter.includeFixed);
       setCategories(editingFilter.categories);
       setLabelNames(editingFilter.labelNames);
     } else {
       setName('');
       setColor('red');
       setScores([10, 9, 8]);
-      setIncludeFixed(false);
       setCategories([]);
       setLabelNames([]);
     }
@@ -77,12 +74,10 @@ export function FilterDialog({
     );
   };
 
-  const activeCount =
-    scores.length + (includeFixed ? 1 : 0) + categories.length + labelNames.length;
+  const activeCount = scores.length + categories.length + labelNames.length;
 
   const handleClearAll = () => {
     setScores([]);
-    setIncludeFixed(false);
     setCategories([]);
     setLabelNames([]);
   };
@@ -97,7 +92,7 @@ export function FilterDialog({
       name: cleanName,
       color,
       scores,
-      includeFixed,
+      includeFixed: false,
       categories,
       labelNames,
       isPreset: editingFilter?.isPreset,
@@ -203,19 +198,6 @@ export function FilterDialog({
                 </button>
               );
             })}
-            <button
-              type="button"
-              aria-pressed={includeFixed}
-              onClick={() => setIncludeFixed((v) => !v)}
-              className={cn(
-                'rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
-                includeFixed
-                  ? 'border-accent bg-accent text-accent-foreground'
-                  : 'bg-surface-secondary text-foreground hover:bg-surface-tertiary'
-              )}
-            >
-              Horário Fixo
-            </button>
           </div>
         </FormSection>
 

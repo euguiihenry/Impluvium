@@ -55,9 +55,6 @@ function formatFilterPriorityFlag(flt: PriorityFilter): string | null {
       parts.push(sorted.map((s) => `P${s}`).join(', '));
     }
   }
-  if (flt.includeFixed) {
-    parts.push('Horário Fixo');
-  }
   return parts.length > 0 ? parts.join(' • ') : null;
 }
 
@@ -667,7 +664,7 @@ export function PriorityModule({
                   if (activeGroupMode === 'priority') {
                     const calc = calculateTaskPriority(t, categories);
                     const key = calc.score !== null ? `p-${calc.score}` : 'p-fixed';
-                    const label = calc.score !== null ? `Prioridade P${calc.score}` : 'Horário Fixo / Agendada';
+                    const label = calc.score !== null ? `Prioridade P${calc.score}` : 'Agendada';
                     const sortOrder = calc.score !== null ? -calc.score : 1;
                     const tierClass = getTierClass(calc.score);
                     if (!groupMap.has(key)) {
