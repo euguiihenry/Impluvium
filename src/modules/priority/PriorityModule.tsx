@@ -61,12 +61,13 @@ function formatFilterPriorityFlag(flt: PriorityFilter): string | null {
   return parts.length > 0 ? parts.join(' • ') : null;
 }
 
-type TaskGroupMode = 'none' | 'priority' | 'category';
+type TaskGroupMode = 'none' | 'priority' | 'category' | 'department';
 
 const TASK_GROUP_OPTIONS: { value: TaskGroupMode; label: string }[] = [
   { value: 'none', label: 'Sem grupo' },
   { value: 'priority', label: 'Prioridade' },
   { value: 'category', label: 'Categoria' },
+  { value: 'department', label: 'Departamento' },
 ];
 
 export type ActiveNav =
@@ -698,6 +699,23 @@ export function PriorityModule({
                       groupMap.set(key, { key, label, sortOrder, tierClass, tasks: [] });
                     }
                     groupMap.get(key)!.tasks.push(t);
+                  } else if (activeGroupMode === 'department') {
+                    const taskLabels = t.labels && t.labels.length > 0 ? t.labels : [];
+                    if (taskLabels.length === 0) {
+                      const key = 'dept-none';
+                      if (!groupMap.has(key)) {
+                        groupMap.set(key, { key, label: 'Sem departamento', sortOrder: 1, tasks: [] });
+                      }
+                      groupMap.get(key)!.tasks.push(t);
+                    } else {
+                      for (const lblName of taskLabels) {
+                        const key = `dept-${lblName.toLowerCase()}`;
+                        if (!groupMap.has(key)) {
+                          groupMap.set(key, { key, label: lblName, sortOrder: 0, tasks: [] });
+                        }
+                        groupMap.get(key)!.tasks.push(t);
+                      }
+                    }
                   } else {
                     const resolved = resolveTaskCategoryDisplay(t, categories);
                     const key = `cat-${resolved.categoryId || resolved.categoryName}`;
@@ -712,7 +730,9 @@ export function PriorityModule({
                 const groups = Array.from(groupMap.values()).sort((a, b) =>
                   activeGroupMode === 'priority'
                     ? a.sortOrder - b.sortOrder
-                    : a.label.localeCompare(b.label, 'pt-BR')
+                    : a.sortOrder !== b.sortOrder
+                      ? a.sortOrder - b.sortOrder
+                      : a.label.localeCompare(b.label, 'pt-BR')
                 );
 
                 return (
