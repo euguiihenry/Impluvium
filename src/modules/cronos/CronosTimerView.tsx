@@ -415,6 +415,9 @@ export function CronosTimerView({
                   setManualTitle(e.target.value);
                   setSuggestionsOpen(true);
                 }}
+                id="cronos-activity-input"
+                name="cronos-activity-input"
+                aria-label="Atividade atual"
                 placeholder="No que você está trabalhando agora?"
                 className="min-w-[180px] flex-1 bg-transparent py-1.5 text-sm text-foreground placeholder:text-muted focus:outline-none"
               />

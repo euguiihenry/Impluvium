@@ -684,7 +684,10 @@ export function EventInspectorPanel({
             <div className="cal-search-box">
               <Search size={14} className="cal-search-icon" aria-hidden="true" />
               <input
+                id="calendar-event-search"
+                name="calendar-event-search"
                 type="text"
+                aria-label="Buscar eventos"
                 className="cal-search-input"
                 placeholder="Buscar eventos..."
                 value={idleSearchQuery}

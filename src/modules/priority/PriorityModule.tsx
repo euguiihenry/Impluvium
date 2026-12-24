@@ -529,18 +529,20 @@ export function PriorityModule({
             </button>
           </div>
 
-          <div className="topbar-right">
-            <search>
-              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+          <div className="topbar-right flex flex-wrap items-center gap-2">
+            <search className="min-w-0 flex-1 sm:flex-initial">
+              <div className="relative flex items-center">
                 <Search
                   size={13}
-                  style={{ position: 'absolute', left: '0.6rem', color: 'var(--text-muted)', pointerEvents: 'none' }}
+                  className="pointer-events-none absolute left-2.5 text-muted"
                   aria-hidden="true"
                 />
                 <input
+                  id="ratio-search"
+                  name="ratio-search"
                   type="search"
                   aria-label="Buscar tarefas, códigos ou etiquetas"
-                  className="text-input topbar-search-input"
+                  className="text-input topbar-search-input w-full pl-8"
                   placeholder="Buscar..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -550,8 +552,7 @@ export function PriorityModule({
 
             <button
               type="button"
-              className={`btn btn-sm ${showMatrix ? 'btn-primary' : ''}`}
-              style={{ height: '34px', minHeight: '34px' }}
+              className={`btn btn-sm h-[34px] min-h-[34px] shrink-0 ${showMatrix ? 'btn-primary' : ''}`}
               onClick={() => setShowMatrix((v) => !v)}
             >
               <Table2 size={15} />
@@ -580,11 +581,11 @@ export function PriorityModule({
           </div>
 
           <section aria-label="Lista de tarefas">
-            <div className="list-toolbar">
+            <div className="list-toolbar flex-wrap gap-2">
               <span className="hint-text">
                 {filteredTasks.length} {filteredTasks.length === 1 ? 'tarefa' : 'tarefas'}
               </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <div className="flex flex-wrap items-center gap-2">
                 <label
                   htmlFor="ratio-group-select"
                   className="inline-flex items-center gap-1.5 text-xs text-muted"
@@ -592,6 +593,7 @@ export function PriorityModule({
                   <Layers size={13} />
                   <select
                     id="ratio-group-select"
+                    name="ratio-group-select"
                     aria-label="Agrupar tarefas"
                     className="select-input h-7 min-h-7 w-auto px-2 text-xs"
                     value={activeGroupMode}
@@ -609,14 +611,14 @@ export function PriorityModule({
                 </label>
                 <label
                   htmlFor="ratio-sort-select"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-muted)', fontSize: '0.78rem' }}
+                  className="inline-flex items-center gap-1.5 text-xs text-muted"
                 >
                   <ArrowUpDown size={13} />
                   <select
                     id="ratio-sort-select"
+                    name="ratio-sort-select"
                     aria-label="Ordenar tarefas"
-                    className="select-input"
-                    style={{ height: '28px', minHeight: '28px', padding: '0 0.5rem', fontSize: '0.78rem', width: 'auto' }}
+                    className="select-input h-7 min-h-7 w-auto max-w-[190px] px-2 text-xs sm:max-w-none"
                     value={activeSortMode}
                     onChange={(e) => {
                       const nextMode = e.target.value as TaskSortMode;
@@ -643,9 +645,13 @@ export function PriorityModule({
             </div>
 
             {filteredTasks.length === 0 ? (
-              <div className="empty-state">
-                <p style={{ margin: '0 0 0.75rem' }}>
-                  Nenhuma tarefa nesta visão. Pressione <kbd className="kbd-hint">Q</kbd> ou clique abaixo para adicionar.
+              <div className="flex flex-col items-center justify-center rounded-xl bg-surface px-5 py-10 text-center">
+                <p className="mb-3 text-sm text-muted">
+                  Nenhuma tarefa nesta visão.{' '}
+                  <span className="hidden sm:inline">
+                    Pressione <kbd className="kbd-hint">Q</kbd> ou clique abaixo para adicionar.
+                  </span>
+                  <span className="sm:hidden">Toque abaixo para adicionar.</span>
                 </p>
                 <button
                   type="button"

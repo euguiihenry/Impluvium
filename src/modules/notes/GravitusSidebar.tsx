@@ -412,6 +412,8 @@ export function GravitusSidebar({
         <input
           type="search"
           aria-label="Buscar notas"
+          id="gravitus-notes-search"
+          name="gravitus-notes-search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Buscar notas…"

@@ -576,3 +576,20 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 - [driveStore.ts](file:///g:/Dev/impluvium/src/lib/cloud/driveStore.ts): adicionado TTL de `5s` (`FILE_INDEX_TTL_MS`) e deduplicação in-flight (`inFlightIndexPromises`) em `ensureFileIndex()`.
 - [useDriveDomain.ts](file:///g:/Dev/impluvium/src/lib/cloud/useDriveDomain.ts): removido `invalidateDriveIndexCache()` dentro de `pullNow()`, reduzido debounce de `2000ms` para `800ms` e exposto `flushNow(override?)`.
 - [App.tsx](file:///g:/Dev/impluvium/src/App.tsx): `handleSaveTaskDetails` agora chama `await tasksDrive.flushNow(...)` e só exibe `"Alterações salvas no Drive!"` quando a gravação conclui (ou exibe toast de erro se falhar).
+
+---
+
+## 22. Polimento de UI/UX, responsividade mobile e acessibilidade via `/chrome-devtools` (2026-12-24)
+
+### O que foi feito
+- [PriorityModule.tsx](file:///g:/Dev/impluvium/src/modules/priority/PriorityModule.tsx):
+  - Corrigida sobreposição do ícone de busca sobre o placeholder `"Buscar..."` (`pl-8` + `id`/`name="ratio-search"`).
+  - Toolbar de agrupamento/ordenação agora usa `flex-wrap` e `max-w-[190px]` no mobile para eliminar o corte na borda direita em `390px`.
+  - Estado vazio reestruturado conforme [design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) (superfície plana `rounded-xl bg-surface`, sem borda tracejada gigante, e esconde a dica de tecla `<kbd>Q</kbd>` no mobile).
+  - Substituídos `style={{}}` estáticos restantes da barra superior e da toolbar por classes Tailwind.
+- **Acessibilidade (labels, `id` e `name` em campos de formulário):**
+  - [EventInspectorPanel.tsx](file:///g:/Dev/impluvium/src/components/EventInspectorPanel.tsx): `id`/`name`/`aria-label` na busca de eventos.
+  - [CronosTimerView.tsx](file:///g:/Dev/impluvium/src/modules/cronos/CronosTimerView.tsx): `id`/`name`/`aria-label` no input de atividade.
+  - [GravitusSidebar.tsx](file:///g:/Dev/impluvium/src/modules/notes/GravitusSidebar.tsx): `id`/`name` na busca de notas.
+  - [CyclesModule.tsx](file:///g:/Dev/impluvium/src/modules/cycles/CyclesModule.tsx): `id`/`name` nos inputs de data importante e descrição.
+- [TopBar.tsx](file:///g:/Dev/impluvium/src/components/shell/TopBar.tsx): trocado `<button>` nativo dentro de `<Tooltip>` por `<Button isIconOnly>` do HeroUI v3 (evita aviso `PressResponder`).

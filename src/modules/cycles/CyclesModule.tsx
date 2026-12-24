@@ -312,6 +312,8 @@ export function CyclesModule({
 
               <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                 <input
+                  id="cycle-important-date"
+                  name="cycle-important-date"
                   type="date"
                   aria-label="Data importante"
                   value={newDateValue}
@@ -319,6 +321,8 @@ export function CyclesModule({
                   className="h-9 rounded-lg border border-field-border bg-field px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
                 />
                 <input
+                  id="cycle-important-date-label"
+                  name="cycle-important-date-label"
                   type="text"
                   aria-label="Descrição da data importante"
                   value={newDateLabel}

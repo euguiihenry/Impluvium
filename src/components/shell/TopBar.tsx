@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Tooltip } from '@heroui/react';
+import { Button, Tooltip } from '@heroui/react';
 import type { HubModuleMeta } from '../../modules/registry';
 import { useCloudStatus } from '../../lib/cloud/useCloudStatus';
 import type { ThemePreference } from '../SettingsDialog';
@@ -79,16 +79,18 @@ export function TopBar({
       {/* Right: Sync Dot + Theme + Clock */}
       <div className="flex items-center gap-1 sm:gap-2">
         <Tooltip delay={150}>
-          <button
-            type="button"
+          <Button
+            isIconOnly
+            size="sm"
+            variant="ghost"
             aria-label={syncLabel}
-            onClick={() => {
+            onPress={() => {
               if (isNeedsReauth && onReconnectGoogle) onReconnectGoogle();
             }}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-focus sm:size-7 sm:min-h-0 sm:min-w-0"
+            className="min-h-[44px] min-w-[44px] rounded-lg sm:size-7 sm:min-h-0 sm:min-w-0"
           >
             <span className={cn('size-2.5 rounded-full sm:size-2', syncTone)} />
-          </button>
+          </Button>
           <Tooltip.Content placement="bottom">
             <p>{syncLabel}</p>
           </Tooltip.Content>
