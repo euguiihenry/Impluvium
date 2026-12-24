@@ -551,3 +551,15 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 
 ### Observação
 - A nota **"Rascunho do dia"** mostrada no print (`Use este espaço estilo Notion para anotar observações de OCRs, IDs de chamados ou pautas de RDM.`) já foi removida do código (`usePriorityStore.ts`) no commit `7cd774b`; se ainda aparece na conta do usuário, é porque ficou salva anteriormente em `notes.json` no Google Drive (pode ser editada ou excluída manualmente no Gravitus).
+
+---
+
+## 20. Correção do loop de reset de `activeNav` no Ratio (2026-12-24)
+
+### Causa raiz
+- Em [PriorityModule.tsx](file:///g:/Dev/impluvium/src/modules/priority/PriorityModule.tsx), um `useEffect([prefs])` adicionado ao remover `localStorage` sobrescrevia `activeNav`, `showMatrix`, `sortPrefs` e `groupPrefs` sempre que `prefs` recebia nova referência (causado por `onPrefsChange` e por pulls de `ratio.json` no Google Drive).
+- Em [App.tsx](file:///g:/Dev/impluvium/src/App.tsx#L1450), o merge de `ratio.json` priorizava `remote.priorityPrefs ?? local.priorityPrefs`, puxando o `activeNav` antigo de volta para `Caixa de Entrada`.
+
+### Correção
+- Removido o `useEffect([prefs])` de `PriorityModule.tsx` para que a navegação em tela nunca seja sobrescrita por sincronizações em segundo plano.
+- Alterado o merge de `ratio.json` em `App.tsx` para `local.priorityPrefs ?? remote.priorityPrefs`.

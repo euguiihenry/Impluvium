@@ -1447,7 +1447,7 @@ export default function App() {
           (c) => !mergedDeleted[c.id],
         ),
         deletedIds: mergedDeleted,
-        priorityPrefs: remote.priorityPrefs ?? local.priorityPrefs,
+        priorityPrefs: local.priorityPrefs ?? remote.priorityPrefs,
       };
     },
   });

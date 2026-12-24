@@ -158,13 +158,6 @@ export function PriorityModule({
   );
 
   useEffect(() => {
-    if (prefs?.activeNav) setActiveNav(prefs.activeNav);
-    if (typeof prefs?.showMatrix === 'boolean') setShowMatrix(prefs.showMatrix);
-    if (prefs?.sortPrefs) setSortPrefs(prefs.sortPrefs);
-    if (prefs?.groupPrefs) setGroupPrefs(prefs.groupPrefs);
-  }, [prefs]);
-
-  useEffect(() => {
     onPrefsChange?.({ activeNav, showMatrix, sortPrefs, groupPrefs });
   }, [activeNav, showMatrix, sortPrefs, groupPrefs]);
 
