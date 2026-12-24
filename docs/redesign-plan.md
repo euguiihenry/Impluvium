@@ -478,3 +478,26 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
   - Barra inferior no padrão Material Design 3: 5 destinos distribuídos uniformemente (`Hub`, `Ratio`, `Agenda`, `Gravitus`, `Mais`) com pílula ativa ao redor do ícone (`bg-accent/20`) e alvos `>= 48px`.
   - Botão de criação rápida (`+`) movido para **FAB circular** flutuante acima da barra inferior (`size-14`, canto inferior direito, `safe-area-inset-bottom`).
   - `TopBar` com alvos de toque `>= 44px` no mobile (busca e indicador de sync) e `AppShell` com `pb-24` no mobile para não encobrir conteúdo.
+
+
+---
+
+## 15. Homologação Vercel, Agrupamento no Ratio e Isolamento Drive-only (2026-12-24)
+
+### O que foi feito
+- **Vercel (`impluvium` / `homolog`):** removida restrição `gitBranch: "homolog"` de `GOOGLE_TOKEN_ENCRYPTION_KEY` e habilitadas as variáveis de ambiente para `production`, `preview` e `development` compartilhando o projeto Supabase `Impluvium` (`ghbwwauazfdywgtdvfth`). Domínio `https://impluvium-homolog.vercel.app/` validado.
+- **CSP ([vercel.json](file:///g:/Dev/impluvium/vercel.json)):** liberadas fontes `https://use.typekit.net` em `font-src` e `'unsafe-inline'` em `style-src-elem`.
+- **Agrupamento no Ratio ([PriorityModule.tsx](file:///g:/Dev/impluvium/src/modules/priority/PriorityModule.tsx)):** adicionado seletor `#ratio-group-select` com opções `Sem grupo`, `Prioridade`, `Categoria` e `Departamento`, grupos recolhíveis, sem grupos vazios e estilização via classes Tailwind (sem `style={{}}` estático). Preferência `groupPrefs` sincronizada via `ratio.json` no Google Drive.
+- **Isolamento de contas e persistência 100% Google Drive:**
+  - Criado [memoryStore.ts](file:///g:/Dev/impluvium/src/lib/memoryStore.ts) (RAM volátil) e removidas todas as leituras/gravações de dados do usuário em `localStorage` (`usePriorityStore.ts`, `App.tsx`, `alarms.ts`, `moodData.ts`, `driveStore.ts`, `PriorityModule.tsx`, `CalendarModule.tsx`, `FocusModule.tsx`, `FinanceModule.tsx`, `GravitusModule.tsx`, `GravitusGraphView.tsx`, `QuickNoteModal.tsx`).
+  - `clearUserLocalCaches({ preserveTheme: false })` executado no boot e no logout; `handleLogoff` e troca de conta em `onAuthStateChange` fazem `window.location.replace('/')` para zerar memória React e evitar vazamento entre contas.
+
+### Decisões
+- Mantido `sb-*` (gerenciado internamente pelo Supabase Auth) como única persistência de sessão de login no navegador; zero chaves `impluvium*` / `calc-prioridade*` / `hub-quick-notes*` em `localStorage`.
+- `activeModule` e tema seguem apenas via `settings.json` no Google Drive (por decisão explícita do usuário de não gravar nada do Impluvium em memória local do navegador).
+
+### Checklist de teste manual
+- [ ] Logar em `https://impluvium-homolog.vercel.app/` com conta A, validar carga do Drive e conferir em DevTools → Local Storage que não há chaves `impluvium*`.
+- [ ] Testar agrupamento no Ratio (`Sem grupo`, `Prioridade`, `Categoria`, `Departamento`) em tema claro e escuro, desktop e mobile.
+- [ ] Sair da conta A e entrar na conta B confirmando isolamento total de dados.
+- [ ] Conferir console sem os 14 erros antigos de CSP.

@@ -588,14 +588,13 @@ export function PriorityModule({
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <label
                   htmlFor="ratio-group-select"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-muted)', fontSize: '0.78rem' }}
+                  className="inline-flex items-center gap-1.5 text-xs text-muted"
                 >
                   <Layers size={13} />
                   <select
                     id="ratio-group-select"
                     aria-label="Agrupar tarefas"
-                    className="select-input"
-                    style={{ height: '28px', minHeight: '28px', padding: '0 0.5rem', fontSize: '0.78rem', width: 'auto' }}
+                    className="select-input h-7 min-h-7 w-auto px-2 text-xs"
                     value={activeGroupMode}
                     onChange={(e) => {
                       const nextMode = e.target.value as TaskGroupMode;
@@ -712,7 +711,7 @@ export function PriorityModule({
                 );
 
                 return (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+                  <div className="flex flex-col gap-4">
                     {groups.map((grp) => {
                       const isCollapsed = Boolean(collapsedGroups[grp.key]);
                       return (
@@ -726,34 +725,18 @@ export function PriorityModule({
                               }))
                             }
                             aria-expanded={!isCollapsed}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '0.4rem',
-                              width: '100%',
-                              padding: '0 0 0.4rem',
-                              border: 0,
-                              borderBottom: '1px solid var(--border-subtle)',
-                              marginBlockEnd: '0.35rem',
-                              background: 'transparent',
-                              color: 'var(--text-primary)',
-                              fontSize: '0.84rem',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              textAlign: 'left',
-                            }}
+                            className="mb-1.5 flex w-full cursor-pointer items-center gap-1.5 border-0 border-b border-separator bg-transparent pb-1.5 text-left text-sm font-semibold text-foreground"
                           >
                             {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
                             {grp.tierClass && (
                               <span
-                                className={`priority-pill ${grp.tierClass}`}
-                                style={{ fontSize: '0.68rem', padding: '0.02rem 0.36rem' }}
+                                className={`priority-pill ${grp.tierClass} px-1.5 py-0.5 text-[0.68rem]`}
                               >
                                 {grp.key === 'p-fixed' ? 'AGEND' : grp.key.replace('p-', 'P')}
                               </span>
                             )}
                             <span>{grp.label}</span>
-                            <span style={{ fontWeight: 400, fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                            <span className="text-xs font-normal text-muted">
                               ({grp.tasks.length})
                             </span>
                           </button>
