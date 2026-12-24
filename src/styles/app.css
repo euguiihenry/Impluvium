@@ -1,4 +1,4 @@
-/* LEGACY BRIDGE — remover no checkpoint 12 */
+/* LEGACY BRIDGE â€” remover no checkpoint 12 */
 :root {
   --bg-canvas: var(--background);
   --bg-sidebar: var(--surface-secondary);
@@ -13,18 +13,6 @@
   --danger-bg: var(--danger-soft);
   --navbar-height: 56px;
   scrollbar-color: var(--scrollbar-thumb) transparent;
-}
-
-.visually-hidden:where(:not(:focus-within, :active)) {
-  position: absolute !important;
-  clip-path: inset(50%) !important;
-  overflow: hidden !important;
-  width: 1px !important;
-  height: 1px !important;
-  margin: -1px !important;
-  padding: 0 !important;
-  border: 0 !important;
-  white-space: nowrap !important;
 }
 
 /* Notion + Todoist Two-Column Shell */
@@ -84,24 +72,6 @@
   justify-content: space-between;
   gap: 0.6rem;
   padding: 0.3rem 0.45rem;
-}
-
-.brand-mark {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.brand-badge {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: var(--brand);
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 0.78rem;
-  display: grid;
-  place-items: center;
 }
 
 .brand-name {
@@ -203,14 +173,6 @@
   color: var(--text-muted);
   background: color-mix(in srgb, var(--text-muted) 12%, transparent);
   letter-spacing: 0.01em;
-}
-
-.sidebar-count {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-  transition: opacity 0.12s ease;
 }
 
 .sidebar-row-actions {
@@ -435,44 +397,13 @@
   border-radius: 6px;
 }
 
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--text-muted);
-  display: inline-block;
-}
-
 .status-dot.connected {
   background: var(--success);
 }
 
 /* Todoist-style Quick Add Composer inside Notion-like Card */
-.composer-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  padding: 1rem 1.1rem;
-  margin-block-end: 1.5rem;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
-}
-
-.composer-card:focus-within {
-  border-color: color-mix(in srgb, var(--text-muted) 45%, var(--border-subtle));
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
-}
-
-.composer-top {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.9rem;
-  align-items: start;
-}
 
 @media (max-width: 640px) {
-  .composer-top {
-    grid-template-columns: 1fr;
-  }
 }
 
 .field {
@@ -486,26 +417,6 @@
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-muted);
-}
-
-.notion-title-input {
-  width: 100%;
-  border: 0;
-  border-bottom: 1.5px solid var(--border-subtle);
-  border-radius: 0;
-  padding: 0.45rem 0.1rem;
-  background: transparent;
-  font-size: max(1rem, 1.05rem);
-  font-weight: 600;
-}
-
-.notion-title-input:focus {
-  outline: none;
-  border-bottom-color: var(--brand);
-}
-
-.notion-title-input:is(:user-invalid, .user-invalid-fallback) {
-  border-bottom-color: var(--danger);
 }
 
 .text-input {
@@ -527,49 +438,6 @@
 .text-input:is(:user-invalid, .user-invalid-fallback) {
   border-color: var(--danger);
   background: var(--danger-bg);
-}
-
-.error-msg {
-  display: none;
-  color: var(--danger);
-  font-size: 0.8rem;
-  font-weight: 500;
-}
-
-:is(:user-invalid, .user-invalid-fallback) + .error-msg {
-  display: block;
-}
-
-.live-score-pill {
-  min-width: 142px;
-  padding: 0.55rem 0.85rem;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 0.1rem;
-}
-
-.live-score-value {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 1.75rem;
-  font-weight: 800;
-  line-height: 1.05;
-}
-
-.live-score-label {
-  font-size: 0.7rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.live-score-math {
-  font-size: 0.7rem;
-  opacity: 0.85;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 /* Priority Score Tiers (Todoist-inspired clarity) */
@@ -614,133 +482,11 @@
 }
 
 /* Composer Controls */
-.composer-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.65rem;
-  margin-block-start: 0.75rem;
-}
-
-.stepper {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  background: var(--bg-canvas);
-  overflow: hidden;
-}
-
-.stepper button {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  background: transparent;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.stepper button:hover {
-  background: var(--bg-hover);
-}
-
-.stepper-val {
-  min-width: 26px;
-  text-align: center;
-  font-weight: 700;
-  font-size: 0.84rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-.ocr-chip-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 28px;
-  padding: 0.2rem 0.6rem;
-  border-radius: 7px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-  user-select: none;
-}
-
-.ocr-chip-toggle:has(input:checked) {
-  border-color: light-dark(#0284c7, #38bdf8);
-  background: light-dark(#e0f2fe, #0c263b);
-  color: light-dark(#0369a1, #38bdf8);
-}
-
-.ocr-chip-toggle input {
-  margin: 0;
-  width: 14px;
-  height: 14px;
-}
-
-.fieldset-clean {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
 
 .pill-group {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
-}
-
-.pill-radio {
-  position: relative;
-}
-
-.pill-radio input {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
-}
-
-.pill-radio label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  min-height: 28px;
-  padding: 0.2rem 0.6rem;
-  border-radius: 7px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  font-size: 0.78rem;
-  font-weight: 500;
-  cursor: pointer;
-  user-select: none;
-}
-
-.pill-radio input:checked + label {
-  background: color-mix(in srgb, var(--brand) 12%, var(--bg-surface));
-  border-color: var(--brand);
-  color: var(--brand);
-  font-weight: 600;
-}
-
-.pill-radio input:focus-visible + label {
-  outline: 2px solid var(--notion-blue);
-  outline-offset: 2px;
-}
-
-.composer-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-  margin-block-start: 0.85rem;
-  padding-block-start: 0.75rem;
-  border-top: 1px solid var(--border-subtle);
 }
 
 .hint-text {
@@ -883,16 +629,6 @@
   color: var(--text-muted);
 }
 
-.sync-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.06rem 0.42rem;
-  border-radius: 5px;
-  font-size: 0.71rem;
-  font-weight: 600;
-}
-
 .sync-badge.todoist {
   background: light-dark(#fee2e2, #3b1318);
   color: light-dark(#dc2626, #fca5a5);
@@ -925,32 +661,6 @@
   }
 }
 
-.inline-qty-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.15rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  padding: 0.06rem 0.2rem;
-  background: var(--bg-surface);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.inline-qty-chip button {
-  border: 0;
-  background: transparent;
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-  cursor: pointer;
-  font-weight: 700;
-}
-
-.inline-qty-chip button:hover {
-  background: var(--bg-hover);
-}
-
 /* Notion Callout for Priority Table */
 .notion-callout {
   margin-block-start: 1.5rem;
@@ -980,11 +690,6 @@
   color: var(--text-muted);
 }
 
-.matrix-row-active {
-  background: color-mix(in srgb, var(--brand) 12%, transparent);
-  font-weight: 700;
-}
-
 /* Native Modal Dialog */
 dialog {
   border: 1px solid var(--border-subtle);
@@ -1006,51 +711,6 @@ dialog::backdrop {
   backdrop-filter: blur(2px);
   overflow: hidden;
   overscroll-behavior: contain;
-}
-
-.dialog-inner {
-  padding: 1.25rem 1.4rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.dialog-header h1 {
-  margin: 0;
-  font-size: 1.1rem;
-  font-weight: 700;
-}
-
-.dialog-section {
-  padding: 0.9rem;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-sidebar);
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-}
-
-.dialog-section h2 {
-  margin: 0;
-  font-size: 0.92rem;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.55rem;
 }
 
 .toast-banner {
@@ -1083,54 +743,7 @@ dialog::backdrop {
   margin-block-start: 0.5rem;
 }
 
-.swatch-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-}
-
-.swatch-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 999px;
-  border: 2px solid transparent;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
-
-.swatch-btn[aria-pressed="true"] {
-  border-color: var(--text-primary);
-  transform: scale(1.1);
-}
-
 /* Todoist Sidebar Primary Add Button */
-.sidebar-add-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  width: 100%;
-  padding: 0.52rem 0.7rem;
-  border-radius: 9px;
-  border: 0;
-  background: color-mix(in srgb, var(--brand) 12%, transparent);
-  color: var(--brand);
-  font-weight: 600;
-  font-size: 0.875rem;
-  cursor: pointer;
-  transition: background-color 0.12s ease;
-}
-
-.sidebar-add-btn:hover {
-  background: color-mix(in srgb, var(--brand) 19%, transparent);
-}
-
-.sidebar-add-left {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
 
 .kbd-hint {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -1194,43 +807,6 @@ dialog::backdrop {
 
 /* Todoist-style Quick Add Modal */
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-.stepper-compact button {
-  width: 22px;
-  height: 22px;
-  font-size: 0.85rem;
-}
-
-.stepper-compact .stepper-val {
-  min-width: 20px;
-  font-size: 0.78rem;
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /* Centered Choice Popup (Tarefa vs Evento) */
 .create-choice-backdrop {
   position: fixed;
@@ -1242,19 +818,6 @@ dialog::backdrop {
   background: rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-}
-
-.create-choice-modal {
-  width: 100%;
-  max-width: 390px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-  padding: 1.1rem;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.32);
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
 }
 
 .create-choice-head {
@@ -1271,95 +834,7 @@ dialog::backdrop {
   right: 0;
 }
 
-.create-choice-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0.75rem;
-}
-
-.create-choice-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  padding: 1.15rem 0.75rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-base);
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: center;
-  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
-}
-
-.create-choice-card:hover {
-  background: var(--bg-hover);
-  border-color: color-mix(in srgb, var(--brand) 55%, var(--border-subtle));
-  transform: translateY(-1px);
-}
-
-.create-choice-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  display: grid;
-  place-items: center;
-  background: color-mix(in srgb, var(--brand) 16%, transparent);
-  color: var(--brand);
-}
-
-.create-choice-title {
-  font-size: 0.9rem;
-  font-weight: 700;
-}
-
 /* EventDialog: Location Autocomplete & Google Meet Toggle */
-
-
-
-
-
-
-
-
-
-
-
-
-.event-attendees-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  margin-top: 0.45rem;
-}
-
-.event-attendee-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.2rem 0.5rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--brand) 14%, var(--bg-base));
-  border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--border-subtle));
-  font-size: 0.76rem;
-  color: var(--text-primary);
-}
-
-.event-attendee-chip button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 0;
-}
-
-.event-attendee-chip button:hover {
-  color: var(--text-primary);
-}
 
 /* Calendar Syncing Indicator & Collapsible All-Day */
 .cal-sync-btn {
@@ -1370,22 +845,6 @@ dialog::backdrop {
 }
 
 .cal-sync-btn.is-syncing {
-  color: var(--brand);
-  background: color-mix(in srgb, var(--brand) 12%, transparent);
-}
-
-.cal-sync-text {
-  font-size: 0.74rem;
-  font-weight: 600;
-}
-
-.cal-sync-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 999px;
   color: var(--brand);
   background: color-mix(in srgb, var(--brand) 12%, transparent);
 }
@@ -1446,16 +905,7 @@ dialog::backdrop {
 
 /* DaySchedule Block Resize & Inline EventDetailCard Editing */
 
-
-
-
 .schedule-event:hover .schedule-resize-handle::after,
-
-
-
-
-
-
 
 .navbar-create-item {
   display: flex;
@@ -1473,62 +923,14 @@ dialog::backdrop {
   text-align: left;
 }
 
-.navbar-create-item:hover {
-  background: var(--bg-hover);
-}
-
-
-
-
-
-
-
-
-
-
-
 @media (max-width: 680px) {
 }
 
 /* Todoist-inspired Schedule Popover inside Quick Add */
 
-
-
-
-
-
-
-
-
-
-
-
-
 .sched-preset-row:hover,
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 .sched-time-input,
-
-
 
 /* Task Detail Modal (Todoist-inspired two-column) */
 .task-detail-dialog {
@@ -1541,63 +943,6 @@ dialog::backdrop {
 .task-detail-form {
   display: flex;
   flex-direction: column;
-}
-
-.task-detail-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.7rem 1rem;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.task-detail-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(240px, 1fr);
-}
-
-.task-detail-main {
-  padding: 1rem 1.1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  max-height: calc(84vh - 110px);
-  overflow-y: auto;
-}
-
-.task-detail-title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-}
-
-.task-detail-title-input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  padding: 0.2rem 0;
-}
-
-.task-detail-title-input:focus {
-  outline: none;
-  box-shadow: 0 1px 0 var(--brand);
-}
-
-.task-detail-notes-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  padding-left: 2px;
-}
-
-.task-detail-notes-icon {
-  margin-top: 0.42rem;
-  color: var(--text-muted);
-  flex-shrink: 0;
 }
 
 .task-detail-notes {
@@ -1632,170 +977,8 @@ dialog::backdrop {
   border-color: var(--border-subtle);
 }
 
-.task-detail-comments {
-  margin-top: 0.25rem;
-  padding-top: 0.65rem;
-  border-top: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
-}
-
-.task-detail-comments-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.15rem 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  align-self: flex-start;
-}
-
 .task-detail-comments-toggle:hover .task-detail-label {
   color: var(--text-primary);
-}
-
-.task-detail-comments-count {
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.task-detail-comments-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-  padding-left: 0.15rem;
-}
-
-.task-detail-comment-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 0.25rem 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-  max-height: 230px;
-  overflow-y: auto;
-}
-
-.task-detail-comment-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.55rem;
-}
-
-.task-detail-comment-content {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.task-detail-comment-meta {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.task-detail-comment-author {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.task-detail-comment-date {
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-
-.task-detail-comment-del {
-  margin-left: auto;
-  width: 22px;
-  height: 22px;
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-
-.task-detail-comment-item:hover .task-detail-comment-del,
-.task-detail-comment-del:focus-visible {
-  opacity: 1;
-}
-
-.task-detail-comment-text {
-  margin: 0;
-  font-size: 0.83rem;
-  line-height: 1.4;
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.task-detail-comment-attachment {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin-top: 0.2rem;
-  padding: 0.22rem 0.5rem;
-  border-radius: 6px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  font-size: 0.75rem;
-  text-decoration: none;
-  align-self: flex-start;
-}
-
-.task-detail-comment-composer {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding-top: 0.15rem;
-}
-
-.task-detail-comment-input-wrap {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.22rem 0.35rem 0.22rem 0.75rem;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-hover) 40%, var(--bg-surface));
-  transition: border-color 0.14s ease;
-}
-
-.task-detail-comment-input-wrap:focus-within {
-  border-color: var(--brand);
-}
-
-.task-detail-comment-input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 0.82rem;
-}
-
-.task-detail-comment-input:focus {
-  outline: none;
-}
-
-.task-detail-comment-send {
-  width: 26px;
-  height: 26px;
-  color: var(--brand);
-}
-
-.task-detail-comment-send:disabled {
-  color: var(--text-muted);
-  opacity: 0.45;
 }
 
 .task-detail-subtasks {
@@ -1854,47 +1037,6 @@ dialog::backdrop {
   color: var(--text-muted);
 }
 
-.task-detail-side {
-  padding: 1rem;
-  border-inline-start: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-sidebar) 65%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.task-detail-side-block {
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-}
-
-.task-detail-side-block + .task-detail-side-block {
-  padding-top: 0.75rem;
-  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
-}
-
-.task-detail-side-title {
-  font-size: 0.74rem;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-
-.task-detail-select-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.task-detail-select-icon {
-  position: absolute;
-  left: 0.65rem;
-  color: var(--text-muted);
-  pointer-events: none;
-}
-
 .task-detail-select {
   width: 100%;
   appearance: none;
@@ -1930,35 +1072,7 @@ dialog::backdrop {
   color: var(--text-primary);
 }
 
-.task-detail-select-chevron {
-  position: absolute;
-  right: 0.65rem;
-  color: var(--text-muted);
-  pointer-events: none;
-}
-
-.task-detail-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 1rem;
-  border-top: 1px solid var(--border-subtle);
-}
-
 /* DaySchedule selected event highlight & side details popup */
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /* Notion Calendar Ghost/Draft Event Block */
 .cal-draft-block {
@@ -1981,150 +1095,10 @@ dialog::backdrop {
 }
 
 @media (max-width: 700px) {
-  .task-detail-grid {
-    grid-template-columns: 1fr;
-  }
 
-  .task-detail-side {
-    border-inline-start: 0;
-    border-top: 1px solid var(--border-subtle);
-  }
 }
 
 /* Hub Dashboard */
-.hub-eyebrow {
-  margin: 0 0 0.15rem;
-  font-size: 0.78rem;
-  font-weight: 600;
-  text-transform: capitalize;
-  color: var(--text-muted);
-}
-
-.hub-stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 0.75rem;
-  margin-block-end: 1.75rem;
-}
-
-.hub-stat-card {
-  text-align: left;
-  padding: 0.9rem 1rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  cursor: pointer;
-  transition: border-color 0.14s ease, transform 0.1s ease;
-}
-
-.hub-stat-card:hover {
-  border-color: color-mix(in srgb, var(--brand) 40%, var(--border-subtle));
-  transform: translateY(-1px);
-}
-
-.hub-stat-top {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.hub-stat-num {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 1.65rem;
-  font-weight: 800;
-  line-height: 1.1;
-}
-
-.hub-section {
-  margin-block-end: 1.85rem;
-}
-
-.hub-section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-block-end: 0.75rem;
-}
-
-.hub-section-title {
-  margin: 0;
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.hub-modules-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 0.85rem;
-}
-
-.hub-module-card {
-  text-align: left;
-  padding: 1rem 1.1rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-sidebar);
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-  cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
-}
-
-.hub-module-card:hover {
-  background: var(--bg-hover);
-  border-color: color-mix(in srgb, var(--brand) 45%, var(--border-subtle));
-}
-
-.hub-module-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.hub-module-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  display: grid;
-  place-items: center;
-  color: var(--brand);
-}
-
-.hub-module-name {
-  font-size: 1rem;
-  font-weight: 700;
-}
-
-.hub-module-desc {
-  margin: 0;
-  font-size: 0.82rem;
-  color: var(--text-muted);
-  line-height: 1.45;
-  flex: 1;
-}
-
-.hub-module-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--brand);
-  margin-block-start: 0.2rem;
-}
 
 /* Focus Module */
 .focus-card {
@@ -2155,39 +1129,8 @@ dialog::backdrop {
 }
 
 /* Notes Module */
-.notes-grid {
-  display: grid;
-  grid-template-columns: 230px minmax(0, 1fr);
-  gap: 1rem;
-  align-items: start;
-}
 
 @media (max-width: 720px) {
-  .notes-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.notes-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-}
-
-.notes-list-item {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.35rem 0.5rem;
-  border-radius: 8px;
-  border: 1px solid transparent;
-}
-
-.notes-list-item:hover {
-  background: var(--bg-hover);
 }
 
 .notes-list-item.is-active {
@@ -2195,90 +1138,13 @@ dialog::backdrop {
   border-color: var(--border-subtle);
 }
 
-.notes-select-btn {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  cursor: pointer;
-}
-
-.notes-select-btn strong {
-  font-size: 0.86rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.notes-editor {
-  padding: 1rem 1.2rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.notes-textarea {
-  width: 100%;
-  min-height: 320px;
-  border: 0;
-  background: transparent;
-  resize: vertical;
-  line-height: 1.6;
-  font-size: 0.94rem;
-}
-
-.notes-textarea:focus {
-  outline: none;
-}
-
-/* Atrus Home — Responsive Two-Column Layout + Google Calendar Schedule */
-
-
-
-
-
-
-
-
+/* Atrus Home â€” Responsive Two-Column Layout + Google Calendar Schedule */
 
 .home-left-col,
 
 /* Module Cards (Centered Momentum / Operus style) */
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /* Google Calendar Style Day Schedule */
-
-
-
-
-
-
-
-
-
-
 
 .schedule-now-line {
   position: absolute;
@@ -2300,24 +1166,13 @@ dialog::backdrop {
   background: #ea4335;
 }
 
-
-
-
-
-
-
-
 /* Right Column: Stats & Queue */
 
-
 @media (max-width: 980px) {
-
 
 }
 
 @media (max-width: 480px) {
-
-
 
 }
 
@@ -2403,13 +1258,6 @@ dialog::backdrop {
   font-weight: 700;
 }
 
-.cal-connect-box {
-  padding: 0.65rem;
-  border-radius: 9px;
-  border: 1px dashed var(--border-subtle);
-  background: var(--bg-surface);
-}
-
 .cal-accounts-list {
   display: flex;
   flex-direction: column;
@@ -2431,30 +1279,6 @@ dialog::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem;
-}
-
-.cal-account-user {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  min-width: 0;
-}
-
-.cal-avatar,
-.cal-avatar-fallback {
-  width: 24px;
-  height: 24px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-
-.cal-avatar-fallback {
-  display: grid;
-  place-items: center;
-  background: var(--notion-blue);
-  color: #ffffff;
-  font-size: 0.72rem;
-  font-weight: 700;
 }
 
 .cal-account-meta {
@@ -2487,20 +1311,6 @@ dialog::backdrop {
   gap: 0.25rem;
 }
 
-.cal-check-row {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.18rem 0.25rem;
-  border-radius: 6px;
-  font-size: 0.79rem;
-  cursor: pointer;
-}
-
-.cal-check-row:hover {
-  background: var(--bg-hover);
-}
-
 .cal-summary-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2508,12 +1318,6 @@ dialog::backdrop {
 }
 
 /* Week / Day Grid */
-.cal-grid-wrap {
-  display: flex;
-  flex-direction: column;
-  height: calc(100dvh - 54px);
-  overflow: hidden;
-}
 
 .cal-days-header {
   display: grid;
@@ -2737,29 +1541,6 @@ dialog::backdrop {
   min-width: 0;
 }
 
-.cal-event-edit-btn {
-  border: 0;
-  background: rgba(0, 0, 0, 0.22);
-  color: #ffffff;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.cal-event-edit-btn:hover {
-  background: rgba(0, 0, 0, 0.38);
-}
-
-.cal-ratio-event {
-  background: var(--tier-bg);
-  border-color: color-mix(in srgb, var(--tier-color) 35%, transparent);
-  border-left-color: var(--tier-color);
-}
-
 .cal-timed-title {
   font-size: 0.74rem;
   font-weight: 600;
@@ -2870,20 +1651,7 @@ dialog::backdrop {
 
 /* Atrus Login Screen */
 
-
-
-
-
-
-
-
-
-
-
-
-
 .login-divider::before,
-
 
 /* Notion Calendar Right-Side Inspector Panel */
 .cal-workspace {
@@ -2962,9 +1730,6 @@ dialog::backdrop {
   border-inline-start: 0;
   background: var(--bg-surface);
 }
-
-
-
 
 .cal-inspector-form {
   display: flex;
@@ -3308,22 +2073,6 @@ dialog::backdrop {
   line-height: 1;
 }
 
-.cal-color-swatches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  padding-block: 0.15rem;
-}
-
-.cal-swatch-dot {
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  border: 2px solid transparent;
-  cursor: pointer;
-  padding: 0;
-}
-
 .cal-swatch-dot.is-active {
   border-color: var(--text-primary);
   transform: scale(1.12);
@@ -3581,7 +2330,6 @@ dialog::backdrop {
 .cal-timed-event.is-pending .cal-timed-title,
 .cal-timed-event.is-free .cal-timed-title { font-weight: 500; }
 
-
 /* Finance Module (Open Finance / Pluggy) */
 .finance-shell {
   max-width: 1180px;
@@ -3629,16 +2377,6 @@ dialog::backdrop {
 .finance-empty-card h2 {
   margin: 0;
   font-size: 1rem;
-}
-
-.finance-manual-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.75rem 0.9rem;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
 }
 
 .finance-manual-bar .text-input {
@@ -3751,59 +2489,12 @@ dialog::backdrop {
   color: #f87171;
 }
 
-.finance-tabs {
-  display: inline-flex;
-  align-items: center;
-  align-self: center;
-  gap: 0.35rem;
-  padding: 0.28rem;
-  border-radius: 11px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-}
-
-.finance-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  padding: 0.44rem 1.05rem;
-  border-radius: 8px;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 0.84rem;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.finance-tab-btn svg {
-  display: block;
-  flex-shrink: 0;
-}
-
-.finance-tab-btn:hover {
-  color: var(--text-primary);
-}
-
 .finance-tab-btn.is-active {
   background: var(--brand);
   color: var(--brand-contrast);
 }
 
-.finance-accounts-layout {
-  display: grid;
-  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
-  gap: 1rem;
-  align-items: start;
-}
-
 @media (max-width: 860px) {
-  .finance-accounts-layout {
-    grid-template-columns: 1fr;
-  }
 }
 
 .finance-panel {
@@ -3825,53 +2516,9 @@ dialog::backdrop {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.finance-account-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-
-.finance-account-divider {
-  height: 1px;
-  margin: 0.2rem 0;
-  background: var(--border-subtle);
-}
-
-.finance-account-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-  padding: 0.6rem 0.7rem;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  background: color-mix(in srgb, var(--bg-hover) 45%, transparent);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
-}
-
-.finance-account-item:hover {
-  background: var(--bg-hover);
-}
-
 .finance-account-item.is-selected {
   border-color: var(--brand);
   background: color-mix(in srgb, var(--brand) 14%, var(--bg-surface));
-}
-
-.finance-account-name {
-  font-size: 0.86rem;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .finance-filters {
@@ -4032,10 +2679,6 @@ dialog::backdrop {
   color: #a78bfa;
 }
 
-.spin-icon {
-  animation: spin 0.9s linear infinite;
-}
-
 @keyframes spin {
   from {
     transform: rotate(0deg);
@@ -4182,87 +2825,13 @@ dialog::backdrop {
 
 /* Beta Login & Official Google Sign-In Button */
 
-
-
-.google-gsi-btn {
-  width: 100%;
-  min-height: 44px;
-  padding: 0 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  border-radius: 22px;
-  border: 1px solid #747775;
-  background-color: #ffffff;
-  color: #1f1f1f;
-  font-family: 'Roboto', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.25px;
-  cursor: pointer;
-  transition: background-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.google-gsi-btn:hover:not(:disabled) {
-  background-color: #f7f8f8;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
-}
-
-.google-gsi-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
 @media (prefers-color-scheme: dark) {
-  .google-gsi-btn {
-    background-color: #131314;
-    color: #e3e3e3;
-    border-color: #8e918f;
-  }
 
-  .google-gsi-btn:hover:not(:disabled) {
-    background-color: #1e1f20;
-  }
-}
-
-:root[style*='color-scheme: dark'] .google-gsi-btn {
-  background-color: #131314;
-  color: #e3e3e3;
-  border-color: #8e918f;
-}
-
-:root[style*='color-scheme: dark'] .google-gsi-btn:hover:not(:disabled) {
-  background-color: #1e1f20;
-}
-
-:root[style*='color-scheme: light'] .google-gsi-btn {
-  background-color: #ffffff;
-  color: #1f1f1f;
-  border-color: #747775;
-}
-
-:root[style*='color-scheme: light'] .google-gsi-btn:hover:not(:disabled) {
-  background-color: #f7f8f8;
 }
 
 /* --------------------------------------------------------------------------
    Persistent Left Sidebar Rail (Desktop) & Hamburger Drawer (Mobile)
    -------------------------------------------------------------------------- */
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 .finance-pix-badge {
   display: inline-flex;
@@ -4645,21 +3214,10 @@ dialog::backdrop {
 
 @media (max-width: 900px) {
 
-  .finance-bills-grid,
-  .finance-overview-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 768px) {
   .hub-rail-btn.hub-hamburger-btn,
-
-
-
-
-
-
-
 
   /* Priority / Ratio */
   .priority-shell,
@@ -4684,12 +3242,6 @@ dialog::backdrop {
     min-width: 0;
   }
 
-  .cal-topbar {
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    padding: 0.5rem 0.65rem;
-  }
-
   .cal-header-title {
     font-size: 0.92rem;
   }
@@ -4702,12 +3254,6 @@ dialog::backdrop {
   /* Finance */
   .finance-shell {
     padding: 0.85rem 0.65rem 2rem;
-  }
-
-  .finance-tabs {
-    width: 100%;
-    overflow-x: auto;
-    justify-content: flex-start;
   }
 
   .finance-filters {
@@ -4731,13 +3277,6 @@ dialog::backdrop {
     white-space: nowrap;
   }
 
-  /* Focus & Notes */
-  .focus-shell,
-  .notes-shell {
-    grid-template-columns: 1fr;
-    padding: 0.85rem 0.7rem;
-  }
-
   /* Modals */
   dialog {
     width: calc(100vw - 1rem);
@@ -4746,18 +3285,10 @@ dialog::backdrop {
     overflow-y: auto;
   }
 
-  .dialog-inner {
-    padding: 0.95rem;
-  }
 }
 
 @media (max-width: 520px) {
 
-
-
-  .create-choice-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* --------------------------------------------------------------------------
@@ -4792,10 +3323,6 @@ dialog::backdrop {
   font-size: 1.45rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-}
-
-.apple-clock-accent-icon {
-  color: #ff9f0a;
 }
 
 .apple-segmented {
@@ -5255,9 +3782,8 @@ dialog::backdrop {
   font-weight: 600;
 }
 
-
 /* ==========================================================================
-   Módulo de Humor (Material You + One UI + Apple HIG + Memorisely)
+   MÃ³dulo de Humor (Material You + One UI + Apple HIG + Memorisely)
    ========================================================================== */
 
 .mood-shell {
@@ -5350,13 +3876,6 @@ dialog::backdrop {
   display: flex;
   flex-direction: column;
   gap: 20px;
-}
-
-.mood-report-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
-  align-items: start;
 }
 
 .mood-card {
@@ -5718,38 +4237,6 @@ dialog::backdrop {
   gap: 10px;
 }
 
-.mood-history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.mood-history-item {
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-sidebar);
-  border-radius: 16px;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.mood-history-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.mood-history-emotion {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.92rem;
-  color: var(--text-primary);
-}
-
 .mood-emotion-dot {
   width: 11px;
   height: 11px;
@@ -5778,21 +4265,6 @@ dialog::backdrop {
   color: var(--danger);
 }
 
-.mood-history-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 0.78rem;
-  color: var(--text-muted);
-}
-
-.mood-history-metrics > span {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  padding: 4px 10px;
-  border-radius: 999px;
-}
-
 .mood-drive-badge {
   color: var(--success) !important;
   font-weight: 600;
@@ -5810,25 +4282,6 @@ dialog::backdrop {
   font-size: 0.84rem;
   color: var(--text-muted);
   line-height: 1.45;
-}
-
-.mood-drive-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-sidebar);
-  color: var(--text-primary);
-  text-decoration: none;
-  font-size: 0.85rem;
-  font-weight: 600;
-  width: fit-content;
-}
-
-.mood-drive-link:hover {
-  background: var(--bg-hover);
 }
 
 .mood-toggle-row {
@@ -6035,19 +4488,7 @@ dialog::backdrop {
   text-overflow: ellipsis;
 }
 
-.mood-sync-btn {
-  white-space: nowrap;
-  border-color: color-mix(in srgb, var(--brand) 55%, var(--border-subtle));
-  background: color-mix(in srgb, var(--brand) 12%, var(--bg-surface));
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.mood-sync-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--brand) 22%, var(--bg-surface));
-}
-
-/* Mood History — Timeline & KPI Cards */
+/* Mood History â€” Timeline & KPI Cards */
 .mood-history-shell {
   display: flex;
   flex-direction: column;
@@ -6341,26 +4782,7 @@ dialog::backdrop {
 
 /* Login Legal Links & Public Privacy/Terms Pages */
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 .legal-content p,
-
-
-
-
 
 /* Notion Calendar UI/UX Refinements (Impluvium Color Tokens) */
 .cal-header-title {
@@ -6565,7 +4987,6 @@ dialog::backdrop {
   outline: none;
 }
 
-
 /* === Skiff + Notion Calendar Refinements === */
 
 .cal-quick-popover {
@@ -6747,7 +5168,6 @@ dialog::backdrop {
 .cal-event-block:hover {
   box-shadow: 0 3px 10px rgba(15, 23, 42, 0.1);
 }
-
 
 /* === Skiff Mail Module === */
 
@@ -7365,7 +5785,6 @@ dialog::backdrop {
   }
 }
 
-
 /* ==========================================================================
    Material You + Shadcn Global Standardization Layer
    ========================================================================== */
@@ -7402,11 +5821,6 @@ dialog::backdrop {
   border: 1px solid var(--border-subtle) !important;
   box-shadow: var(--m3-elevation-1);
   transition: box-shadow var(--m3-transition), border-color var(--m3-transition), background-color var(--m3-transition);
-}
-
-.modal-card,
-.dialog-card {
-  box-shadow: var(--m3-elevation-2);
 }
 
 /* Unified Inputs & Textareas */

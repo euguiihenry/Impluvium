@@ -73,6 +73,7 @@ import {
 } from './lib/googleDriveAppData';
 import { usePriorityStore } from './hooks/usePriorityStore';
 import { useRatioHandlers } from './hooks/useRatioHandlers';
+import { useWorkspaceDomains } from './hooks/useWorkspaceDomains';
 import { type ModuleId } from './modules/registry';
 import { HubDashboard } from './modules/hub/HubDashboard';
 const PriorityModule = lazy(() =>
@@ -96,31 +97,12 @@ const CyclesModule = lazy(() =>
 const ProjectsGoalsModule = lazy(() =>
   import('./modules/projects/ProjectsGoalsModule').then((m) => ({ default: m.ProjectsGoalsModule }))
 );
-import {
-  mergeCycleRetrospectives,
-  type CycleRetrospectivesMap,
-} from './lib/cycles';
-import {
-  EMPTY_PROJECTS_GOALS_STATE,
-  mergeProjectsGoalsState,
-  type ProjectsGoalsState,
-} from './lib/projectsGoals';
-import {
-  EMPTY_FINANCE_LEDGER_STATE,
-  mergeFinanceLedgerState,
-  type FinanceLedgerState,
-} from './lib/financeLedger';
 const GravitusModule = lazy(() =>
   import('./modules/notes/GravitusModule').then((m) => ({ default: m.GravitusModule }))
 );
 const MoodModule = lazy(() =>
   import('./modules/mood/MoodModule').then((m) => ({ default: m.MoodModule }))
 );
-import {
-  mergeCronosEntries,
-  type ActiveCronosSession,
-  type CronosTimeEntry,
-} from './lib/cronos';
 import {
   loadAlarmsFromStorage,
   playAlarmTone,
@@ -996,26 +978,21 @@ export default function App() {
 
   const [financeIgnoredTxIds, setFinanceIgnoredTxIds] = useState<string[]>([]);
   const [gravitusUiSyncState, setGravitusUiSyncState] = useState<Record<string, unknown>>({});
-  const [cronosEntries, setCronosEntries] = useState<CronosTimeEntry[]>([]);
-  const [cycleRetrospectives, setCycleRetrospectives] = useState<CycleRetrospectivesMap>({});
-  const [projectsGoals, setProjectsGoals] = useState<ProjectsGoalsState>(EMPTY_PROJECTS_GOALS_STATE);
-  const [financeLedger, setFinanceLedger] = useState<FinanceLedgerState>(EMPTY_FINANCE_LEDGER_STATE);
-  const [activeCronosSync, setActiveCronosSync] = useState<{
-    session: ActiveCronosSession | null;
-    updatedAt: number;
-  }>({ session: null, updatedAt: 0 });
-  const activeCronosSession = activeCronosSync.session;
-  const setActiveCronosSession = (
-    next:
-      | ActiveCronosSession
-      | null
-      | ((prev: ActiveCronosSession | null) => ActiveCronosSession | null),
-  ) => {
-    setActiveCronosSync((prev) => ({
-      session: typeof next === 'function' ? next(prev.session) : next,
-      updatedAt: Date.now(),
-    }));
-  };
+  const {
+    cronosEntries,
+    setCronosEntries,
+    activeCronosSession,
+    setActiveCronosSession,
+    cycleRetrospectives,
+    setCycleRetrospectives,
+    projectsGoals,
+    setProjectsGoals,
+    financeLedger,
+    setFinanceLedger,
+  } = useWorkspaceDomains({
+    account: dataAccount,
+    enabled: driveMigrationReady,
+  });
 
   useEffect(() => {
     const onLocalChanged = (evt: Event) => {
@@ -1375,51 +1352,6 @@ export default function App() {
       await writeDomainFile(dataAccount, 'manifest.json', manifestData).catch(() => undefined);
     })();
   }, [driveMigrationReady, dataAccount, notes]);
-
-  useDriveDomain<CronosTimeEntry[]>({
-    domain: 'time-entries.json',
-    account: dataAccount,
-    enabled: driveMigrationReady,
-    state: cronosEntries,
-    setState: setCronosEntries,
-    merge: (local, remote) => mergeCronosEntries(local, remote),
-  });
-
-  useDriveDomain<{ session: ActiveCronosSession | null; updatedAt: number }>({
-    domain: 'cronos-active.json',
-    account: dataAccount,
-    enabled: driveMigrationReady,
-    state: activeCronosSync,
-    setState: setActiveCronosSync,
-    merge: (local, remote) => (local.updatedAt >= remote.updatedAt ? local : remote),
-  });
-
-  useDriveDomain<CycleRetrospectivesMap>({
-    domain: 'cycles.json',
-    account: dataAccount,
-    enabled: driveMigrationReady,
-    state: cycleRetrospectives,
-    setState: setCycleRetrospectives,
-    merge: (local, remote) => mergeCycleRetrospectives(local, remote),
-  });
-
-  useDriveDomain<ProjectsGoalsState>({
-    domain: 'projects-goals.json',
-    account: dataAccount,
-    enabled: driveMigrationReady,
-    state: projectsGoals,
-    setState: setProjectsGoals,
-    merge: (local, remote) => mergeProjectsGoalsState(local, remote),
-  });
-
-  useDriveDomain<FinanceLedgerState>({
-    domain: 'finance-ledger.json',
-    account: dataAccount,
-    enabled: driveMigrationReady,
-    state: financeLedger,
-    setState: setFinanceLedger,
-    merge: (local, remote) => mergeFinanceLedgerState(local, remote),
-  });
 
   useDriveDomain({
     domain: 'alarms.json',

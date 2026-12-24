@@ -653,3 +653,19 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 - **[useRatioHandlers.ts](file:///g:/Dev/impluvium/src/hooks/useRatioHandlers.ts)** (novo): controlador de aplicação (SRP + DIP) que recebe dependências injetadas, despacha ações para `ratioReducer`, dispara flush imediato no Drive ao salvar detalhes de tarefa e exibe feedback via `showToast`.
 - **[App.tsx](file:///g:/Dev/impluvium/src/App.tsx):** removidas ~107 linhas de mutações imperativas do Ratio (`+35/-107`), delegando para `useRatioHandlers`.
 - **[ratioReducer.test.ts](file:///g:/Dev/impluvium/tests/ratioReducer.test.ts)** (novo): 4 suítes cobrindo CRUD de tarefas, tombstones de exclusão/limpeza de concluídas, filtros, categorias e cascata de renomeação/exclusão de etiquetas.
+
+---
+
+## 26. Engenharia de Software — Fases 3b, 4 e 5: Domínios do Workspace, Sharding/Arquivamento no Drive e Limpeza do CSS Legado (2026-12-24)
+
+### O que foi feito
+- **Fase 3b (SoC / SRP):**
+  - [useWorkspaceDomains.ts](file:///g:/Dev/impluvium/src/hooks/useWorkspaceDomains.ts) (novo): encapsula estado e sync Drive dos domínios `Cronos` (`time-entries.json`, `cronos-active.json`), `Anos & Ciclos` (`cycles.json`), `Projetos & Metas` (`projects-goals.json`) e `Finance Ledger` (`finance-ledger.json`).
+  - [App.tsx](file:///g:/Dev/impluvium/src/App.tsx): removidos 5 estados + 5 hooks `useDriveDomain` + 4 blocos de imports (`-68` linhas líquidas).
+- **Fase 4 (Sharding e Arquivamento anual no Drive):**
+  - [sharding.ts](file:///g:/Dev/impluvium/src/domain/cloud/sharding.ts) (novo): funções puras e determinísticas `partitionNotesIntoShards` (`gravitus-shard-XX.json`), `archiveOldCronosEntries` (retenção 180 dias por ano) e `archiveOldFinanceLedger` (retenção 365 dias por ano mantendo metadados ativos).
+  - [driveStore.ts](file:///g:/Dev/impluvium/src/lib/cloud/driveStore.ts): adicionados tipos `` `time-entries-archive-${string}.json` ``, `` `finance-ledger-archive-${string}.json` `` e `lastWorkspaceArchiveAt` em `DriveManifest`.
+  - [cloudSharding.test.ts](file:///g:/Dev/impluvium/tests/cloudSharding.test.ts) (novo): 3 testes cobrindo sharding sem perda e arquivamento anual.
+- **Fase 5 (Limpeza de CSS legado com prova — Regra 8):**
+  - [app.css](file:///g:/Dev/impluvium/src/styles/app.css): removidos **184 blocos CSS mortos (`131` classes únicas com zero referências em `src/` e `index.html`)**, incluindo `.notes-*`, `.hub-module-*`, `.hub-stat-*`, `.composer-*`, `.create-choice-*`, `.dialog-*`, `.task-detail-comment-*`, `.task-detail-side-*`, `.mood-history-*`, `.cal-avatar*`, `.finance-account-*` etc.
+  - Tamanho de `app.css` caiu de `134,8 KB` para `109,3 KB` (`-25,5 KB`), e `dist/assets/index-*.css` caiu de `633,46 kB` (`69,42 kB` gzip) para `611,86 kB` (`66,35 kB` gzip).

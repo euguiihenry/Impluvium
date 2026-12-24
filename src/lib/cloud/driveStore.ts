@@ -21,10 +21,12 @@ export type CloudDomainName =
   | `gravitus-shard-${string}.json`
   | 'focus.json'
   | 'time-entries.json'
+  | `time-entries-archive-${string}.json`
   | 'cronos-active.json'
   | 'alarms.json'
   | 'finance.json'
   | 'finance-ledger.json'
+  | `finance-ledger-archive-${string}.json`
   | 'mood.json'
   | 'cycles.json'
   | 'projects-goals.json'
@@ -37,6 +39,7 @@ export interface DriveManifest {
   tasksMigratedFromGoogleTasks?: boolean;
   tasksMigrationNote?: string;
   lastTasksArchiveAt?: number;
+  lastWorkspaceArchiveAt?: number;
   notesMigratedToGravitus?: boolean;
   updatedAt: number;
 }
