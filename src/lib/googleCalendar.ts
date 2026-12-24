@@ -579,7 +579,17 @@ async function requestGoogleAuthCode(
         resolve(resp.code);
       },
       error_callback: (err) => {
-        reject(new Error(err?.message || 'Popup de autorização Google fechado ou bloqueado.'));
+        const rawMsg = err?.message || '';
+        const isBlocked =
+          err?.type === 'popup_failed_to_open' ||
+          /failed to open popup/i.test(rawMsg);
+        reject(
+          new Error(
+            isBlocked
+              ? 'O navegador bloqueou o popup do Google. Permita popups para este site na barra superior e tente novamente.'
+              : rawMsg || 'Popup de autorização Google fechado ou bloqueado.'
+          )
+        );
       },
     });
     codeClient.requestCode();
