@@ -291,6 +291,10 @@ export default function App() {
       // Clear local caches on session expiration or account switch
       if (prevUid && prevUid !== nextUid) {
         clearUserLocalCaches({ preserveTheme: true });
+        if (nextUid && typeof window !== 'undefined') {
+          window.location.replace('/');
+          return;
+        }
       }
       lastAuthUserIdRef.current = nextUid;
       setSession(s);
@@ -1992,6 +1996,9 @@ export default function App() {
     }
     setActiveModule('hub');
     showToast('Você saiu da sua conta.');
+    if (typeof window !== 'undefined') {
+      window.location.replace('/');
+    }
   };
 
   const handleConnectGoogleAccount = async (loginHint?: string, clientIdOverride?: string) => {
