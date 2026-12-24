@@ -118,10 +118,20 @@ export default async function handler(
     return;
   }
 
+  const protoHeader = req.headers['x-forwarded-proto'];
+  const proto = Array.isArray(protoHeader) ? protoHeader[0] : protoHeader || 'https';
+  const hostHeader = req.headers['x-forwarded-host'] || req.headers.host;
+  const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader || 'impluvium.vercel.app';
+  const resourceMetadataUrl = `${proto}://${host}/.well-known/oauth-protected-resource`;
+
   try {
     const rawToken = readBearerToken(req);
     if (!rawToken || !rawToken.startsWith('imp_mcp_')) {
       res.statusCode = 401;
+      res.setHeader(
+        'WWW-Authenticate',
+        `Bearer resource_metadata="${resourceMetadataUrl}"`
+      );
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ error: 'Token MCP ausente ou inválido.' }));
       return;
@@ -130,6 +140,10 @@ export default async function handler(
     const resolved = await resolveMcpTokenFromSupabase(rawToken);
     if (!resolved) {
       res.statusCode = 401;
+      res.setHeader(
+        'WWW-Authenticate',
+        `Bearer error="invalid_token", resource_metadata="${resourceMetadataUrl}"`
+      );
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ error: 'Token MCP inválido, revogado ou sem conta Google vinculada.' }));
       return;

@@ -129,6 +129,11 @@ import { QuickAddDialog } from './components/QuickAddDialog';
 import { QuickNoteModal, type QuickNoteSubmitPayload } from './components/dialogs/QuickNoteModal';
 import { LoginScreen } from './components/LoginScreen';
 import { LegalPage } from './components/LegalPages';
+import { OAuthConsentPage } from './components/OAuthConsentPage';
+import {
+  PENDING_OAUTH_STORAGE_KEY,
+  parseAndValidateOAuthParams,
+} from './lib/oauthClient';
 import type { Session } from '@supabase/supabase-js';
 import {
   isCurrentUserBetaAllowed,
@@ -2000,6 +2005,14 @@ export default function App() {
     return <LegalPage kind="terms" />;
   }
 
+  const isOAuthAuthorizeRoute = currentPath === '/oauth/authorize';
+  if (isOAuthAuthorizeRoute && typeof window !== 'undefined') {
+    const preCheck = parseAndValidateOAuthParams(window.location.search);
+    if (!preCheck.ok) {
+      return <OAuthConsentPage session={session} />;
+    }
+  }
+
   if (isSupabaseConfigured) {
     if (!authReady) return null;
     if (!session) {
@@ -2008,6 +2021,13 @@ export default function App() {
           externalError={betaGateError}
           onGoogleSignIn={(loginHint) => {
             setBetaGateError(null);
+            if (isOAuthAuthorizeRoute && typeof window !== 'undefined' && window.location.search) {
+              try {
+                window.sessionStorage.setItem(PENDING_OAUTH_STORAGE_KEY, window.location.search);
+              } catch {
+                // Ignore sessionStorage restrictions
+              }
+            }
             return signInWithGoogleViaSupabase(loginHint);
           }}
         />
@@ -2015,6 +2035,21 @@ export default function App() {
     }
     if (betaStatus !== 'allowed') {
       return null;
+    }
+    if (isOAuthAuthorizeRoute) {
+      return <OAuthConsentPage session={session} />;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const pendingOAuthSearch = window.sessionStorage.getItem(PENDING_OAUTH_STORAGE_KEY);
+        if (pendingOAuthSearch) {
+          window.sessionStorage.removeItem(PENDING_OAUTH_STORAGE_KEY);
+          window.location.replace(`/oauth/authorize${pendingOAuthSearch}`);
+          return null;
+        }
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
     }
   } else {
     return (

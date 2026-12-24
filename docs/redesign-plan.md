@@ -684,3 +684,24 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
   - [mcpTokens.ts](file:///g:/Dev/impluvium/src/lib/mcpTokens.ts): geração local via Web Crypto + persistência apenas do hash SHA-256 no Supabase.
   - [McpAccessSection.tsx](file:///g:/Dev/impluvium/src/components/McpAccessSection.tsx) integrado em [SettingsDialog.tsx](file:///g:/Dev/impluvium/src/components/SettingsDialog.tsx) (aba **Sincronização**): gera token exibido uma única vez, copia snippet JSON pronto para o cliente MCP e revoga tokens ativos.
 - **Testes:** [mcpTools.test.ts](file:///g:/Dev/impluvium/tests/mcpTools.test.ts) cobrindo todas as 13 tools e bloqueio de escrita em escopo `read`.
+
+---
+
+## 28. MCP OAuth 2.1 + PKCE S256 para Gemini Web Connected Apps (2026-12-24)
+
+### O que foi feito
+- **Supabase (`ghbwwauazfdywgtdvfth`):**
+  - Aplicada migração `create_mcp_oauth_codes`: tabela `public.mcp_oauth_codes` (RLS `insert` apenas para `authenticated` no próprio `user_id` com `is_current_user_beta_allowed()`, zero acesso direto para `anon`) + RPC atômica `SECURITY DEFINER` `public.consume_mcp_oauth_code(...)` que valida uso único (`used_at is null`), TTL de 5 minutos, `client_id`, `redirect_uri` e `code_challenge` (PKCE S256) e grava o hash SHA-256 do token gerado em `public.mcp_tokens`.
+- **Backend Vercel (`api/` + `vercel.json`):**
+  - [_oauthHelpers.ts](file:///g:/Dev/impluvium/api/_oauthHelpers.ts): helpers puros (validação estrita de `redirect_uri` contra Open Redirect, `computePkceS256Challenge`, `isValidCodeVerifier`, builders RFC 9728 / RFC 8414).
+  - [oauth.ts](file:///g:/Dev/impluvium/api/oauth.ts): endpoints `protected-resource` (RFC 9728), `authorization-server` (RFC 8414), `register` (RFC 7591 Dynamic Client Registration) e `token` (RFC 6749 + PKCE S256).
+  - [mcp.ts](file:///g:/Dev/impluvium/api/mcp.ts): adicionado cabeçalho `WWW-Authenticate: Bearer resource_metadata="..."` em respostas `401`.
+  - [vercel.json](file:///g:/Dev/impluvium/vercel.json): rewrites para `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/(.*)` e `/.well-known/oauth-authorization-server`.
+- **Frontend:**
+  - [oauthClient.ts](file:///g:/Dev/impluvium/src/lib/oauthClient.ts): validação cliente de parâmetros OAuth 2.1 + PKCE S256 e emissão de `authorization_code` com hash SHA-256 via Web Crypto.
+  - [OAuthConsentPage.tsx](file:///g:/Dev/impluvium/src/components/OAuthConsentPage.tsx) e roteamento `/oauth/authorize` em [App.tsx](file:///g:/Dev/impluvium/src/App.tsx): bloqueio fail-fast de requisições inválidas/Open Redirect antes mesmo do login, preservação de query params em `sessionStorage` durante o login Google, seleção de escopo (`read_write` / `read`) e consentimento explícito.
+- **Testes:** [oauthHelpers.test.ts](file:///g:/Dev/impluvium/tests/oauthHelpers.test.ts) (27 testes — whitelist/blacklist de `redirect_uri`, vetor oficial RFC 7636 Appendix B, validação de `code_verifier`, metadados RFC 9728/8414 e guarda do consentimento).
+
+### Checklist de teste manual (após deploy em produção)
+- [ ] Conferir `GET https://impluvium.vercel.app/.well-known/oauth-protected-resource` e `GET https://impluvium.vercel.app/.well-known/oauth-authorization-server`.
+- [ ] No Gemini Web → Configurações → Apps Conectados → "Connect to an MCP server", informar `https://impluvium.vercel.app/api/mcp` (Client ID/Secret em branco), aprovar na tela de consentimento do Impluvium e testar listagem de tarefas.
