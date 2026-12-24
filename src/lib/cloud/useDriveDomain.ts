@@ -6,10 +6,12 @@ import {
   type GoogleAccountConnection,
 } from '../googleCalendar';
 import {
+  getDeviceId,
   readDomainFile,
   writeDomainFile,
   type CloudDomainName,
 } from './driveStore';
+import { readOfflineDomain, writeOfflineDomain } from './offlineCache';
 import { useCloudStatus } from './useCloudStatus';
 
 interface UseDriveDomainOptions<T> {
@@ -77,16 +79,42 @@ export function useDriveDomain<T>({
           remoteEnv.data,
           remoteEnv.updatedAt
         );
-        lastPushedHashRef.current = JSON.stringify(merged);
+        const mergedHash = JSON.stringify(merged);
+        const remoteHash = JSON.stringify(remoteEnv.data);
+        const hadPendingOffline = pendingPushRef.current;
+
         setStateRef.current(merged);
         if (typeof window !== 'undefined') {
           window.dispatchEvent(
             new CustomEvent('impluvium:remote-data-applied', { detail: { domain } })
           );
         }
+
+        if (hadPendingOffline && mergedHash !== remoteHash) {
+          const written = await writeDomainFile(account, domain, merged);
+          lastPushedHashRef.current = mergedHash;
+          pendingPushRef.current = false;
+          void writeOfflineDomain(account.id, domain, written, false);
+        } else {
+          lastPushedHashRef.current = mergedHash;
+          pendingPushRef.current = false;
+          void writeOfflineDomain(
+            account.id,
+            domain,
+            {
+              v: 1,
+              updatedAt: remoteEnv.updatedAt,
+              deviceId: remoteEnv.deviceId,
+              data: merged,
+            },
+            false
+          );
+        }
       } else {
+        const written = await writeDomainFile(account, domain, stateRef.current);
         lastPushedHashRef.current = JSON.stringify(stateRef.current);
-        await writeDomainFile(account, domain, stateRef.current);
+        pendingPushRef.current = false;
+        void writeOfflineDomain(account.id, domain, written, false);
       }
       readyForAccountRef.current = account.id;
       setReady(true);
@@ -109,7 +137,7 @@ export function useDriveDomain<T>({
     }
   }, [account, domain, enabled, markDomainSynced, setGlobalStatus]);
 
-  // Initial pull on login / account switch
+  // Initial offline-first hydration + remote pull on login / account switch
   useEffect(() => {
     if (!enabled || !account) {
       readyForAccountRef.current = null;
@@ -117,8 +145,31 @@ export function useDriveDomain<T>({
       return;
     }
     if (readyForAccountRef.current === account.id) return;
-    void pullNow();
-  }, [account, enabled, pullNow]);
+    let cancelled = false;
+
+    const hydrateAndPull = async () => {
+      const cached = await readOfflineDomain<T>(account.id, domain);
+      if (cancelled) return;
+      if (cached) {
+        setStateRef.current(cached.envelope.data);
+        lastPushedHashRef.current = cached.dirty ? '' : JSON.stringify(cached.envelope.data);
+        pendingPushRef.current = cached.dirty;
+        readyForAccountRef.current = account.id;
+        setReady(true);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('impluvium:remote-data-applied', { detail: { domain } })
+          );
+        }
+      }
+      await pullNow();
+    };
+
+    void hydrateAndPull();
+    return () => {
+      cancelled = true;
+    };
+  }, [account, domain, enabled, pullNow]);
 
   // Manual sync trigger
   useEffect(() => {
@@ -132,22 +183,32 @@ export function useDriveDomain<T>({
       const hash = JSON.stringify(payload);
       if (hash === lastPushedHashRef.current) return true;
 
+      const localEnvelope = {
+        v: 1 as const,
+        updatedAt: Date.now(),
+        deviceId: getDeviceId(),
+        data: payload,
+      };
+
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         pendingPushRef.current = true;
+        await writeOfflineDomain(account.id, domain, localEnvelope, true);
         setGlobalStatus('offline');
         return false;
       }
 
       setGlobalStatus('syncing');
       try {
-        await writeDomainFile(account, domain, payload);
+        const written = await writeDomainFile(account, domain, payload);
         lastPushedHashRef.current = hash;
         pendingPushRef.current = false;
+        void writeOfflineDomain(account.id, domain, written, false);
         markDomainSynced(domain);
         setGlobalStatus('synced');
         return true;
       } catch (err) {
         pendingPushRef.current = true;
+        await writeOfflineDomain(account.id, domain, localEnvelope, true);
         if (err instanceof GoogleApiDisabledError) {
           setGlobalStatus('error', err.message);
         } else if (

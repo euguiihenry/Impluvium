@@ -10,6 +10,7 @@ import {
 } from './lib/cloud/driveStore';
 import { mergeEntityLists, type Tombstone } from './lib/cloud/merge';
 import { clearUserLocalCaches } from './lib/localCache';
+import { clearAllOfflineCaches } from './lib/cloud/offlineCache';
 import { memoryStore } from './lib/memoryStore';
 import { useDriveDomain } from './lib/cloud/useDriveDomain';
 import { useCloudStatus } from './lib/cloud/useCloudStatus';
@@ -293,10 +294,11 @@ export default function App() {
     const { data: sub } = supabase.auth.onAuthStateChange((_evt, s) => {
       const nextUid = s?.user?.id ?? null;
       const prevUid = lastAuthUserIdRef.current;
-      // Clear local caches on session expiration or account switch
+      // Clear local caches and IndexedDB offline cache on session expiration or account switch
       if (prevUid && prevUid !== nextUid) {
         clearUserLocalCaches({ preserveTheme: false });
-    memoryStore.clear();
+        memoryStore.clear();
+        void clearAllOfflineCaches();
         if (nextUid && typeof window !== 'undefined') {
           window.location.replace('/');
           return;
@@ -1803,6 +1805,7 @@ export default function App() {
     await signOutSupabase();
     clearUserLocalCaches({ preserveTheme: false });
     memoryStore.clear();
+    await clearAllOfflineCaches();
     lastAuthUserIdRef.current = null;
     setSession(null);
     setTasks([]);

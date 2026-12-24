@@ -620,3 +620,25 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 - Instalados `@vercel/analytics` e `@vercel/speed-insights` e montados `<Analytics debug={false} />` + `<SpeedInsights debug={false} />` em [main.tsx](file:///g:/Dev/impluvium/src/main.tsx).
 - `recordError` em [observability.ts](file:///g:/Dev/impluvium/src/lib/observability.ts) envia eventos sanitizados `app_error` (`source`, `status`, `domain` — zero PII/tokens) para o Vercel Analytics em produção, consultáveis via MCP da Vercel (`count_events`, `aggregate_pageviews`, `get_runtime_errors`, `query_observability_metrics`).
 - Adicionado [errorBoundary.test.ts](file:///g:/Dev/impluvium/tests/errorBoundary.test.ts) (2 testes — captura, registro em observabilidade e reset automático via `resetKey`).
+
+---
+
+## 24. Engenharia de Software — Fase 2: Offline-First + Caching com IndexedDB isolado por `userId` (2026-12-24)
+
+### O que foi feito
+- **[offlineCache.ts](file:///g:/Dev/impluvium/src/lib/cloud/offlineCache.ts)** (novo): repositório IndexedDB (`impluvium-offline-cache-v1`, object store `domains`, índice `by_user`) com:
+  - Chave composta `${userId}::${domain}` + validação dupla `rec.userId === userId` (isolamento estrito entre contas).
+  - Flag `dirty` para mutações offline pendentes de sync.
+  - Interface `OfflineCacheAdapter` (DIP / SOLID) + `createMemoryOfflineCacheAdapter()` para testes determinísticos.
+  - Instrumentação de latência/erro em `observability.ts` (`offline_cache.hit`, `offline_cache.write`).
+- **[useDriveDomain.ts](file:///g:/Dev/impluvium/src/lib/cloud/useDriveDomain.ts):**
+  - Hidratação instantânea do IndexedDB ao logar/montar (permite leitura e edição offline imediatas).
+  - Pull remoto em segundo plano com merge e gravação do estado limpo (`dirty: false`) no IndexedDB; se havia edições offline (`dirty: true`), faz push automático do resultado mesclado para o Google Drive.
+  - Em `pushState` offline ou erro de rede, grava no IndexedDB com `dirty: true` para sobreviver a recarregamentos.
+- **[App.tsx](file:///g:/Dev/impluvium/src/App.tsx):** `clearAllOfflineCaches()` executado no logout (`handleLogoff`) e na troca de conta (`onAuthStateChange`), garantindo zero vazamento entre contas.
+- **[offlineCache.test.ts](file:///g:/Dev/impluvium/tests/offlineCache.test.ts)** (novo): 4 testes cobrindo isolamento entre `user-henry` / `user-guilherme`, ciclo `dirty: true → false`, limpeza por usuário/logout e rejeição segura de `userId` vazio.
+
+### Checklist de teste manual (em `homolog` / `prod` onde `/api/google-auth` existe)
+- [ ] Logar na conta A, aguardar sync e confirmar em DevTools → Application → IndexedDB → `impluvium-offline-cache-v1` → `domains` que as chaves seguem `${accountId}::${domain}` com `dirty: false`.
+- [ ] Simular modo Offline no DevTools, editar uma tarefa, recarregar a página (deve manter a edição com `dirty: true`), voltar para Online e confirmar sync automático (`dirty: false`).
+- [ ] Sair da conta A e confirmar que `impluvium-offline-cache-v1` foi limpo antes de entrar na conta B.
