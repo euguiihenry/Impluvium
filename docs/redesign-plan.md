@@ -593,3 +593,30 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
   - [GravitusSidebar.tsx](file:///g:/Dev/impluvium/src/modules/notes/GravitusSidebar.tsx): `id`/`name` na busca de notas.
   - [CyclesModule.tsx](file:///g:/Dev/impluvium/src/modules/cycles/CyclesModule.tsx): `id`/`name` nos inputs de data importante e descrição.
 - [TopBar.tsx](file:///g:/Dev/impluvium/src/components/shell/TopBar.tsx): trocado `<button>` nativo dentro de `<Tooltip>` por `<Button isIconOnly>` do HeroUI v3 (evita aviso `PressResponder`).
+
+---
+
+## 23. Engenharia de Software — Fase 1: Otimização de Recursos, Observabilidade e Pirâmide de Testes (2026-12-24)
+
+### O que foi feito
+- **Otimização de Recursos (Code-splitting + manualChunks):**
+  - [App.tsx](file:///g:/Dev/impluvium/src/App.tsx): convertidos os 9 módulos não-Hub (`PriorityModule`, `CalendarModule`, `MailModule`, `FinanceModule`, `CronosModule`, `CyclesModule`, `ProjectsGoalsModule`, `GravitusModule`, `MoodModule`) para `React.lazy()` com `<Suspense>` e `<ErrorBoundary scope={...} resetKey={activeModule}>`.
+  - [vite.config.ts](file:///g:/Dev/impluvium/vite.config.ts): adicionados `manualChunks` (`vendor-tiptap`, `vendor-supabase`, `vendor-icons`), sem circular chunks.
+  - **Impacto medido no bundle inicial:** `index-*.js` caiu de **`2,311.70 kB` (`691.52 kB` gzip)** para **`1,062.15 kB` (`334.32 kB` gzip)** (`-54%`), com `vendor-tiptap` (`487.73 kB`) e todos os 9 módulos carregados sob demanda.
+- **Observabilidade (SoC + Security by Design):**
+  - [observability.ts](file:///g:/Dev/impluvium/src/lib/observability.ts): ring buffers em memória (200 métricas, 100 erros, zero `localStorage`), redação automática de chaves sensíveis (`token`, `secret`, `email`, `auth`, `key`), Web Vitals (`web_vital.ttfb`, `web_vital.lcp`, `web_vital.cls`) via `PerformanceObserver` e inspetor somente leitura `window.__IMPLUVIUM_OBS__`.
+  - [ErrorBoundary.tsx](file:///g:/Dev/impluvium/src/components/ErrorBoundary.tsx) e [main.tsx](file:///g:/Dev/impluvium/src/main.tsx): ErrorBoundary reutilizável seguindo [design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) (`rounded-xl`, sem `rounded-3xl`) conectado a `recordError`.
+  - [driveStore.ts](file:///g:/Dev/impluvium/src/lib/cloud/driveStore.ts): instrumentação de latência/erro em `drive.index` e `drive.read`.
+- **Pirâmide de Testes:**
+  - Unit: [observability.test.ts](file:///g:/Dev/impluvium/tests/observability.test.ts) (4 novos testes — redação de segredos, p50/p95, limites de buffer, NaN/Infinity).
+  - E2E smoke via `/chrome-devtools` em `http://localhost:5173/#` (`Ratio → Gravitus → Finanças → Início` + `window.__IMPLUVIUM_OBS__.snapshot()`).
+
+### Próximas fases planejadas (aguardando autorização)
+- **Fase 2 — Offline-First + Caching:** IndexedDB isolado por `userId` (limpo no logout) + fila de sincronização offline no motor Drive.
+- **Fase 3 — Clean Architecture / SoC / SOLID / UDF:** quebrar `App.tsx` e `FinanceModule.tsx` em contextos/repositórios por domínio com fluxo unidirecional explícito.
+
+### Atualização — Observabilidade na Vercel (2026-12-24)
+- Habilitado **Vercel Web Analytics** no projeto `impluvium` (`prj_uK93FcNWtmhkIB5QNwMq1X9FeQwW`).
+- Instalados `@vercel/analytics` e `@vercel/speed-insights` e montados `<Analytics debug={false} />` + `<SpeedInsights debug={false} />` em [main.tsx](file:///g:/Dev/impluvium/src/main.tsx).
+- `recordError` em [observability.ts](file:///g:/Dev/impluvium/src/lib/observability.ts) envia eventos sanitizados `app_error` (`source`, `status`, `domain` — zero PII/tokens) para o Vercel Analytics em produção, consultáveis via MCP da Vercel (`count_events`, `aggregate_pageviews`, `get_runtime_errors`, `query_observability_metrics`).
+- Adicionado [errorBoundary.test.ts](file:///g:/Dev/impluvium/tests/errorBoundary.test.ts) (2 testes — captura, registro em observabilidade e reset automático via `resetKey`).

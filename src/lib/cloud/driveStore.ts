@@ -3,6 +3,7 @@ import {
   type GoogleAccountConnection,
 } from '../googleCalendar';
 import { isValidEnvelope, type DriveEnvelope } from './merge';
+import { recordError, recordMetric } from '../observability';
 
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -110,11 +111,15 @@ async function ensureFileIndex(
   if (inFlight) return inFlight;
 
   const promise = (async () => {
+    const startedAt = performance.now();
     const url = `${DRIVE_FILES_API}?spaces=appDataFolder&fields=files(id,name,modifiedTime,md5Checksum)&pageSize=100`;
     const res = await fetchWithRetry(account, url);
     if (!res.ok) {
-      throw new Error(`Drive list falhou (${res.status}).`);
+      const err = new Error(`Drive list falhou (${res.status}).`);
+      recordError('drive.index', err, { status: res.status });
+      throw err;
     }
+    recordMetric('drive.index', performance.now() - startedAt, 'ms', { status: res.status });
     const data = (await res.json()) as {
       files?: Array<{
         id: string;
@@ -172,6 +177,7 @@ export async function readDomainFile<T>(
     return cached.envelope;
   }
 
+  const readStartedAt = performance.now();
   const res = await fetchWithRetry(
     account,
     `${DRIVE_FILES_API}/${encodeURIComponent(meta.id)}?alt=media`
@@ -181,8 +187,11 @@ export async function readDomainFile<T>(
     return null;
   }
   if (!res.ok) {
-    throw new Error(`Drive read (${fileName}) falhou (${res.status}).`);
+    const err = new Error(`Drive read (${fileName}) falhou (${res.status}).`);
+    recordError('drive.read', err, { domain: fileName, status: res.status });
+    throw err;
   }
+  recordMetric('drive.read', performance.now() - readStartedAt, 'ms', { domain: fileName });
 
   const rawText = await res.text().catch(() => '');
   const parsed: unknown = (() => {

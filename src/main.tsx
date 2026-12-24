@@ -1,49 +1,25 @@
-import { Component, StrictMode, type ReactNode } from 'react';
+import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Button } from '@heroui/react';
+import { Analytics } from '@vercel/analytics/react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { CloudStatusProvider } from './lib/cloud/useCloudStatus';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { initWebVitalsObserver } from './lib/observability';
 import App from './App';
 import './styles/index.css';
 import './styles/app.css';
 
-interface ErrorBoundaryState {
-  error: Error | null;
-}
-
-class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { error: null };
-
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { error };
-  }
-
-  render() {
-    if (this.state.error) {
-      return (
-        <div className="mx-auto my-12 max-w-lg rounded-3xl border border-border bg-surface p-8 shadow-md">
-          <h1 className="mb-2 text-xl font-semibold text-foreground">
-            Algo saiu do esperado ao atualizar a tela
-          </h1>
-          <p className="mb-6 text-sm text-muted">
-            {this.state.error.message}
-          </p>
-          <Button variant="primary" onPress={() => window.location.reload()}>
-            Recarregar Impluvium
-          </Button>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
+initWebVitalsObserver();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary>
+    <ErrorBoundary scope="app" title="Algo saiu do esperado ao atualizar a tela">
       <CloudStatusProvider>
         <App />
       </CloudStatusProvider>
     </ErrorBoundary>
+    <Analytics debug={false} />
+    <SpeedInsights debug={false} />
   </StrictMode>
 );
 

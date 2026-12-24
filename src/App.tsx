@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AlarmClock } from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   deleteAllAppDataFiles,
   getDataAccount,
@@ -72,13 +73,27 @@ import {
 import { usePriorityStore } from './hooks/usePriorityStore';
 import { type ModuleId } from './modules/registry';
 import { HubDashboard } from './modules/hub/HubDashboard';
-import { PriorityModule } from './modules/priority/PriorityModule';
-import { CalendarModule } from './modules/calendar/CalendarModule';
-import { MailModule } from './modules/mail/MailModule';
-import { FinanceModule } from './modules/finance/FinanceModule';
-import { CronosModule } from './modules/cronos/CronosModule';
-import { CyclesModule } from './modules/cycles/CyclesModule';
-import { ProjectsGoalsModule } from './modules/projects/ProjectsGoalsModule';
+const PriorityModule = lazy(() =>
+  import('./modules/priority/PriorityModule').then((m) => ({ default: m.PriorityModule }))
+);
+const CalendarModule = lazy(() =>
+  import('./modules/calendar/CalendarModule').then((m) => ({ default: m.CalendarModule }))
+);
+const MailModule = lazy(() =>
+  import('./modules/mail/MailModule').then((m) => ({ default: m.MailModule }))
+);
+const FinanceModule = lazy(() =>
+  import('./modules/finance/FinanceModule').then((m) => ({ default: m.FinanceModule }))
+);
+const CronosModule = lazy(() =>
+  import('./modules/cronos/CronosModule').then((m) => ({ default: m.CronosModule }))
+);
+const CyclesModule = lazy(() =>
+  import('./modules/cycles/CyclesModule').then((m) => ({ default: m.CyclesModule }))
+);
+const ProjectsGoalsModule = lazy(() =>
+  import('./modules/projects/ProjectsGoalsModule').then((m) => ({ default: m.ProjectsGoalsModule }))
+);
 import {
   mergeCycleRetrospectives,
   type CycleRetrospectivesMap,
@@ -93,8 +108,12 @@ import {
   mergeFinanceLedgerState,
   type FinanceLedgerState,
 } from './lib/financeLedger';
-import { GravitusModule } from './modules/notes/GravitusModule';
-import { MoodModule } from './modules/mood/MoodModule';
+const GravitusModule = lazy(() =>
+  import('./modules/notes/GravitusModule').then((m) => ({ default: m.GravitusModule }))
+);
+const MoodModule = lazy(() =>
+  import('./modules/mood/MoodModule').then((m) => ({ default: m.MoodModule }))
+);
 import {
   mergeCronosEntries,
   type ActiveCronosSession,
@@ -2177,6 +2196,18 @@ export default function App() {
         }}
         onDismissGoogleReconnect={() => setGoogleReconnectRequired(false)}
       >
+        <ErrorBoundary scope={`module:${activeModule}`} resetKey={activeModule}>
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-live="polite"
+                className="mx-auto my-10 flex max-w-md items-center justify-center rounded-xl bg-surface px-5 py-6 text-sm text-muted"
+              >
+                Carregando módulo…
+              </div>
+            }
+          >
         {activeModule === 'hub' && (
           <HubDashboard
             userName={userDisplayName}
@@ -2385,6 +2416,8 @@ export default function App() {
             onShowToast={showToast}
           />
         )}
+          </Suspense>
+        </ErrorBoundary>
       </AppShell>
 
       {/* Global Apple Clock Ringing Banner */}
