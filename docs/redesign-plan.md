@@ -563,3 +563,16 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 ### Correção
 - Removido o `useEffect([prefs])` de `PriorityModule.tsx` para que a navegação em tela nunca seja sobrescrita por sincronizações em segundo plano.
 - Alterado o merge de `ratio.json` em `App.tsx` para `local.priorityPrefs ?? remote.priorityPrefs`.
+
+---
+
+## 21. Correção de subtarefas não salvas no Drive e lentidão no Ratio (2026-12-24)
+
+### Causas raiz
+1. **Lentidão no Ratio / tempestade de chamadas ao Drive:** os 15 hooks `useDriveDomain` chamavam `invalidateDriveIndexCache()` + `readDomainFile(..., true)` simultaneamente a cada login, `focus`, `visibilitychange` e intervalo de 60s, sem deduplicação in-flight em `ensureFileIndex()` ([driveStore.ts](file:///g:/Dev/impluvium/src/lib/cloud/driveStore.ts)) — disparando 15 `GET /drive/v3/files` idênticos em paralelo.
+2. **Subtarefas parecendo salvas e sumindo:** `handleSaveTaskDetails` ([App.tsx](file:///g:/Dev/impluvium/src/App.tsx)) exibia `"Alterações salvas!"` imediatamente antes do debounce de 2s de `useDriveDomain` gravar no Google Drive.
+
+### Correções aplicadas
+- [driveStore.ts](file:///g:/Dev/impluvium/src/lib/cloud/driveStore.ts): adicionado TTL de `5s` (`FILE_INDEX_TTL_MS`) e deduplicação in-flight (`inFlightIndexPromises`) em `ensureFileIndex()`.
+- [useDriveDomain.ts](file:///g:/Dev/impluvium/src/lib/cloud/useDriveDomain.ts): removido `invalidateDriveIndexCache()` dentro de `pullNow()`, reduzido debounce de `2000ms` para `800ms` e exposto `flushNow(override?)`.
+- [App.tsx](file:///g:/Dev/impluvium/src/App.tsx): `handleSaveTaskDetails` agora chama `await tasksDrive.flushNow(...)` e só exibe `"Alterações salvas no Drive!"` quando a gravação conclui (ou exibe toast de erro se falhar).

@@ -1557,7 +1557,7 @@ export default function App() {
     },
   });
 
-  useDriveDomain<{ items: PriorityTask[]; tombstones: Tombstone[] }>({
+  const tasksDrive = useDriveDomain<{ items: PriorityTask[]; tombstones: Tombstone[] }>({
     domain: 'tasks.json',
     account: dataAccount,
     enabled: driveMigrationReady,
@@ -1702,12 +1702,22 @@ export default function App() {
     showToast('Tarefa removida.');
   };
 
-  const handleSaveTaskDetails = (updated: PriorityTask) => {
+  const handleSaveTaskDetails = async (updated: PriorityTask) => {
     const stamped: PriorityTask = {
       ...updated,
       updatedAt: Date.now(),
     };
-    setTasks((prev) => prev.map((t) => (t.id === updated.id ? stamped : t)));
+    const nextTasks = tasksRef.current.map((t) => (t.id === updated.id ? stamped : t));
+    setTasks(nextTasks);
+    if (dataAccount && driveMigrationReady) {
+      const ok = await tasksDrive.flushNow({ items: nextTasks, tombstones: taskTombstones });
+      if (ok) {
+        showToast('Alterações salvas no Drive!');
+      } else {
+        showToast('Erro ao salvar no Google Drive. Tente novamente.', true);
+      }
+      return;
+    }
     showToast('Alterações salvas!');
   };
 

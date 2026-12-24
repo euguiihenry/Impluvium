@@ -6,7 +6,6 @@ import {
   type GoogleAccountConnection,
 } from '../googleCalendar';
 import {
-  invalidateDriveIndexCache,
   readDomainFile,
   writeDomainFile,
   type CloudDomainName,
@@ -43,7 +42,11 @@ export function useDriveDomain<T>({
   state,
   setState,
   merge,
-}: UseDriveDomainOptions<T>): { ready: boolean; pullNow: () => Promise<void> } {
+}: UseDriveDomainOptions<T>): {
+  ready: boolean;
+  pullNow: () => Promise<void>;
+  flushNow: (override?: T) => Promise<boolean>;
+} {
   const { setGlobalStatus, markDomainSynced, syncNonce } = useCloudStatus();
   const [ready, setReady] = useState(false);
 
@@ -67,7 +70,6 @@ export function useDriveDomain<T>({
 
     setGlobalStatus('syncing');
     try {
-      invalidateDriveIndexCache(account.id);
       const remoteEnv = await readDomainFile<T>(account, domain, true);
       if (remoteEnv) {
         const merged = mergeRef.current(
@@ -125,15 +127,15 @@ export function useDriveDomain<T>({
   }, [syncNonce, pullNow]);
 
   const pushState = useCallback(
-    async (payload: T) => {
-      if (!enabled || !account || readyForAccountRef.current !== account.id) return;
+    async (payload: T): Promise<boolean> => {
+      if (!enabled || !account || readyForAccountRef.current !== account.id) return false;
       const hash = JSON.stringify(payload);
-      if (hash === lastPushedHashRef.current) return;
+      if (hash === lastPushedHashRef.current) return true;
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         pendingPushRef.current = true;
         setGlobalStatus('offline');
-        return;
+        return false;
       }
 
       setGlobalStatus('syncing');
@@ -143,6 +145,7 @@ export function useDriveDomain<T>({
         pendingPushRef.current = false;
         markDomainSynced(domain);
         setGlobalStatus('synced');
+        return true;
       } catch (err) {
         pendingPushRef.current = true;
         if (err instanceof GoogleApiDisabledError) {
@@ -158,12 +161,13 @@ export function useDriveDomain<T>({
             err instanceof Error ? err.message : `Erro ao salvar ${domain}.`
           );
         }
+        return false;
       }
     },
     [account, domain, enabled, markDomainSynced, setGlobalStatus]
   );
 
-  // Debounced push (2s) only after ready
+  // Debounced push (800ms) only after ready
   useEffect(() => {
     const hash = JSON.stringify(state);
     if (
@@ -182,7 +186,7 @@ export function useDriveDomain<T>({
 
     const timer = window.setTimeout(() => {
       void pushState(stateRef.current);
-    }, 2000);
+    }, 800);
     return () => window.clearTimeout(timer);
   }, [account, enabled, pushState, state]);
 
@@ -231,5 +235,10 @@ export function useDriveDomain<T>({
     };
   }, [account, enabled, pullNow, pushState]);
 
-  return { ready, pullNow };
+  const flushNow = useCallback(
+    (override?: T) => pushState(override !== undefined ? override : stateRef.current),
+    [pushState]
+  );
+
+  return { ready, pullNow, flushNow };
 }

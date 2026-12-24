@@ -47,6 +47,9 @@ interface CachedFileMeta {
 }
 
 const fileIndexCache = new Map<string, Map<string, CachedFileMeta>>();
+const fileIndexTimestamp = new Map<string, number>();
+const inFlightIndexPromises = new Map<string, Promise<Map<string, CachedFileMeta>>>();
+const FILE_INDEX_TTL_MS = 5_000;
 const parsedContentCache = new Map<string, { signature: string; envelope: DriveEnvelope<unknown> }>();
 
 export function getDataAccount(
@@ -98,40 +101,58 @@ async function ensureFileIndex(
   forceRefresh = false
 ): Promise<Map<string, CachedFileMeta>> {
   const existing = fileIndexCache.get(account.id);
+  const fetchedAt = fileIndexTimestamp.get(account.id) ?? 0;
+  const isFresh = existing && Date.now() - fetchedAt < FILE_INDEX_TTL_MS;
+  if (isFresh) return existing;
   if (existing && !forceRefresh) return existing;
 
-  const url = `${DRIVE_FILES_API}?spaces=appDataFolder&fields=files(id,name,modifiedTime,md5Checksum)&pageSize=100`;
-  const res = await fetchWithRetry(account, url);
-  if (!res.ok) {
-    throw new Error(`Drive list falhou (${res.status}).`);
-  }
-  const data = (await res.json()) as {
-    files?: Array<{
-      id: string;
-      name: string;
-      modifiedTime?: string;
-      md5Checksum?: string;
-    }>;
-  };
-  const map = new Map<string, CachedFileMeta>();
-  for (const f of data.files ?? []) {
-    if (f.name && f.id) {
-      map.set(f.name, {
-        id: f.id,
-        modifiedTime: f.modifiedTime,
-        md5Checksum: f.md5Checksum,
-      });
+  const inFlight = inFlightIndexPromises.get(account.id);
+  if (inFlight) return inFlight;
+
+  const promise = (async () => {
+    const url = `${DRIVE_FILES_API}?spaces=appDataFolder&fields=files(id,name,modifiedTime,md5Checksum)&pageSize=100`;
+    const res = await fetchWithRetry(account, url);
+    if (!res.ok) {
+      throw new Error(`Drive list falhou (${res.status}).`);
     }
+    const data = (await res.json()) as {
+      files?: Array<{
+        id: string;
+        name: string;
+        modifiedTime?: string;
+        md5Checksum?: string;
+      }>;
+    };
+    const map = new Map<string, CachedFileMeta>();
+    for (const f of data.files ?? []) {
+      if (f.name && f.id) {
+        map.set(f.name, {
+          id: f.id,
+          modifiedTime: f.modifiedTime,
+          md5Checksum: f.md5Checksum,
+        });
+      }
+    }
+    fileIndexCache.set(account.id, map);
+    fileIndexTimestamp.set(account.id, Date.now());
+    return map;
+  })();
+
+  inFlightIndexPromises.set(account.id, promise);
+  try {
+    return await promise;
+  } finally {
+    inFlightIndexPromises.delete(account.id);
   }
-  fileIndexCache.set(account.id, map);
-  return map;
 }
 
 export function invalidateDriveIndexCache(accountId?: string): void {
   if (accountId) {
     fileIndexCache.delete(accountId);
+    fileIndexTimestamp.delete(accountId);
   } else {
     fileIndexCache.clear();
+    fileIndexTimestamp.clear();
   }
 }
 
