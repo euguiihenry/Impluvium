@@ -206,12 +206,13 @@ export interface MoodReportConfig {
   driveDocId?: string;
 }
 
+import { memoryStore } from './memoryStore';
 const MOOD_ENTRIES_KEY = 'impluvium-mood-entries-v1';
 const MOOD_CONFIG_KEY = 'impluvium-mood-report-cfg-v1';
 
 export function loadMoodEntries(): MoodEntry[] {
   try {
-    const raw = localStorage.getItem(MOOD_ENTRIES_KEY);
+    const raw = memoryStore.getItem(MOOD_ENTRIES_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as MoodEntry[]) : [];
@@ -222,7 +223,7 @@ export function loadMoodEntries(): MoodEntry[] {
 
 export function saveMoodEntries(entries: MoodEntry[], emitEvent = true): void {
   try {
-    localStorage.setItem(MOOD_ENTRIES_KEY, JSON.stringify(entries));
+    memoryStore.setItem(MOOD_ENTRIES_KEY, JSON.stringify(entries));
     if (emitEvent && typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('impluvium:local-data-changed', { detail: { domain: 'mood.json' } })
@@ -235,7 +236,7 @@ export function saveMoodEntries(entries: MoodEntry[], emitEvent = true): void {
 
 export function loadMoodReportConfig(): MoodReportConfig {
   try {
-    const raw = localStorage.getItem(MOOD_CONFIG_KEY);
+    const raw = memoryStore.getItem(MOOD_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<MoodReportConfig>;
       return {
@@ -263,7 +264,7 @@ export function loadMoodReportConfig(): MoodReportConfig {
 
 export function saveMoodReportConfig(cfg: MoodReportConfig, emitEvent = true): void {
   try {
-    localStorage.setItem(MOOD_CONFIG_KEY, JSON.stringify(cfg));
+    memoryStore.setItem(MOOD_CONFIG_KEY, JSON.stringify(cfg));
     if (emitEvent && typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('impluvium:local-data-changed', { detail: { domain: 'mood.json' } })

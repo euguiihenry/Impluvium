@@ -77,15 +77,7 @@ export function CalendarModule({
     if (prefs?.viewMode && ['week', 'day', 'month'].includes(prefs.viewMode)) {
       return prefs.viewMode;
     }
-    try {
-      const raw = localStorage.getItem('impluvium-cal-prefs-v1');
-      const parsed = raw ? (JSON.parse(raw) as { viewMode?: CalendarViewMode }) : null;
-      return parsed?.viewMode && ['week', 'day', 'month'].includes(parsed.viewMode)
-        ? parsed.viewMode
-        : 'week';
-    } catch {
-      return 'week';
-    }
+    return 'week';
   });
   const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -96,16 +88,9 @@ export function CalendarModule({
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [allDayExpanded, setAllDayExpanded] = useState(true);
 
-  const [panelOpen, setPanelOpen] = useState<boolean>(() => {
-    if (typeof prefs?.panelOpen === 'boolean') return prefs.panelOpen;
-    try {
-      const raw = localStorage.getItem('impluvium-cal-prefs-v1');
-      const parsed = raw ? (JSON.parse(raw) as { panelOpen?: boolean }) : null;
-      return typeof parsed?.panelOpen === 'boolean' ? parsed.panelOpen : true;
-    } catch {
-      return true;
-    }
-  });
+  const [panelOpen, setPanelOpen] = useState<boolean>(() =>
+    typeof prefs?.panelOpen === 'boolean' ? prefs.panelOpen : true
+  );
 
   useEffect(() => {
     if (prefs?.viewMode && ['week', 'day', 'month'].includes(prefs.viewMode)) {
@@ -117,14 +102,6 @@ export function CalendarModule({
   }, [prefs?.viewMode, prefs?.panelOpen]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        'impluvium-cal-prefs-v1',
-        JSON.stringify({ viewMode, panelOpen })
-      );
-    } catch {
-      // Ignore storage errors
-    }
     onPrefsChange?.({ viewMode, panelOpen });
   }, [viewMode, panelOpen]);
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>('idle');

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Checkbox, Input, TextArea } from '@heroui/react';
 import type { QuickNote } from '../../hooks/usePriorityStore';
 import type { GravitusNote, GravitusSystem } from '../../lib/gravitus/types';
+import { memoryStore } from '../../lib/memoryStore';
 import { ResponsiveModal } from './ResponsiveModal';
 
 const GRAVITUS_LOCAL_KEY = 'impluvium-gravitus-ui-v1';
@@ -42,7 +43,7 @@ interface QuickNoteModalProps {
 
 function readStoredMeta(): StoredGravitusMeta {
   try {
-    const raw = localStorage.getItem(GRAVITUS_LOCAL_KEY);
+    const raw = memoryStore.getItem(GRAVITUS_LOCAL_KEY);
     if (!raw) return {};
     return (JSON.parse(raw) as StoredGravitusMeta) ?? {};
   } catch {

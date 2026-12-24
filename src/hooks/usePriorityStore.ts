@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  DEFAULT_PRIORITY_FILTERS,
   type PriorityFilter,
   type PriorityTask,
   type TagColorKey,
@@ -17,14 +16,6 @@ export interface QuickNote {
   body: string;
   updatedAt: string;
 }
-
-const TASKS_STORAGE_KEY = 'calc-prioridade-tasks-v1';
-const FILTERS_STORAGE_KEY = 'calc-prioridade-filters-v1';
-const LABELS_STORAGE_KEY = 'calc-prioridade-labels-v1';
-const CATEGORIES_STORAGE_KEY = 'impluvium-categories-v1';
-const NOTES_STORAGE_KEY = 'hub-quick-notes-v1';
-const SETTINGS_STORAGE_KEY = 'calc-prioridade-settings-v1';
-const THEME_STORAGE_KEY = 'calc-prioridade-color-scheme';
 
 const DEFAULT_SETTINGS: AppSettings = {
   googleClientId: import.meta.env.VITE_GOOGLE_CLIENT_ID || '',
@@ -43,53 +34,20 @@ const LABEL_COLOR_CYCLE: TagColorKey[] = [
   'amber',
 ];
 
-function loadJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 export function usePriorityStore() {
-  const [tasks, setTasks] = useState<PriorityTask[]>(() => {
-    const raw = loadJson<PriorityTask[]>(TASKS_STORAGE_KEY, []);
-    return raw.map((t) => ({ ...t, labels: Array.isArray(t.labels) ? t.labels : [] }));
-  });
-
-  const [filters, setFilters] = useState<PriorityFilter[]>(() =>
-    loadJson<PriorityFilter[]>(FILTERS_STORAGE_KEY, DEFAULT_PRIORITY_FILTERS)
-  );
-
-  const [labels, setLabels] = useState<TaskLabel[]>(() =>
-    loadJson<TaskLabel[]>(LABELS_STORAGE_KEY, [])
-  );
-
-  const [categories, setCategories] = useState<UserCategory[]>(() =>
-    loadJson<UserCategory[]>(CATEGORIES_STORAGE_KEY, [])
-  );
-
-  const [notes, setNotes] = useState<QuickNote[]>(() =>
-    loadJson<QuickNote[]>(NOTES_STORAGE_KEY, [
-      {
-        id: 'welcome-note',
-        title: 'Rascunho do dia',
-        body: 'Use este espaço estilo Notion para anotar observações de OCRs, IDs de chamados ou pautas de RDM.',
-        updatedAt: new Date().toISOString(),
-      },
-    ])
-  );
+  // All user data starts empty in RAM and is hydrated exclusively from Google Drive.
+  const [tasks, setTasks] = useState<PriorityTask[]>([]);
+  const [filters, setFilters] = useState<PriorityFilter[]>([]);
+  const [labels, setLabels] = useState<TaskLabel[]>([]);
+  const [categories, setCategories] = useState<UserCategory[]>([]);
+  const [notes, setNotes] = useState<QuickNote[]>([]);
 
   const envClientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
 
-  const [settings, setSettings] = useState<AppSettings>(() => {
-    const saved = loadJson<Partial<AppSettings>>(SETTINGS_STORAGE_KEY, {});
-    return {
-      ...DEFAULT_SETTINGS,
-      googleClientId: envClientId || saved.googleClientId || '',
-    };
-  });
+  const [settings, setSettings] = useState<AppSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    googleClientId: envClientId || '',
+  }));
 
   // Keep Google account metadata in memory only (hydrated from Supabase/OAuth on login)
   const [googleAccounts, setGoogleAccounts] = useState<GoogleAccountConnection[]>([]);
@@ -98,69 +56,7 @@ export function usePriorityStore() {
     OpenFinanceConnection[]
   >([]);
 
-  const [theme, setTheme] = useState<ThemePreference>(() => {
-    try {
-      const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      return saved === 'light' || saved === 'dark' ? saved : 'system';
-    } catch {
-      return 'system';
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(tasks));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [tasks]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify(filters));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [filters]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LABELS_STORAGE_KEY, JSON.stringify(labels));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [labels]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(categories));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [categories]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [notes]);
-
-  useEffect(() => {
-    try {
-      // Never persist user API secrets (Pluggy) in localStorage;
-      // they live only in Supabase (RLS per user) and in memory while logged in.
-      localStorage.setItem(
-        SETTINGS_STORAGE_KEY,
-        JSON.stringify({ googleClientId: settings.googleClientId })
-      );
-    } catch {
-      // Ignore quota errors
-    }
-  }, [settings.googleClientId]);
-
-  // Google accounts are never persisted to localStorage (in-memory only; hydrated from Supabase/OAuth)
+  const [theme, setTheme] = useState<ThemePreference>('system');
 
   useEffect(() => {
     const applyTheme = () => {
@@ -187,12 +83,6 @@ export function usePriorityStore() {
     };
 
     applyTheme();
-    try {
-      if (theme === 'system') localStorage.removeItem(THEME_STORAGE_KEY);
-      else localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // Ignore storage restrictions
-    }
 
     if (theme !== 'system' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');

@@ -1,3 +1,4 @@
+import { memoryStore } from './memoryStore';
 import type { GoogleCalendarEventItem } from './googleCalendar';
 import { isRatioMirrorEvent } from './ratioCalendarMirror';
 import type { PriorityTask } from './priority';
@@ -30,7 +31,7 @@ const ALARM_VOLUME_KEY = 'impluvium-alarm-volume-v1';
 
 export function loadAlarmVolume(): number {
   try {
-    const raw = localStorage.getItem(ALARM_VOLUME_KEY);
+    const raw = memoryStore.getItem(ALARM_VOLUME_KEY);
     if (raw === null) return 0.85;
     const n = Number(raw);
     return Number.isFinite(n) ? Math.max(0.05, Math.min(1, n)) : 0.85;
@@ -41,7 +42,7 @@ export function loadAlarmVolume(): number {
 
 export function saveAlarmVolume(vol: number): void {
   try {
-    localStorage.setItem(ALARM_VOLUME_KEY, String(Math.max(0.05, Math.min(1, vol))));
+    memoryStore.setItem(ALARM_VOLUME_KEY, String(Math.max(0.05, Math.min(1, vol))));
   } catch {
     // Ignore storage errors
   }
@@ -63,7 +64,7 @@ export function toLocalTimeHm(d: Date): string {
 
 export function loadAlarmsFromStorage(): AlarmItem[] {
   try {
-    const raw = localStorage.getItem(ALARMS_STORAGE_KEY);
+    const raw = memoryStore.getItem(ALARMS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as AlarmItem[]) : [];
@@ -74,7 +75,7 @@ export function loadAlarmsFromStorage(): AlarmItem[] {
 
 export function saveAlarmsToStorage(alarms: AlarmItem[]): void {
   try {
-    localStorage.setItem(ALARMS_STORAGE_KEY, JSON.stringify(alarms));
+    memoryStore.setItem(ALARMS_STORAGE_KEY, JSON.stringify(alarms));
   } catch {
     // Ignore storage errors
   }

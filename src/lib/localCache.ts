@@ -236,7 +236,7 @@ export function clearUserLocalCaches(options: { preserveTheme?: boolean } = {}):
         if (!key) continue;
 
         if (PRESERVED_ON_LOGOUT_KEYS.has(key)) {
-          if (!preserveTheme && (key === 'calc-prioridade-color-scheme' || key === `${CACHE_PREFIX}theme`)) {
+          if (!preserveTheme) {
             toRemove.push(key);
           }
           continue;

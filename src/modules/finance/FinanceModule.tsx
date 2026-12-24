@@ -31,6 +31,7 @@ import {
   type PluggyTransaction,
 } from '../../lib/pluggy';
 
+import { memoryStore } from '../../lib/memoryStore';
 import type { FinanceLedgerState } from '../../lib/financeLedger';
 import type { GoalItem } from '../../lib/projectsGoals';
 import { FinanceLedgerView, type LedgerSubTab } from './FinanceLedgerView';
@@ -654,7 +655,7 @@ export function FinanceModule({
   const [ignoreInternalTransfers, setIgnoreInternalTransfers] = useState(false);
   const [ignoredTxIds, setIgnoredTxIds] = useState<string[]>(() => {
     try {
-      const raw = localStorage.getItem('impluvium-finance-ignored-tx-v1');
+      const raw = memoryStore.getItem('impluvium-finance-ignored-tx-v1');
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? (parsed as string[]) : [];
     } catch {
@@ -666,7 +667,7 @@ export function FinanceModule({
   const skipIgnoredTxEmitRef = useRef(true);
   useEffect(() => {
     try {
-      localStorage.setItem('impluvium-finance-ignored-tx-v1', JSON.stringify(ignoredTxIds));
+      memoryStore.setItem('impluvium-finance-ignored-tx-v1', JSON.stringify(ignoredTxIds));
       if (skipIgnoredTxEmitRef.current) {
         skipIgnoredTxEmitRef.current = false;
         return;
@@ -684,7 +685,7 @@ export function FinanceModule({
       const domain = (evt as CustomEvent<{ domain?: string }>).detail?.domain;
       if (domain !== 'finance.json') return;
       try {
-        const raw = localStorage.getItem('impluvium-finance-ignored-tx-v1');
+        const raw = memoryStore.getItem('impluvium-finance-ignored-tx-v1');
         const parsed = raw ? JSON.parse(raw) : [];
         if (Array.isArray(parsed)) {
           skipIgnoredTxEmitRef.current = true;

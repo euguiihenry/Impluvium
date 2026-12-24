@@ -6,7 +6,6 @@ import { isValidEnvelope, type DriveEnvelope } from './merge';
 
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
-const DEVICE_ID_KEY = 'impluvium-device-id-v1';
 
 export type CloudDomainName =
   | 'manifest.json'
@@ -63,16 +62,16 @@ export function getDataAccount(
   return accounts[0] ?? null;
 }
 
+let sessionDeviceId: string | null = null;
+
 export function getDeviceId(): string {
+  if (sessionDeviceId) return sessionDeviceId;
   try {
-    const existing = localStorage.getItem(DEVICE_ID_KEY);
-    if (existing) return existing;
-    const created = crypto.randomUUID();
-    localStorage.setItem(DEVICE_ID_KEY, created);
-    return created;
+    sessionDeviceId = crypto.randomUUID();
   } catch {
-    return 'web-ephemeral';
+    sessionDeviceId = 'web-ephemeral';
   }
+  return sessionDeviceId;
 }
 
 async function fetchWithRetry(

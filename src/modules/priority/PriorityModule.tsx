@@ -101,11 +101,17 @@ export interface PriorityModuleProps {
   onOpenLabelDialog: (editing: TaskLabel | null) => void;
   onDeleteLabel: (lbl: TaskLabel) => void;
   onSyncRatioCalendar?: () => Promise<void>;
-  prefs?: { activeNav?: ActiveNav; showMatrix?: boolean; sortPrefs?: Record<string, TaskSortMode> };
+  prefs?: {
+    activeNav?: ActiveNav;
+    showMatrix?: boolean;
+    sortPrefs?: Record<string, TaskSortMode>;
+    groupPrefs?: Record<string, TaskGroupMode>;
+  };
   onPrefsChange?: (next: {
     activeNav: ActiveNav;
     showMatrix: boolean;
     sortPrefs: Record<string, TaskSortMode>;
+    groupPrefs: Record<string, TaskGroupMode>;
   }) => void;
 }
 
@@ -129,61 +135,31 @@ export function PriorityModule({
   prefs,
   onPrefsChange,
 }: PriorityModuleProps) {
-  const [activeNav, setActiveNav] = useState<ActiveNav>(() => {
-    if (prefs?.activeNav) return prefs.activeNav;
-    try {
-      const raw = localStorage.getItem('impluvium-ratio-prefs-v1');
-      const parsed = raw ? (JSON.parse(raw) as { activeNav?: ActiveNav }) : null;
-      return parsed?.activeNav ?? { kind: 'view', id: 'pending' };
-    } catch {
-      return { kind: 'view', id: 'pending' };
-    }
-  });
+  const [activeNav, setActiveNav] = useState<ActiveNav>(
+    () => prefs?.activeNav ?? { kind: 'view', id: 'pending' }
+  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [showMatrix, setShowMatrix] = useState<boolean>(() => {
-    if (typeof prefs?.showMatrix === 'boolean') return prefs.showMatrix;
-    try {
-      const raw = localStorage.getItem('impluvium-ratio-prefs-v1');
-      const parsed = raw ? (JSON.parse(raw) as { showMatrix?: boolean }) : null;
-      return Boolean(parsed?.showMatrix);
-    } catch {
-      return false;
-    }
-  });
+  const [showMatrix, setShowMatrix] = useState<boolean>(() => Boolean(prefs?.showMatrix));
   const [searchQuery, setSearchQuery] = useState('');
   const [showFutureScheduled, setShowFutureScheduled] = useState(true);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [groupPrefs, setGroupPrefs] = useState<Record<string, TaskGroupMode>>(() => {
-    try {
-      const raw = localStorage.getItem('impluvium-ratio-prefs-v1');
-      const parsed = raw ? (JSON.parse(raw) as { groupPrefs?: Record<string, TaskGroupMode> }) : null;
-      return parsed?.groupPrefs ?? {};
-    } catch {
-      return {};
-    }
-  });
-  const [sortPrefs, setSortPrefs] = useState<Record<string, TaskSortMode>>(() => {
-    if (prefs?.sortPrefs) return prefs.sortPrefs;
-    try {
-      const raw = localStorage.getItem('impluvium-ratio-prefs-v1');
-      const parsed = raw ? (JSON.parse(raw) as { sortPrefs?: Record<string, TaskSortMode> }) : null;
-      return parsed?.sortPrefs ?? {};
-    } catch {
-      return {};
-    }
-  });
+  const [groupPrefs, setGroupPrefs] = useState<Record<string, TaskGroupMode>>(
+    () => prefs?.groupPrefs ?? {}
+  );
+  const [sortPrefs, setSortPrefs] = useState<Record<string, TaskSortMode>>(
+    () => prefs?.sortPrefs ?? {}
+  );
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        'impluvium-ratio-prefs-v1',
-        JSON.stringify({ activeNav, showMatrix, sortPrefs, groupPrefs })
-      );
-    } catch {
-      // Ignore storage errors
-    }
-    onPrefsChange?.({ activeNav, showMatrix, sortPrefs });
+    if (prefs?.activeNav) setActiveNav(prefs.activeNav);
+    if (typeof prefs?.showMatrix === 'boolean') setShowMatrix(prefs.showMatrix);
+    if (prefs?.sortPrefs) setSortPrefs(prefs.sortPrefs);
+    if (prefs?.groupPrefs) setGroupPrefs(prefs.groupPrefs);
+  }, [prefs]);
+
+  useEffect(() => {
+    onPrefsChange?.({ activeNav, showMatrix, sortPrefs, groupPrefs });
   }, [activeNav, showMatrix, sortPrefs, groupPrefs]);
 
   const activeSortKey =

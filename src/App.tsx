@@ -8,7 +8,8 @@ import {
   type DriveManifest,
 } from './lib/cloud/driveStore';
 import { mergeEntityLists, type Tombstone } from './lib/cloud/merge';
-import { clearUserLocalCaches, migrateLegacyStorage } from './lib/localCache';
+import { clearUserLocalCaches } from './lib/localCache';
+import { memoryStore } from './lib/memoryStore';
 import { useDriveDomain } from './lib/cloud/useDriveDomain';
 import { useCloudStatus } from './lib/cloud/useCloudStatus';
 import {
@@ -163,16 +164,7 @@ export default function App() {
     ensureLabelsExist,
   } = usePriorityStore();
 
-  const [activeModule, setActiveModule] = useState<ModuleId>(() => {
-    try {
-      const saved = localStorage.getItem('impluvium-active-module-v1') as ModuleId | null;
-      return saved && ['hub', 'priority', 'calendar', 'finance', 'focus', 'notes', 'clock', 'mood'].includes(saved)
-        ? saved
-        : 'hub';
-    } catch {
-      return 'hub';
-    }
-  });
+  const [activeModule, setActiveModule] = useState<ModuleId>('hub');
 
   const [alarms, setAlarms] = useState<AlarmItem[]>(() => loadAlarmsFromStorage());
   const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
@@ -258,14 +250,6 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('impluvium-active-module-v1', activeModule);
-    } catch {
-      // Ignore storage errors
-    }
-  }, [activeModule]);
-
   // Supabase Auth session (official login)
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(!supabase);
@@ -277,7 +261,9 @@ export default function App() {
   const lastAuthUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    migrateLegacyStorage();
+    // Purge any legacy Impluvium data from browser localStorage on startup;
+    // Google Drive (appDataFolder) is the sole persistent store.
+    clearUserLocalCaches({ preserveTheme: false });
     if (!supabase) return;
     void supabase.auth.getSession().then(({ data }) => {
       const uid = data.session?.user?.id ?? null;
@@ -290,7 +276,8 @@ export default function App() {
       const prevUid = lastAuthUserIdRef.current;
       // Clear local caches on session expiration or account switch
       if (prevUid && prevUid !== nextUid) {
-        clearUserLocalCaches({ preserveTheme: true });
+        clearUserLocalCaches({ preserveTheme: false });
+    memoryStore.clear();
         if (nextUid && typeof window !== 'undefined') {
           window.location.replace('/');
           return;
@@ -573,16 +560,7 @@ export default function App() {
           setOpenFinanceConnections(snap.openFinanceConnections);
         }
         if (snap.preferences) {
-          // Only use legacy Supabase theme when no local preference is saved
-          const hasLocalTheme = (() => {
-            try {
-              const saved = localStorage.getItem('calc-prioridade-color-scheme');
-              return saved === 'light' || saved === 'dark';
-            } catch {
-              return false;
-            }
-          })();
-          if (!hasLocalTheme && snap.preferences.theme) {
+          if (snap.preferences.theme) {
             setTheme(snap.preferences.theme);
           }
           setSettings((prev) => ({
@@ -739,23 +717,8 @@ export default function App() {
     return () => document.removeEventListener('keydown', onKey);
   }, [createMenuOpen, googleAccounts.length]);
 
-  const RATIO_MIRROR_PREF_KEY = 'impluvium-ratio-mirror-enabled-v1';
-  const RATIO_CALENDAR_ID_KEY = 'impluvium-ratio-calendar-id-v1';
-  const [ratioMirrorEnabled, setRatioMirrorEnabled] = useState<boolean>(() => {
-    try {
-      const raw = localStorage.getItem(RATIO_MIRROR_PREF_KEY);
-      return raw === null ? true : raw !== '0';
-    } catch {
-      return true;
-    }
-  });
-  const [ratioCalendarId, setRatioCalendarId] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(RATIO_CALENDAR_ID_KEY);
-    } catch {
-      return null;
-    }
-  });
+  const [ratioMirrorEnabled, setRatioMirrorEnabled] = useState<boolean>(true);
+  const [ratioCalendarId, setRatioCalendarId] = useState<string | null>(null);
   const [ratioCalendarLastSyncedAt, setRatioCalendarLastSyncedAt] = useState<number | null>(null);
   const [taskTombstones, setTaskTombstones] = useState<Tombstone[]>([]);
   const ratioSyncTokenRef = useRef<string | null>(null);
@@ -776,11 +739,6 @@ export default function App() {
 
   const handleToggleRatioMirror = useCallback((enabled: boolean) => {
     setRatioMirrorEnabled(enabled);
-    try {
-      localStorage.setItem(RATIO_MIRROR_PREF_KEY, enabled ? '1' : '0');
-    } catch {
-      // ignore
-    }
   }, []);
 
   const syncRatioCalendarNow = useCallback(
@@ -795,11 +753,6 @@ export default function App() {
         const calId = ensured.calendarId;
         if (calId !== ratioCalendarId) {
           setRatioCalendarId(calId);
-          try {
-            localStorage.setItem(RATIO_CALENDAR_ID_KEY, calId);
-          } catch {
-            // ignore
-          }
         }
         if (ensured.duplicateWarning && !silent) {
           showToast(ensured.duplicateWarning);
@@ -958,11 +911,6 @@ export default function App() {
       await removeRatioCalendar(account, ratioCalendarId);
       setRatioCalendarId(null);
       ratioSyncTokenRef.current = null;
-      try {
-        localStorage.removeItem(RATIO_CALENDAR_ID_KEY);
-      } catch {
-        // ignore
-      }
       setTasks((prev) =>
         prev.map((t) => ({
           ...t,
@@ -1024,82 +972,16 @@ export default function App() {
     config: loadMoodReportConfig(),
   }));
 
-  const [financeIgnoredTxIds, setFinanceIgnoredTxIds] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem('impluvium-finance-ignored-tx-v1');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? (parsed as string[]) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [gravitusUiSyncState, setGravitusUiSyncState] = useState<Record<string, unknown>>(() => {
-    try {
-      const raw = localStorage.getItem('impluvium-gravitus-ui-v1');
-      const parsed = raw ? JSON.parse(raw) : {};
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  const [cronosEntries, setCronosEntries] = useState<CronosTimeEntry[]>(() => {
-    try {
-      const raw = localStorage.getItem('impluvium-cronos-entries-v1');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? (parsed as CronosTimeEntry[]) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [cycleRetrospectives, setCycleRetrospectives] = useState<CycleRetrospectivesMap>(() => {
-    try {
-      const raw = localStorage.getItem('impluvium-cycles-v1');
-      const parsed = raw ? JSON.parse(raw) : {};
-      return parsed && typeof parsed === 'object' ? (parsed as CycleRetrospectivesMap) : {};
-    } catch {
-      return {};
-    }
-  });
-  const [projectsGoals, setProjectsGoals] = useState<ProjectsGoalsState>(() => {
-    try {
-      const raw = localStorage.getItem('impluvium-projects-goals-v1');
-      const parsed = raw ? JSON.parse(raw) : null;
-      return parsed && typeof parsed === 'object'
-        ? (parsed as ProjectsGoalsState)
-        : EMPTY_PROJECTS_GOALS_STATE;
-    } catch {
-      return EMPTY_PROJECTS_GOALS_STATE;
-    }
-  });
-  const [financeLedger, setFinanceLedger] = useState<FinanceLedgerState>(() => {
-    try {
-      const raw = localStorage.getItem('impluvium-finance-ledger-v1');
-      const parsed = raw ? JSON.parse(raw) : null;
-      return parsed && typeof parsed === 'object'
-        ? (parsed as FinanceLedgerState)
-        : EMPTY_FINANCE_LEDGER_STATE;
-    } catch {
-      return EMPTY_FINANCE_LEDGER_STATE;
-    }
-  });
+  const [financeIgnoredTxIds, setFinanceIgnoredTxIds] = useState<string[]>([]);
+  const [gravitusUiSyncState, setGravitusUiSyncState] = useState<Record<string, unknown>>({});
+  const [cronosEntries, setCronosEntries] = useState<CronosTimeEntry[]>([]);
+  const [cycleRetrospectives, setCycleRetrospectives] = useState<CycleRetrospectivesMap>({});
+  const [projectsGoals, setProjectsGoals] = useState<ProjectsGoalsState>(EMPTY_PROJECTS_GOALS_STATE);
+  const [financeLedger, setFinanceLedger] = useState<FinanceLedgerState>(EMPTY_FINANCE_LEDGER_STATE);
   const [activeCronosSync, setActiveCronosSync] = useState<{
     session: ActiveCronosSession | null;
     updatedAt: number;
-  }>(() => {
-    try {
-      const raw = localStorage.getItem('impluvium-cronos-active-v1');
-      if (!raw) return { session: null, updatedAt: 0 };
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && 'session' in parsed && 'updatedAt' in parsed) {
-        return parsed as { session: ActiveCronosSession | null; updatedAt: number };
-      }
-      return { session: parsed as ActiveCronosSession, updatedAt: Date.now() };
-    } catch {
-      return { session: null, updatedAt: 0 };
-    }
-  });
+  }>({ session: null, updatedAt: 0 });
   const activeCronosSession = activeCronosSync.session;
   const setActiveCronosSession = (
     next:
@@ -1114,46 +996,6 @@ export default function App() {
   };
 
   useEffect(() => {
-    try {
-      localStorage.setItem('impluvium-cronos-entries-v1', JSON.stringify(cronosEntries));
-    } catch {
-      // ignore quota
-    }
-  }, [cronosEntries]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('impluvium-cycles-v1', JSON.stringify(cycleRetrospectives));
-    } catch {
-      // ignore quota
-    }
-  }, [cycleRetrospectives]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('impluvium-projects-goals-v1', JSON.stringify(projectsGoals));
-    } catch {
-      // ignore quota
-    }
-  }, [projectsGoals]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('impluvium-finance-ledger-v1', JSON.stringify(financeLedger));
-    } catch {
-      // ignore quota
-    }
-  }, [financeLedger]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('impluvium-cronos-active-v1', JSON.stringify(activeCronosSync));
-    } catch {
-      // ignore quota
-    }
-  }, [activeCronosSync]);
-
-  useEffect(() => {
     const onLocalChanged = (evt: Event) => {
       const domain = (evt as CustomEvent<{ domain?: string }>).detail?.domain;
       if (domain === 'mood.json') {
@@ -1163,7 +1005,7 @@ export default function App() {
         });
       } else if (domain === 'finance.json') {
         try {
-          const raw = localStorage.getItem('impluvium-finance-ignored-tx-v1');
+          const raw = memoryStore.getItem('impluvium-finance-ignored-tx-v1');
           const parsed = raw ? JSON.parse(raw) : [];
           if (Array.isArray(parsed)) setFinanceIgnoredTxIds(parsed as string[]);
         } catch {
@@ -1171,7 +1013,7 @@ export default function App() {
         }
       } else if (domain === 'gravitus-ui.json') {
         try {
-          const raw = localStorage.getItem('impluvium-gravitus-ui-v1');
+          const raw = memoryStore.getItem('impluvium-gravitus-ui-v1');
           const parsed = raw ? JSON.parse(raw) : {};
           if (parsed && typeof parsed === 'object') {
             setGravitusUiSyncState(parsed as Record<string, unknown>);
@@ -1300,15 +1142,7 @@ export default function App() {
     };
   });
 
-  const [gravitusMode, setGravitusMode] = useState<'auto' | 'notify' | 'off'>(() => {
-    try {
-      const raw = localStorage.getItem('impluvium-gravitus-mode-v1');
-      if (raw === 'notify' || raw === 'off') return raw;
-      return 'auto';
-    } catch {
-      return 'auto';
-    }
-  });
+  const [gravitusMode, setGravitusMode] = useState<'auto' | 'notify' | 'off'>('auto');
   const [focusNoteId, setFocusNoteId] = useState<string | null>(null);
   const handleCreateQuickNoteFromShell = () => {
     setQuickNoteOpen(true);
@@ -1322,7 +1156,7 @@ export default function App() {
     ]);
     try {
       const storageKey = 'impluvium-gravitus-ui-v1';
-      const raw = localStorage.getItem(storageKey);
+      const raw = memoryStore.getItem(storageKey);
       const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
       const metaByNote =
         parsed.metaByNote && typeof parsed.metaByNote === 'object'
@@ -1337,7 +1171,7 @@ export default function App() {
         lastUsedAt: now,
         accessScore: 0.5,
       };
-      localStorage.setItem(
+      memoryStore.setItem(
         storageKey,
         JSON.stringify({
           ...parsed,
@@ -1378,7 +1212,7 @@ export default function App() {
     state: gravitusUiSyncState,
     setState: (next) => {
       try {
-        localStorage.setItem('impluvium-gravitus-ui-v1', JSON.stringify(next));
+        memoryStore.setItem('impluvium-gravitus-ui-v1', JSON.stringify(next));
       } catch {
         // ignore quota
       }
@@ -1574,22 +1408,7 @@ export default function App() {
     merge: (local, remote) => mergeEntityLists(local, remote).items,
   });
 
-  const [ratioDeletedIds, setRatioDeletedIds] = useState<Record<string, number>>(() => {
-    try {
-      const raw = localStorage.getItem('impluvium-ratio-deleted-ids-v1');
-      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('impluvium-ratio-deleted-ids-v1', JSON.stringify(ratioDeletedIds));
-    } catch {
-      // ignore
-    }
-  }, [ratioDeletedIds]);
+  const [ratioDeletedIds, setRatioDeletedIds] = useState<Record<string, number>>({});
 
   useDriveDomain({
     domain: 'ratio.json',
@@ -1651,7 +1470,7 @@ export default function App() {
       setOpenFinanceConnections(next.connections);
       if (Array.isArray(next.ignoredTxIds)) {
         try {
-          localStorage.setItem(
+          memoryStore.setItem(
             'impluvium-finance-ignored-tx-v1',
             JSON.stringify(next.ignoredTxIds)
           );
@@ -1688,14 +1507,11 @@ export default function App() {
     }),
   });
 
+  const themeUpdatedAtRef = useRef<number>(0);
   const handleChangeTheme = useCallback(
     (next: 'system' | 'light' | 'dark') => {
       setTheme(next);
-      try {
-        localStorage.setItem('impluvium-theme-updated-at-v1', String(Date.now()));
-      } catch {
-        // ignore
-      }
+      themeUpdatedAtRef.current = Date.now();
     },
     [setTheme],
   );
@@ -1718,23 +1534,13 @@ export default function App() {
       if (next.settings) setSettings(next.settings);
       if (next.gravitusMode === 'auto' || next.gravitusMode === 'notify' || next.gravitusMode === 'off') {
         setGravitusMode(next.gravitusMode);
-        try {
-          localStorage.setItem('impluvium-gravitus-mode-v1', next.gravitusMode);
-        } catch {
-          // ignore
-        }
       }
       if (typeof next.ratioMirrorEnabled === 'boolean') {
         setRatioMirrorEnabled(next.ratioMirrorEnabled);
       }
     },
     merge: (local, remote, remoteUpdatedAt) => {
-      let localThemeUpdatedAt = 0;
-      try {
-        localThemeUpdatedAt = Number(localStorage.getItem('impluvium-theme-updated-at-v1') || 0);
-      } catch {
-        localThemeUpdatedAt = 0;
-      }
+      const localThemeUpdatedAt = themeUpdatedAtRef.current;
       const winnerTheme =
         remoteUpdatedAt > localThemeUpdatedAt ? (remote.theme ?? local.theme) : local.theme;
       return {
@@ -1966,7 +1772,8 @@ export default function App() {
     }
     cloudLoadedUserRef.current = null;
     await signOutSupabase();
-    clearUserLocalCaches({ preserveTheme: true });
+    clearUserLocalCaches({ preserveTheme: false });
+    memoryStore.clear();
     lastAuthUserIdRef.current = null;
     setSession(null);
     setTasks([]);
@@ -2518,11 +2325,6 @@ export default function App() {
             ratioCalendarId={ratioCalendarId}
             onUpdateRatioCalendarId={(calId) => {
               setRatioCalendarId(calId);
-              try {
-                localStorage.setItem(RATIO_CALENDAR_ID_KEY, calId);
-              } catch {
-                // ignore
-              }
             }}
             onEditTask={(t) => setEditingTask(t)}
             onShowToast={showToast}
@@ -2715,11 +2517,6 @@ export default function App() {
         gravitusMode={gravitusMode}
         onChangeGravitusMode={(next) => {
           setGravitusMode(next);
-          try {
-            localStorage.setItem('impluvium-gravitus-mode-v1', next);
-          } catch {
-            // ignore
-          }
         }}
         gravitusStats={{
           noteCount: notes.length,

@@ -42,6 +42,7 @@ import {
 } from '../../lib/gravitus/flashcards';
 import { GravitusPreview } from './GravitusPreview';
 import { GravitusSidebar } from './GravitusSidebar';
+import { memoryStore } from '../../lib/memoryStore';
 import { ReorgLogDrawer } from './ReorgLogDrawer';
 import { cn } from '../../lib/utils';
 
@@ -73,7 +74,7 @@ interface PersistedMeta {
 
 function loadMeta(initialNotes: QuickNote[]): PersistedMeta {
   try {
-    const raw = localStorage.getItem(GRAVITUS_LOCAL_KEY);
+    const raw = memoryStore.getItem(GRAVITUS_LOCAL_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as PersistedMeta;
       if (Array.isArray(parsed.systems) && parsed.metaByNote) {
@@ -135,7 +136,7 @@ export function GravitusModule({
       return;
     }
     try {
-      localStorage.setItem(GRAVITUS_LOCAL_KEY, JSON.stringify(meta));
+      memoryStore.setItem(GRAVITUS_LOCAL_KEY, JSON.stringify(meta));
     } catch {
       // ignore quota
     }
@@ -155,7 +156,7 @@ export function GravitusModule({
       const domain = (evt as CustomEvent<{ domain?: string }>).detail?.domain;
       if (domain !== 'gravitus-ui.json') return;
       try {
-        const raw = localStorage.getItem(GRAVITUS_LOCAL_KEY);
+        const raw = memoryStore.getItem(GRAVITUS_LOCAL_KEY);
         if (!raw) return;
         const parsed = JSON.parse(raw) as PersistedMeta;
         if (Array.isArray(parsed.systems) && parsed.metaByNote) {

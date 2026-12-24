@@ -28,8 +28,6 @@ interface GravitusGraphViewProps {
   onOpenNote: (id: string) => void;
 }
 
-const GALAXY_CACHE_KEY = 'impluvium-gravitus-galaxy-cache-v1';
-
 function readCssToken(name: string, fallback: string): string {
   if (typeof window === 'undefined') return fallback;
   const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -85,14 +83,6 @@ export function GravitusGraphView({
   const lastFrameMsRef = useRef<number | null>(null);
   const pinchDistRef = useRef<number | null>(null);
   const cacheRef = useRef<GalaxyLayoutCache | null>(null);
-  if (!cacheRef.current) {
-    try {
-      const raw = localStorage.getItem(GALAXY_CACHE_KEY);
-      if (raw) cacheRef.current = JSON.parse(raw) as GalaxyLayoutCache;
-    } catch {
-      cacheRef.current = null;
-    }
-  }
 
   const prefersReducedMotion =
     typeof window !== 'undefined' &&
@@ -105,11 +95,6 @@ export function GravitusGraphView({
       cache: cacheRef.current,
     });
     cacheRef.current = res.cache;
-    try {
-      localStorage.setItem(GALAXY_CACHE_KEY, JSON.stringify(res.cache));
-    } catch {
-      // ignore
-    }
     return res;
   }, [systems, affinities]);
 

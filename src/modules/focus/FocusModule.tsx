@@ -37,30 +37,13 @@ export function FocusModule({
     if (prefs?.selectedTaskId && pending.some((t) => t.id === prefs.selectedTaskId)) {
       return prefs.selectedTaskId;
     }
-    try {
-      const raw = localStorage.getItem('impluvium-focus-prefs-v1');
-      const parsed = raw ? (JSON.parse(raw) as { selectedTaskId?: string }) : null;
-      if (parsed?.selectedTaskId && pending.some((t) => t.id === parsed.selectedTaskId)) {
-        return parsed.selectedTaskId;
-      }
-    } catch {
-      // Ignore storage errors
-    }
     return pending[0]?.id || '';
   });
   const [presetMinutes, setPresetMinutes] = useState<number>(() => {
     if (prefs?.presetMinutes && [5, 25, 50].includes(prefs.presetMinutes)) {
       return prefs.presetMinutes;
     }
-    try {
-      const raw = localStorage.getItem('impluvium-focus-prefs-v1');
-      const parsed = raw ? (JSON.parse(raw) as { presetMinutes?: number }) : null;
-      return parsed?.presetMinutes && [5, 25, 50].includes(parsed.presetMinutes)
-        ? parsed.presetMinutes
-        : 25;
-    } catch {
-      return 25;
-    }
+    return 25;
   });
   const [secondsLeft, setSecondsLeft] = useState(() => presetMinutes * 60);
   const [running, setRunning] = useState(false);
@@ -75,14 +58,6 @@ export function FocusModule({
   }, [prefs?.selectedTaskId, prefs?.presetMinutes]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        'impluvium-focus-prefs-v1',
-        JSON.stringify({ selectedTaskId, presetMinutes })
-      );
-    } catch {
-      // Ignore storage errors
-    }
     onPrefsChange?.({ selectedTaskId, presetMinutes });
   }, [selectedTaskId, presetMinutes]);
 
