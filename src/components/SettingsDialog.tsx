@@ -35,6 +35,7 @@ import { useCloudStatus } from '../lib/cloud/useCloudStatus';
 import type { CloudDomainName } from '../lib/cloud/driveStore';
 import { ConfirmDialog } from './dialogs/ConfirmDialog';
 import { FormSection } from './dialogs/FormSection';
+import { McpAccessSection } from './McpAccessSection';
 import { ResponsiveModal } from './dialogs/ResponsiveModal';
 import { cn } from '../lib/utils';
 
@@ -791,6 +792,7 @@ export function SettingsDialog({
             )}
 
             {activeSection === 'nuvem' && (
+              <div className="space-y-5">
               <FormSection title="Dados e Sincronização (Google Drive appDataFolder)">
                 <div className="space-y-4 rounded-xl bg-surface-secondary p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -945,6 +947,8 @@ export function SettingsDialog({
                   </p>
                 </div>
               </FormSection>
+              <McpAccessSection />
+              </div>
             )}
 
             {activeSection === 'sobre' && (

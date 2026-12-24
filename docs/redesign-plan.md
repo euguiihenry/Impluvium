@@ -669,3 +669,18 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 - **Fase 5 (Limpeza de CSS legado com prova — Regra 8):**
   - [app.css](file:///g:/Dev/impluvium/src/styles/app.css): removidos **184 blocos CSS mortos (`131` classes únicas com zero referências em `src/` e `index.html`)**, incluindo `.notes-*`, `.hub-module-*`, `.hub-stat-*`, `.composer-*`, `.create-choice-*`, `.dialog-*`, `.task-detail-comment-*`, `.task-detail-side-*`, `.mood-history-*`, `.cal-avatar*`, `.finance-account-*` etc.
   - Tamanho de `app.css` caiu de `134,8 KB` para `109,3 KB` (`-25,5 KB`), e `dist/assets/index-*.css` caiu de `633,46 kB` (`69,42 kB` gzip) para `611,86 kB` (`66,35 kB` gzip).
+
+---
+
+## 27. Servidor MCP Próprio do Impluvium (`/api/mcp`) (2026-12-24)
+
+### O que foi feito
+- **Supabase (`ghbwwauazfdywgtdvfth`):** aplicada migração `create_mcp_tokens` criando `public.mcp_tokens` (RLS por `user_id` + `is_current_user_beta_allowed()`) e RPC `SECURITY DEFINER` `public.resolve_mcp_token(p_token_hash text)` (valida hash SHA-256, atualiza `last_used_at` e retorna `encrypted_refresh_token` sem necessidade de `SUPABASE_SERVICE_ROLE_KEY`).
+- **Backend Vercel (`api/`):**
+  - [_mcpDrive.ts](file:///g:/Dev/impluvium/api/_mcpDrive.ts): cliente Google Drive `appDataFolder` + adaptador em memória `createMemoryMcpDriveClient` (DIP).
+  - [_mcpTools.ts](file:///g:/Dev/impluvium/api/_mcpTools.ts): 13 tools MCP (7 leitura: `list_tasks`, `list_notes`, `read_note`, `get_projects_and_goals`, `get_cycle_summary`, `get_cronos_summary`, `get_finance_summary`; 6 escrita com enforcement de escopo `read_write`: `create_task`, `update_task`, `complete_task`, `toggle_subtask`, `create_note`, `append_to_note`).
+  - [mcp.ts](file:///g:/Dev/impluvium/api/mcp.ts): handler Streamable HTTP stateless (`@modelcontextprotocol/sdk`), autenticado via `Authorization: Bearer imp_mcp_...` + `decryptSecret` ([api/_crypto.ts](file:///g:/Dev/impluvium/api/_crypto.ts)).
+- **Frontend:**
+  - [mcpTokens.ts](file:///g:/Dev/impluvium/src/lib/mcpTokens.ts): geração local via Web Crypto + persistência apenas do hash SHA-256 no Supabase.
+  - [McpAccessSection.tsx](file:///g:/Dev/impluvium/src/components/McpAccessSection.tsx) integrado em [SettingsDialog.tsx](file:///g:/Dev/impluvium/src/components/SettingsDialog.tsx) (aba **Sincronização**): gera token exibido uma única vez, copia snippet JSON pronto para o cliente MCP e revoga tokens ativos.
+- **Testes:** [mcpTools.test.ts](file:///g:/Dev/impluvium/tests/mcpTools.test.ts) cobrindo todas as 13 tools e bloqueio de escrita em escopo `read`.
