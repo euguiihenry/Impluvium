@@ -61,6 +61,14 @@ function formatFilterPriorityFlag(flt: PriorityFilter): string | null {
   return parts.length > 0 ? parts.join(' • ') : null;
 }
 
+type TaskGroupMode = 'none' | 'priority' | 'category';
+
+const TASK_GROUP_OPTIONS: { value: TaskGroupMode; label: string }[] = [
+  { value: 'none', label: 'Sem grupo' },
+  { value: 'priority', label: 'Prioridade' },
+  { value: 'category', label: 'Categoria' },
+];
+
 export type ActiveNav =
   | { kind: 'view'; id: 'pending' | 'scheduled' | 'done' | 'all' }
   | { kind: 'category'; categoryId: string }
@@ -144,6 +152,16 @@ export function PriorityModule({
   });
   const [searchQuery, setSearchQuery] = useState('');
   const [showFutureScheduled, setShowFutureScheduled] = useState(true);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [groupPrefs, setGroupPrefs] = useState<Record<string, TaskGroupMode>>(() => {
+    try {
+      const raw = localStorage.getItem('impluvium-ratio-prefs-v1');
+      const parsed = raw ? (JSON.parse(raw) as { groupPrefs?: Record<string, TaskGroupMode> }) : null;
+      return parsed?.groupPrefs ?? {};
+    } catch {
+      return {};
+    }
+  });
   const [sortPrefs, setSortPrefs] = useState<Record<string, TaskSortMode>>(() => {
     if (prefs?.sortPrefs) return prefs.sortPrefs;
     try {
@@ -159,13 +177,13 @@ export function PriorityModule({
     try {
       localStorage.setItem(
         'impluvium-ratio-prefs-v1',
-        JSON.stringify({ activeNav, showMatrix, sortPrefs })
+        JSON.stringify({ activeNav, showMatrix, sortPrefs, groupPrefs })
       );
     } catch {
       // Ignore storage errors
     }
     onPrefsChange?.({ activeNav, showMatrix, sortPrefs });
-  }, [activeNav, showMatrix, sortPrefs]);
+  }, [activeNav, showMatrix, sortPrefs, groupPrefs]);
 
   const activeSortKey =
     activeNav.kind === 'view'
@@ -181,6 +199,8 @@ export function PriorityModule({
     (activeNav.kind === 'view' && activeNav.id === 'scheduled'
       ? 'date_asc'
       : 'priority_desc');
+
+  const activeGroupMode: TaskGroupMode = groupPrefs[activeSortKey] ?? 'none';
 
   const labelColorMap = useMemo(() => {
     const map = new Map<string, TagColorKey>();
@@ -590,6 +610,29 @@ export function PriorityModule({
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <label
+                  htmlFor="ratio-group-select"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-muted)', fontSize: '0.78rem' }}
+                >
+                  <Layers size={13} />
+                  <select
+                    id="ratio-group-select"
+                    aria-label="Agrupar tarefas"
+                    className="select-input"
+                    style={{ height: '28px', minHeight: '28px', padding: '0 0.5rem', fontSize: '0.78rem', width: 'auto' }}
+                    value={activeGroupMode}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as TaskGroupMode;
+                      setGroupPrefs((prev) => ({ ...prev, [activeSortKey]: nextMode }));
+                    }}
+                  >
+                    {TASK_GROUP_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label
                   htmlFor="ratio-sort-select"
                   style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-muted)', fontSize: '0.78rem' }}
                 >
@@ -637,6 +680,232 @@ export function PriorityModule({
                   <Plus size={14} /> Adicionar tarefa
                 </button>
               </div>
+            ) : activeGroupMode !== 'none' ? (
+              (() => {
+                const nowDate = new Date();
+                const currentTodayYmd = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+
+                const groupMap = new Map<string, { key: string; label: string; sortOrder: number; tierClass?: string; tasks: PriorityTask[] }>();
+
+                for (const t of filteredTasks) {
+                  if (activeGroupMode === 'priority') {
+                    const calc = calculateTaskPriority(t, categories);
+                    const key = calc.score !== null ? `p-${calc.score}` : 'p-fixed';
+                    const label = calc.score !== null ? `Prioridade P${calc.score}` : 'Horário Fixo / Agendada';
+                    const sortOrder = calc.score !== null ? -calc.score : 1;
+                    const tierClass = getTierClass(calc.score);
+                    if (!groupMap.has(key)) {
+                      groupMap.set(key, { key, label, sortOrder, tierClass, tasks: [] });
+                    }
+                    groupMap.get(key)!.tasks.push(t);
+                  } else {
+                    const resolved = resolveTaskCategoryDisplay(t, categories);
+                    const key = `cat-${resolved.categoryId || resolved.categoryName}`;
+                    const label = resolved.categoryName || 'Sem categoria';
+                    if (!groupMap.has(key)) {
+                      groupMap.set(key, { key, label, sortOrder: 0, tasks: [] });
+                    }
+                    groupMap.get(key)!.tasks.push(t);
+                  }
+                }
+
+                const groups = Array.from(groupMap.values()).sort((a, b) =>
+                  activeGroupMode === 'priority'
+                    ? a.sortOrder - b.sortOrder
+                    : a.label.localeCompare(b.label, 'pt-BR')
+                );
+
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+                    {groups.map((grp) => {
+                      const isCollapsed = Boolean(collapsedGroups[grp.key]);
+                      return (
+                        <div key={grp.key}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedGroups((prev) => ({
+                                ...prev,
+                                [grp.key]: !prev[grp.key],
+                              }))
+                            }
+                            aria-expanded={!isCollapsed}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.4rem',
+                              width: '100%',
+                              padding: '0 0 0.4rem',
+                              border: 0,
+                              borderBottom: '1px solid var(--border-subtle)',
+                              marginBlockEnd: '0.35rem',
+                              background: 'transparent',
+                              color: 'var(--text-primary)',
+                              fontSize: '0.84rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            {isCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                            {grp.tierClass && (
+                              <span
+                                className={`priority-pill ${grp.tierClass}`}
+                                style={{ fontSize: '0.68rem', padding: '0.02rem 0.36rem' }}
+                              >
+                                {grp.key === 'p-fixed' ? 'AGEND' : grp.key.replace('p-', 'P')}
+                              </span>
+                            )}
+                            <span>{grp.label}</span>
+                            <span style={{ fontWeight: 400, fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                              ({grp.tasks.length})
+                            </span>
+                          </button>
+                          {!isCollapsed && (
+                            <ul className="task-list">
+                              {grp.tasks.map((task) => {
+                                const calc = calculateTaskPriority(task, categories);
+                                const resolved = resolveTaskCategoryDisplay(task, categories);
+                                const tierClass = getTierClass(calc.score);
+
+                                let schedDateLabel = '';
+                                let schedTimeLabel = '';
+                                let schedDatePart = '';
+                                const normalizedSched = toLocalScheduleString(task.scheduledAt);
+                                if (normalizedSched) {
+                                  if (normalizedSched.includes('T')) {
+                                    const [datePart, timePart] = normalizedSched.split('T');
+                                    schedDatePart = datePart;
+                                    const [y, m, day] = datePart.split('-').map(Number);
+                                    const d = new Date(y, (m || 1) - 1, day || 1);
+                                    schedDateLabel = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                                    schedTimeLabel = timePart.slice(0, 5);
+                                  } else {
+                                    schedDatePart = normalizedSched;
+                                    const [y, m, day] = normalizedSched.split('-').map(Number);
+                                    const d = new Date(y, (m || 1) - 1, day || 1);
+                                    schedDateLabel = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                                  }
+                                }
+                                const schedColor = !schedDatePart
+                                  ? '#4ade80'
+                                  : schedDatePart < currentTodayYmd
+                                    ? '#f87171'
+                                    : schedDatePart === currentTodayYmd
+                                      ? '#4ade80'
+                                      : '#a78bfa';
+                                const durationLabel =
+                                  task.durationMinutes && task.durationMinutes > 0
+                                    ? task.durationMinutes < 60
+                                      ? `${task.durationMinutes}min`
+                                      : `${Math.floor(task.durationMinutes / 60)}h${task.durationMinutes % 60 > 0 ? String(task.durationMinutes % 60).padStart(2, '0') : ''}`
+                                    : '';
+
+                                return (
+                                  <li
+                                    key={task.id}
+                                    className={`task-row ${task.completed ? 'is-completed' : ''}`}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="todoist-check"
+                                      aria-pressed={task.completed}
+                                      aria-label={task.completed ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
+                                      onClick={() => onToggleComplete(task)}
+                                    >
+                                      {task.completed && <Check size={12} strokeWidth={3} />}
+                                    </button>
+
+                                    <div
+                                      className="task-body"
+                                      style={{ cursor: 'pointer' }}
+                                      onClick={() => onSelectTask(task)}
+                                    >
+                                      <div className="task-headline">
+                                        <span className="task-title-text">{task.title}</span>
+                                        {task.code && <span className="code-pill">{task.code}</span>}
+                                      </div>
+
+                                      <div className="task-meta-line">
+                                        <span
+                                          className={`priority-pill ${tierClass}`}
+                                          style={{ fontSize: '0.68rem', padding: '0.02rem 0.36rem' }}
+                                        >
+                                          {calc.score !== null ? `P${calc.score}` : 'AGEND'}
+                                        </span>
+                                        <span>{resolved.categoryName}</span>
+
+                                        {schedDateLabel && (
+                                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.22rem', color: schedColor }}>
+                                            <Calendar size={11} />
+                                            {schedDateLabel}
+                                          </span>
+                                        )}
+                                        {schedTimeLabel && (
+                                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.22rem', color: schedColor }}>
+                                            <Clock size={11} />
+                                            {schedTimeLabel}
+                                          </span>
+                                        )}
+                                        {durationLabel && (
+                                          <span style={{ color: 'var(--text-muted)' }}>
+                                            {durationLabel}
+                                          </span>
+                                        )}
+                                        {task.isRecurring && (
+                                          <span
+                                            title={task.dueString || 'Tarefa recorrente'}
+                                            style={{ display: 'inline-flex', alignItems: 'center', color: schedColor }}
+                                          >
+                                            <Repeat size={11} />
+                                          </span>
+                                        )}
+
+                                        {(task.labels ?? []).map((lblName) => {
+                                          const cKey = labelColorMap.get(lblName.toLowerCase()) ?? 'gray';
+                                          return (
+                                            <button
+                                              key={lblName}
+                                              type="button"
+                                              className="label-chip"
+                                              title={`Filtrar por ${lblName}`}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                selectNav({ kind: 'label', labelName: lblName });
+                                              }}
+                                            >
+                                              <span
+                                                className="color-dot"
+                                                style={{ backgroundColor: TAG_COLORS[cKey].dot }}
+                                              />
+                                              {lblName}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+
+                                    <div className="task-row-actions">
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm"
+                                        onClick={() => onDeleteTask(task.id)}
+                                        aria-label={`Remover ${task.title}`}
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()
             ) : activeNav.kind === 'view' && activeNav.id === 'scheduled' ? (
               (() => {
                 const nowDate = new Date();
