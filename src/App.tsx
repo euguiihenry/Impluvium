@@ -72,6 +72,7 @@ import {
   loadFromDriveAppData,
 } from './lib/googleDriveAppData';
 import { usePriorityStore } from './hooks/usePriorityStore';
+import { useRatioHandlers } from './hooks/useRatioHandlers';
 import { type ModuleId } from './modules/registry';
 import { HubDashboard } from './modules/hub/HubDashboard';
 const PriorityModule = lazy(() =>
@@ -1689,112 +1690,39 @@ export default function App() {
     })();
   }, [driveMigrationReady, dataAccount, setTasks]);
 
-  const handleCreateTask = (newTask: PriorityTask, newLabelNames: string[]) => {
-    ensureLabelsExist(newLabelNames);
-    const stamped: PriorityTask = {
-      ...newTask,
-      updatedAt: Date.now(),
-    };
-    setTasks((prev) => [stamped, ...prev]);
-    showToast('Tarefa salva no Drive!');
-  };
-
-  const handleToggleComplete = (task: PriorityTask) => {
-    const nextCompleted = !task.completed;
-    const nowIso = new Date().toISOString();
-    setTasks((prev) =>
-      prev.map((t) =>
-        t.id === task.id
-          ? {
-              ...t,
-              completed: nextCompleted,
-              completedAt: nextCompleted ? nowIso : undefined,
-              updatedAt: Date.now(),
-            }
-          : t,
-      ),
-    );
-    showToast(nextCompleted ? 'Tarefa concluída!' : 'Tarefa reaberta!');
-  };
-
-  const handleDeleteTask = (id: string) => {
-    setTasks((prev) => prev.filter((t) => t.id !== id));
-    setTaskTombstones((prev) => [...prev, { id, deletedAt: Date.now() }]);
-    showToast('Tarefa removida.');
-  };
-
-  const handleSaveTaskDetails = async (updated: PriorityTask) => {
-    const stamped: PriorityTask = {
-      ...updated,
-      updatedAt: Date.now(),
-    };
-    const nextTasks = tasksRef.current.map((t) => (t.id === updated.id ? stamped : t));
-    setTasks(nextTasks);
-    if (dataAccount && driveMigrationReady) {
-      const ok = await tasksDrive.flushNow({ items: nextTasks, tombstones: taskTombstones });
-      if (ok) {
-        showToast('Alterações salvas no Drive!');
-      } else {
-        showToast('Erro ao salvar no Google Drive. Tente novamente.', true);
-      }
-      return;
-    }
-    showToast('Alterações salvas!');
-  };
-
-  const handleSaveFilter = (saved: PriorityFilter) => {
-    setFilters((prev) => {
-      const exists = prev.some((f) => f.id === saved.id);
-      return exists ? prev.map((f) => (f.id === saved.id ? saved : f)) : [...prev, saved];
-    });
-    showToast(`Filtro "${saved.name}" salvo!`);
-  };
-
-  const handleDeleteFilter = (filterId: string) => {
-    setFilters((prev) => prev.filter((f) => f.id !== filterId));
-  };
-
-  const handleSaveCategory = (saved: UserCategory) => {
-    setCategories((prev) => {
-      const exists = prev.some((c) => c.id === saved.id);
-      return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [...prev, saved];
-    });
-    showToast(`Categoria "${saved.name}" salva!`);
-  };
-
-  const handleDeleteCategory = (categoryId: string) => {
-    setRatioDeletedIds((prev) => ({ ...prev, [categoryId]: Date.now() }));
-    setCategories((prev) => prev.filter((c) => c.id !== categoryId));
-  };
-
-  const handleSaveLabel = (saved: TaskLabel) => {
-    const previousName = editingLabel?.name;
-    const isExisting = labels.some((l) => l.id === saved.id);
-    setLabels((prev) =>
-      isExisting ? prev.map((l) => (l.id === saved.id ? saved : l)) : [...prev, saved]
-    );
-    if (previousName && previousName !== saved.name) {
-      setTasks((prev) =>
-        prev.map((t) => ({
-          ...t,
-          labels: (t.labels ?? []).map((n) => (n === previousName ? saved.name : n)),
-        }))
-      );
-    }
-    showToast(`Etiqueta "@${saved.name}" salva!`);
-  };
-
-  const handleDeleteLabel = (lbl: TaskLabel) => {
-    setRatioDeletedIds((prev) => ({ ...prev, [lbl.id]: Date.now() }));
-    setLabels((prev) => prev.filter((l) => l.id !== lbl.id));
-    setTasks((prev) =>
-      prev.map((t) => ({
-        ...t,
-        labels: (t.labels ?? []).filter((n) => n.toLowerCase() !== lbl.name.toLowerCase()),
-      }))
-    );
-    showToast(`Etiqueta "@${lbl.name}" removida.`);
-  };
+  const {
+    handleCreateTask,
+    handleToggleComplete,
+    handleDeleteTask,
+    handleClearCompleted,
+    handleSaveTaskDetails,
+    handleSaveFilter,
+    handleDeleteFilter,
+    handleSaveCategory,
+    handleDeleteCategory,
+    handleSaveLabel,
+    handleDeleteLabel,
+  } = useRatioHandlers({
+    tasksRef,
+    taskTombstones,
+    filters,
+    categories,
+    labels,
+    ratioDeletedIds,
+    editingLabel,
+    setTasks,
+    setTaskTombstones,
+    setFilters,
+    setCategories,
+    setLabels,
+    setRatioDeletedIds,
+    ensureLabelsExist,
+    flushTasksToDrive:
+      dataAccount && driveMigrationReady
+        ? (payload) => tasksDrive.flushNow(payload)
+        : undefined,
+    showToast,
+  });
 
   const handleLogoff = async () => {
     // Flush cloud sync before signing out so added Google accounts & settings are preserved
@@ -2300,7 +2228,7 @@ export default function App() {
             onSelectTask={(task) => setEditingTask(task)}
             onToggleComplete={handleToggleComplete}
             onDeleteTask={handleDeleteTask}
-            onClearCompleted={() => setTasks((prev) => prev.filter((t) => !t.completed))}
+            onClearCompleted={handleClearCompleted}
             onOpenCategoryDialog={(editing) => {
               setEditingCategory(editing);
               setCategoryDialogOpen(true);

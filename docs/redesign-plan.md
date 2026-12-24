@@ -642,3 +642,14 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 - [ ] Logar na conta A, aguardar sync e confirmar em DevTools → Application → IndexedDB → `impluvium-offline-cache-v1` → `domains` que as chaves seguem `${accountId}::${domain}` com `dirty: false`.
 - [ ] Simular modo Offline no DevTools, editar uma tarefa, recarregar a página (deve manter a edição com `dirty: true`), voltar para Online e confirmar sync automático (`dirty: false`).
 - [ ] Sair da conta A e confirmar que `impluvium-offline-cache-v1` foi limpo antes de entrar na conta B.
+
+---
+
+## 25. Engenharia de Software — Fase 3: Clean Architecture, SoC, SOLID e UDF no domínio Ratio (2026-12-24)
+
+### O que foi feito
+- **[ratioReducer.ts](file:///g:/Dev/impluvium/src/domain/ratio/ratioReducer.ts)** (novo): camada de domínio pura (zero dependências de React, browser ou Drive) com `RatioAction` (UDF) e relógio injetável `now`.
+  - Corrigidos dois bugs silenciosos no modelo anterior: `TASKS_CLEAR_COMPLETED` e `FILTER_DELETE` agora registram tombstones (`taskTombstones` e `deletedIds`), evitando que itens apagados voltem no próximo merge do Google Drive.
+- **[useRatioHandlers.ts](file:///g:/Dev/impluvium/src/hooks/useRatioHandlers.ts)** (novo): controlador de aplicação (SRP + DIP) que recebe dependências injetadas, despacha ações para `ratioReducer`, dispara flush imediato no Drive ao salvar detalhes de tarefa e exibe feedback via `showToast`.
+- **[App.tsx](file:///g:/Dev/impluvium/src/App.tsx):** removidas ~107 linhas de mutações imperativas do Ratio (`+35/-107`), delegando para `useRatioHandlers`.
+- **[ratioReducer.test.ts](file:///g:/Dev/impluvium/tests/ratioReducer.test.ts)** (novo): 4 suítes cobrindo CRUD de tarefas, tombstones de exclusão/limpeza de concluídas, filtros, categorias e cascata de renomeação/exclusão de etiquetas.
