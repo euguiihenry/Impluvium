@@ -1,5 +1,9 @@
 import { getCycleForDate, getCyclesForPlanningYear, parseIsoDateLocal } from './cycles';
 import type { PluggyTransaction } from './pluggy';
+import {
+  extractLocalIsoDate,
+  inferExpenseClassification,
+} from '../domain/finance/financeAnalytics';
 
 export type IncomeType = 'Salary' | 'Freelance' | 'Transferência' | 'Férias';
 export const INCOME_TYPES: IncomeType[] = ['Salary', 'Freelance', 'Transferência', 'Férias'];
@@ -220,13 +224,14 @@ export function consolidateExpensesByGoal(
 }
 
 /**
- * Assisted Pluggy Import: inspects a PluggyTransaction and suggests
+ * Assisted Pluggy Import: inspects a PluggyTransaction (bank or credit card) and suggests
  * whether it's Income or Expense, its temporal Cycle/Year, and matching Custeio/CostCenter.
  */
 export function suggestFromPluggyTransaction(
   tx: PluggyTransaction,
   custeios: CusteioTemplate[],
   costCenters: CostCenter[],
+  source: 'bank' | 'credit' = 'bank',
 ): {
   kind: 'income' | 'expense';
   description: string;
@@ -240,34 +245,29 @@ export function suggestFromPluggyTransaction(
   suggestedCostCenterId: string;
   suggestedIncomeType: IncomeType;
 } {
-  const isoDate = (tx.date || new Date().toISOString()).slice(0, 10);
+  const isoDate = extractLocalIsoDate(tx.date) || new Date().toISOString().slice(0, 10);
   const { planningYear, cycleId } = resolveTemporalForIsoDate(isoDate);
   const desc = (tx.description || tx.descriptionRaw || 'Lançamento').trim();
   const norm = desc.toLowerCase();
-  const isCredit = tx.type === 'CREDIT' || tx.amount > 0;
-  const absAmount = Math.abs(Number(tx.amount) || 0);
+  const isCredit =
+    source === 'credit'
+      ? tx.type === 'CREDIT' || tx.amount < 0
+      : tx.type === 'CREDIT' || tx.amount > 0;
+  const absAmount = Math.abs(Number(tx.amountInAccountCurrency ?? tx.amount) || 0);
 
-  const activeCusteio = custeios.find((c) => {
-    if (c.status !== 'Ativo') return false;
-    const keys = [c.destination, ...(c.matchKeywords ?? [])]
-      .map((k) => k.trim().toLowerCase())
-      .filter(Boolean);
-    return keys.some((k) => norm.includes(k));
-  });
-
-  const fallbackCc = costCenters[0]?.id ?? 'cc-pessoal';
+  const classified = inferExpenseClassification(tx, custeios, costCenters);
 
   return {
-    kind: isCredit ? 'income' : 'expense',
+    kind: source === 'credit' ? 'expense' : isCredit ? 'income' : 'expense',
     description: desc,
     amount: absAmount,
     date: isoDate,
     planningYear,
     cycleId,
-    matchedCusteio: activeCusteio,
-    suggestedExpenseType: activeCusteio?.defaultExpenseType ?? 'Variados',
-    suggestedFixedOrVariable: activeCusteio?.recurring ? 'Fixed' : 'Variable',
-    suggestedCostCenterId: activeCusteio?.defaultCostCenterId ?? fallbackCc,
+    matchedCusteio: classified.matchedCusteio,
+    suggestedExpenseType: classified.expenseType,
+    suggestedFixedOrVariable: classified.fixedOrVariable,
+    suggestedCostCenterId: classified.costCenterId,
     suggestedIncomeType: /sal[aá]rio|pagamento|folha/.test(norm)
       ? 'Salary'
       : /f[eé]rias/.test(norm)

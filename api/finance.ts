@@ -225,7 +225,7 @@ async function fetchPaginatedTransactions(
   accountId: string,
   opts: { dateFrom?: string; maxPages?: number } = {}
 ) {
-  const maxPages = opts.maxPages ?? 5;
+  const maxPages = opts.maxPages ?? 6;
   const all: unknown[] = [];
   const qs = new URLSearchParams({ accountId });
   if (opts.dateFrom) qs.set('dateFrom', opts.dateFrom);
@@ -264,6 +264,50 @@ async function fetchPaginatedTransactions(
   }
 
   return all;
+}
+
+async function triggerPluggyItemRefresh(
+  apiKey: string,
+  itemId: string
+): Promise<{
+  itemId: string;
+  status: 'UPDATING' | 'RATE_LIMITED' | 'ERROR';
+  lastUpdatedAt?: string | null;
+  message?: string;
+}> {
+  const res = await fetch(`${PLUGGY_API_BASE}/items/${encodeURIComponent(itemId)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-API-KEY': apiKey,
+    },
+    body: JSON.stringify({}),
+  });
+
+  if (res.status === 409) {
+    return {
+      itemId,
+      status: 'RATE_LIMITED',
+      message: 'A Pluggy limita atualizações manuais consecutivas (aguarde o intervalo mínimo).',
+    };
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error('[finance] refresh-item failed', { status: res.status, detail: errText.slice(0, 200) });
+    return {
+      itemId,
+      status: 'ERROR',
+      message: `Não foi possível solicitar atualização (${res.status}).`,
+    };
+  }
+
+  const data = (await res.json().catch(() => ({}))) as { lastUpdatedAt?: string | null };
+  return {
+    itemId,
+    status: 'UPDATING',
+    lastUpdatedAt: data.lastUpdatedAt ?? null,
+  };
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
@@ -510,6 +554,31 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return res.status(200).json({ item });
     }
 
+    if (action === 'refresh-items') {
+      const itemIds = Array.isArray(body.itemIds)
+        ? body.itemIds.map((v) => String(v).trim()).filter(Boolean)
+        : [];
+      if (itemIds.length === 0) {
+        return res.status(400).json({ error: 'Informe ao menos um itemId.' });
+      }
+      if (itemIds.length > MAX_ITEM_IDS_PER_REQUEST) {
+        return res.status(400).json({
+          error: `Máximo de ${MAX_ITEM_IDS_PER_REQUEST} conexões por atualização.`,
+        });
+      }
+      const ownedIds = await loadUserOwnedItemIds(user.id, jwt);
+      if (itemIds.some((id) => !ownedIds.has(id))) {
+        return res.status(403).json({
+          error: 'Um ou mais itemIds não pertencem ao usuário autenticado.',
+        });
+      }
+
+      const results = await Promise.all(
+        itemIds.map((itemId) => triggerPluggyItemRefresh(apiKey, itemId))
+      );
+      return res.status(200).json({ results });
+    }
+
     if (action === 'overview') {
       const itemIds = Array.isArray(body.itemIds)
         ? body.itemIds.map((v) => String(v).trim()).filter(Boolean)
@@ -527,12 +596,14 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
       const daysWindow = Math.min(365, Math.max(1, Number(body.daysWindow) || 30));
       const fromDate = new Date();
-      fromDate.setDate(fromDate.getDate() - daysWindow);
+      // +1 day cushion avoids UTC vs America/Sao_Paulo boundary truncation
+      fromDate.setDate(fromDate.getDate() - (daysWindow + 1));
       const fromIso = fromDate.toISOString().slice(0, 10);
 
       const items: unknown[] = [];
       const accounts: Array<{ id: string; type: string }> = [];
       const bankTransactions: unknown[] = [];
+      const creditTransactions: unknown[] = [];
       const billsByAccount: Record<string, unknown[]> = {};
       const investments: unknown[] = [];
 
@@ -569,15 +640,24 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
               if (acc.type === 'BANK') {
                 const txs = await fetchPaginatedTransactions(apiKey, acc.id, {
                   dateFrom: fromIso,
+                  maxPages: 6,
                 });
                 bankTransactions.push(...txs);
               } else if (acc.type === 'CREDIT') {
-                const billsData = await pluggyGet<
-                  { results?: unknown[] } | unknown[]
-                >(`/bills?accountId=${encodeURIComponent(acc.id)}`, apiKey);
+                const [billsData, cardTxs] = await Promise.all([
+                  pluggyGet<{ results?: unknown[] } | unknown[]>(
+                    `/bills?accountId=${encodeURIComponent(acc.id)}`,
+                    apiKey
+                  ).catch(() => []),
+                  fetchPaginatedTransactions(apiKey, acc.id, {
+                    dateFrom: fromIso,
+                    maxPages: 6,
+                  }).catch(() => []),
+                ]);
                 billsByAccount[acc.id] = Array.isArray(billsData)
                   ? billsData
                   : billsData.results ?? [];
+                creditTransactions.push(...cardTxs);
               }
             })
           );
@@ -588,6 +668,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         items,
         accounts,
         bankTransactions,
+        creditTransactions,
         billsByAccount,
         investments,
       });
@@ -625,15 +706,33 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       }
 
       const allCardTxs = (await fetchPaginatedTransactions(apiKey, accountId, {
-        maxPages: 8,
-      })) as Array<{ creditCardMetadata?: { billId?: string | null } | null }>;
+        maxPages: 10,
+      })) as Array<{
+        id?: string;
+        status?: string;
+        creditCardMetadata?: { billId?: string | null } | null;
+      }>;
 
-      let transactions = allCardTxs.filter(
-        (t) => t.creditCardMetadata?.billId === billId
-      );
-
-      if (transactions.length === 0 && billState === 'OPEN') {
-        transactions = allCardTxs.filter((t) => !t.creditCardMetadata?.billId);
+      let transactions: typeof allCardTxs;
+      if (billId === '__UNBILLED__') {
+        transactions = allCardTxs.filter(
+          (t) => !t.creditCardMetadata?.billId || t.status === 'PENDING'
+        );
+      } else {
+        const byBill = allCardTxs.filter(
+          (t) => t.creditCardMetadata?.billId === billId
+        );
+        if (billState === 'OPEN') {
+          const seen = new Set(byBill.map((t) => t.id).filter(Boolean));
+          const unbilled = allCardTxs.filter(
+            (t) =>
+              (!t.creditCardMetadata?.billId || t.status === 'PENDING') &&
+              (!t.id || !seen.has(t.id))
+          );
+          transactions = [...unbilled, ...byBill];
+        } else {
+          transactions = byBill;
+        }
       }
 
       return res.status(200).json({ transactions });

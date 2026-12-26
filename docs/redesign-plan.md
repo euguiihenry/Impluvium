@@ -705,3 +705,32 @@ Consulte [docs/design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md) a
 ### Checklist de teste manual (após deploy em produção)
 - [ ] Conferir `GET https://impluvium.vercel.app/.well-known/oauth-protected-resource` e `GET https://impluvium.vercel.app/.well-known/oauth-authorization-server`.
 - [ ] No Gemini Web → Configurações → Apps Conectados → "Connect to an MCP server", informar `https://impluvium.vercel.app/api/mcp` (Client ID/Secret em branco), aprovar na tela de consentimento do Impluvium e testar listagem de tarefas.
+
+---
+
+## 29. Reestruturação do Módulo de Finanças ("Norte Financeiro") + Compras do Dia no Open Finance (2026-12-25)
+
+### Causas raiz verificadas ao vivo (`/chrome-devtools` em produção)
+1. **Compras do dia/recentes nos cartões ocultas:** `api/finance.ts` só buscava `/bills` para contas `CREDIT` no `overview` e em `bill-transactions` descartava transações sem `creditCardMetadata.billId` (ou `PENDING`) sempre que a fatura aberta já tinha lançamentos anteriores. No Nu Pagamentos (`balance = R$ 7.003,45`), C6 e Mercado Pago (`/bills = []`), todas as compras após o último fechamento ficavam invisíveis.
+2. **Sem atualização manual na Pluggy:** ausência de botão para disparar `PATCH /items/{id}` e invalidar caches (`OVERVIEW_CACHE_TTL_MS` + `billTransactions`).
+3. **Datas deslocadas e seletor de ano quebrado:** `new Date("YYYY-MM-DD")` recuava 1 dia em GMT-3; na virada de ciclo (`22/12`), o `<select>` de ano em `FinanceLedgerView` só oferecia `2027/2028` e zerava todos os gráficos de `2026`.
+4. **Classificação errada e hardcode pessoal:** `suggestFromPluggyTransaction` jogava tudo sem match para `costCenters[0]` (`Alimentação`, colocando 13/13 despesas lá); `FinanceModule.tsx` continha hardcode pessoal (`getFixedAccountLabel`) e `2.543` linhas com CSS legado.
+
+### O que foi feito
+- **Backend & Pluggy ([api/finance.ts](file:///g:/Dev/impluvium/api/finance.ts), [pluggy.ts](file:///g:/Dev/impluvium/src/lib/pluggy.ts)):**
+  - `overview` agora retorna também `creditTransactions` (com folga de +1 dia no `dateFrom` contra fronteira UTC/BRT).
+  - `bill-transactions` suporta a fatura virtual `__UNBILLED__` (compras sem `billId` + `PENDING`) e sempre mescla compras sem `billId`/`PENDING` em faturas `OPEN`.
+  - Nova ação autenticada `refresh-items` (verifica ownership via `loadUserOwnedItemIds`, chama `PATCH /items/{id}` e trata `409 RATE_LIMITED` graciosamente).
+- **Domínio puro ([financeAnalytics.ts](file:///g:/Dev/impluvium/src/domain/finance/financeAnalytics.ts), [financeLedger.ts](file:///g:/Dev/impluvium/src/lib/financeLedger.ts)):**
+  - Datas livres de drift UTC (`extractLocalIsoDate`, `formatDateBRSafe`), tradução de categorias Pluggy para pt-BR (`translatePluggyCategory`), `buildCardBillsModel` (fatura virtual `Fatura atual` + correção de faturas vencidas), `buildUnifiedMovements` (Conta + Cartão com `Hoje`/`Pendente`/`Fatura aberta`), `evaluateMonthlyCusteios` (checklist estilo Notion: `Pago` / `Detectado no banco` / `Falta pagar`), `inferExpenseClassification` (fallback em `Pessoal & Variados`, zero hardcode pessoal) e seletor de ano inteligente (`getAvailablePlanningYears`, `pickDefaultPlanningYear`).
+- **UI simplificada em 4 visões (HeroUI v3 + Tailwind, [design-rules.md](file:///g:/Dev/impluvium/docs/design-rules.md)):**
+  - [FinanceModule.tsx](file:///g:/Dev/impluvium/src/modules/finance/FinanceModule.tsx): orquestrador enxuto com botão **Atualizar bancos** e 4 abas (`Visão Geral`, `Movimentações`, `Planejamento`, `Investimentos`).
+  - [FinanceOverviewView.tsx](file:///g:/Dev/impluvium/src/modules/finance/FinanceOverviewView.tsx): 4 KPIs limpos, card **Norte do Mês**, **Compras de Hoje e Recentes** (Conta + Cartão) e **Checklist de Custeios do Mês**.
+  - [FinanceMovementsView.tsx](file:///g:/Dev/impluvium/src/modules/finance/FinanceMovementsView.tsx): **Cartões e Faturas** (sempre abrindo na `Fatura atual` em aberto + categorias em pt-BR) e **Extrato Bancário**.
+  - [FinanceLedgerView.tsx](file:///g:/Dev/impluvium/src/modules/finance/FinanceLedgerView.tsx): seletor de ano com `2026` incluído, **Categoria única personalizável** (eliminando a duplicidade Categoria × Centro de Custo, mantendo `expenseType` derivado por retrocompatibilidade), `Custeios` renomeado para **Fixos & Orçamentos**, edição inline de **Categoria** e **Situação** em Despesas, rótulos visíveis acima dos campos e importação unificada (Conta + Cartão).
+  - [FinanceInvestmentsView.tsx](file:///g:/Dev/impluvium/src/modules/finance/FinanceInvestmentsView.tsx): carteira agrupada com opção para ocultar ativos/cofrinhos zerados.
+- **Testes:** [financeAnalytics.test.ts](file:///g:/Dev/impluvium/tests/financeAnalytics.test.ts) (8 testes).
+
+### Pendências / Fora do escopo
+- Remover classes `.finance-*` órfãs de [app.css](file:///g:/Dev/impluvium/src/styles/app.css) após confirmar zero referências restantes.
+- Opcional: importador assistido de histórico CSV do Notion (`Finances-notion.zip`) para popular anos anteriores no Drive.

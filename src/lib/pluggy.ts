@@ -95,9 +95,12 @@ export interface PluggyTransaction {
   status?: 'PENDING' | 'POSTED';
   creditCardMetadata?: {
     billId?: string | null;
+    billPostDate?: string | null;
+    billForecastDate?: string | null;
     installmentNumber?: number | null;
     totalInstallments?: number | null;
     payeeMCC?: string | null;
+    cardNumber?: string | null;
   } | null;
   paymentData?: {
     payer?: {
@@ -572,6 +575,61 @@ export async function fetchPluggyItemSecure(
   return getPluggyItem(apiKey, itemId);
 }
 
+export interface PluggyRefreshItemResult {
+  itemId: string;
+  status: 'UPDATING' | 'RATE_LIMITED' | 'ERROR';
+  lastUpdatedAt?: string | null;
+  message?: string;
+}
+
+export async function refreshPluggyItemsSecure(
+  clientId: string,
+  clientSecret: string,
+  itemIds: string[]
+): Promise<PluggyRefreshItemResult[]> {
+  if (itemIds.length === 0) return [];
+  const serverRes = await callFinanceApi<{ results: PluggyRefreshItemResult[] }>({
+    action: 'refresh-items',
+    itemIds,
+  });
+  if (serverRes) return serverRes.results ?? [];
+
+  // Local `vite dev` fallback via /api/pluggy proxy
+  const apiKey = await authenticatePluggy(clientId, clientSecret);
+  return Promise.all(
+    itemIds.map(async (itemId): Promise<PluggyRefreshItemResult> => {
+      const res = await fetch(`${PLUGGY_BASE}/items/${encodeURIComponent(itemId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-KEY': apiKey,
+        },
+        body: JSON.stringify({}),
+      });
+      if (res.status === 409) {
+        return {
+          itemId,
+          status: 'RATE_LIMITED',
+          message: 'A Pluggy limita atualizações manuais consecutivas.',
+        };
+      }
+      if (!res.ok) {
+        return {
+          itemId,
+          status: 'ERROR',
+          message: `Falha ao atualizar (${res.status}).`,
+        };
+      }
+      const data = (await res.json().catch(() => ({}))) as { lastUpdatedAt?: string | null };
+      return {
+        itemId,
+        status: 'UPDATING',
+        lastUpdatedAt: data.lastUpdatedAt ?? null,
+      };
+    })
+  );
+}
+
 export async function fetchFinanceOverviewSecure(
   clientId: string,
   clientSecret: string,
@@ -581,6 +639,7 @@ export async function fetchFinanceOverviewSecure(
   items: PluggyItem[];
   accounts: PluggyAccount[];
   bankTransactions: PluggyTransaction[];
+  creditTransactions: PluggyTransaction[];
   billsByAccount: Record<string, PluggyBill[]>;
   investments: PluggyInvestment[];
 }> {
@@ -588,6 +647,7 @@ export async function fetchFinanceOverviewSecure(
     items: PluggyItem[];
     accounts: PluggyAccount[];
     bankTransactions: PluggyTransaction[];
+    creditTransactions?: PluggyTransaction[];
     billsByAccount: Record<string, PluggyBill[]>;
     investments: PluggyInvestment[];
   }>({
@@ -606,6 +666,9 @@ export async function fetchFinanceOverviewSecure(
     const bankTransactions = [...(serverRes.bankTransactions ?? [])].sort(
       (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
     );
+    const creditTransactions = [...(serverRes.creditTransactions ?? [])].sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+    );
     const investments = [...(serverRes.investments ?? [])].sort(
       (a, b) => (b.balance || 0) - (a.balance || 0)
     );
@@ -613,6 +676,7 @@ export async function fetchFinanceOverviewSecure(
       items: serverRes.items ?? [],
       accounts: serverRes.accounts ?? [],
       bankTransactions,
+      creditTransactions,
       billsByAccount,
       investments,
     };
@@ -621,12 +685,13 @@ export async function fetchFinanceOverviewSecure(
   // Local `vite dev` fallback
   const apiKey = await authenticatePluggy(clientId, clientSecret);
   const fromDate = new Date();
-  fromDate.setDate(fromDate.getDate() - daysWindow);
+  fromDate.setDate(fromDate.getDate() - (daysWindow + 1));
   const fromIso = fromDate.toISOString().slice(0, 10);
 
   const items: PluggyItem[] = [];
   const accounts: PluggyAccount[] = [];
   const bankTransactions: PluggyTransaction[] = [];
+  const creditTransactions: PluggyTransaction[] = [];
   const billsByAccount: Record<string, PluggyBill[]> = {};
   const investments: PluggyInvestment[] = [];
 
@@ -649,10 +714,19 @@ export async function fetchFinanceOverviewSecure(
           if (acc.type === 'BANK') {
             const txs = await listPluggyTransactions(apiKey, acc.id, {
               dateFrom: fromIso,
+              maxPages: 6,
             });
             bankTransactions.push(...txs);
           } else if (acc.type === 'CREDIT') {
-            billsByAccount[acc.id] = await listPluggyBills(apiKey, acc.id);
+            const [bills, cardTxs] = await Promise.all([
+              listPluggyBills(apiKey, acc.id).catch(() => []),
+              listPluggyTransactions(apiKey, acc.id, {
+                dateFrom: fromIso,
+                maxPages: 6,
+              }).catch(() => []),
+            ]);
+            billsByAccount[acc.id] = bills;
+            creditTransactions.push(...cardTxs);
           }
         })
       );
@@ -662,9 +736,19 @@ export async function fetchFinanceOverviewSecure(
   bankTransactions.sort(
     (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
   );
+  creditTransactions.sort(
+    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+  );
   investments.sort((a, b) => (b.balance || 0) - (a.balance || 0));
 
-  return { items, accounts, bankTransactions, billsByAccount, investments };
+  return {
+    items,
+    accounts,
+    bankTransactions,
+    creditTransactions,
+    billsByAccount,
+    investments,
+  };
 }
 
 export async function fetchBillTransactionsSecure(
@@ -688,11 +772,25 @@ export async function fetchBillTransactionsSecure(
 
   const apiKey = await authenticatePluggy(clientId, clientSecret);
   const allCardTxs = await listPluggyTransactions(apiKey, accountId, {
-    maxPages: 8,
+    maxPages: 10,
   });
-  let txs = allCardTxs.filter((t) => t.creditCardMetadata?.billId === billId);
-  if (txs.length === 0 && (billState || '').toUpperCase() === 'OPEN') {
-    txs = allCardTxs.filter((t) => !t.creditCardMetadata?.billId);
+  let txs: PluggyTransaction[];
+  if (billId === '__UNBILLED__') {
+    txs = allCardTxs.filter(
+      (t) => !t.creditCardMetadata?.billId || t.status === 'PENDING'
+    );
+  } else {
+    const byBill = allCardTxs.filter((t) => t.creditCardMetadata?.billId === billId);
+    if ((billState || '').toUpperCase() === 'OPEN') {
+      const seen = new Set(byBill.map((t) => t.id));
+      const unbilled = allCardTxs.filter(
+        (t) =>
+          (!t.creditCardMetadata?.billId || t.status === 'PENDING') && !seen.has(t.id)
+      );
+      txs = [...unbilled, ...byBill];
+    } else {
+      txs = byBill;
+    }
   }
   txs.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   return txs;
