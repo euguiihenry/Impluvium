@@ -189,7 +189,7 @@ export function FinanceLedgerView({
       unifiedMovements
         .filter((m) => {
           if (!m.id || importedTxIds.has(m.id)) return false;
-          if (m.isIgnored || m.isInternalTransfer) return false;
+          if (m.isIgnored || m.isFuture || m.isInternalTransfer) return false;
           if (hideSmallYields && m.isYield && m.amount < 1) return false;
           return true;
         })

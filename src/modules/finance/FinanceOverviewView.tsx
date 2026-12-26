@@ -89,7 +89,7 @@ export function FinanceOverviewView({
   const recentMovements = useMemo(() => {
     return unifiedMovements
       .filter((m) => {
-        if (m.isIgnored) return false;
+        if (m.isIgnored || m.isFuture) return false;
         if (hideSmallYields && m.isYield && m.amount < 1) return false;
         if (m.isInternalTransfer && recentFilter !== 'bank') return false;
         if (recentFilter === 'today') return m.isToday;
@@ -103,7 +103,12 @@ export function FinanceOverviewView({
   const todayCount = useMemo(
     () =>
       unifiedMovements.filter(
-        (m) => !m.isIgnored && !m.isInternalTransfer && !(m.isYield && m.amount < 1) && m.isToday
+        (m) =>
+          !m.isIgnored &&
+          !m.isFuture &&
+          !m.isInternalTransfer &&
+          !(m.isYield && m.amount < 1) &&
+          m.isToday
       ).length,
     [unifiedMovements]
   );
@@ -111,7 +116,14 @@ export function FinanceOverviewView({
   const todaySpent = useMemo(
     () =>
       unifiedMovements
-        .filter((m) => !m.isIgnored && !m.isInternalTransfer && m.direction === 'out' && m.isToday)
+        .filter(
+          (m) =>
+            !m.isIgnored &&
+            !m.isFuture &&
+            !m.isInternalTransfer &&
+            m.direction === 'out' &&
+            m.isToday
+        )
         .reduce((sum, m) => sum + m.amount, 0),
     [unifiedMovements]
   );
@@ -603,10 +615,12 @@ export function FinanceOverviewView({
               <ul className="mt-2 divide-y divide-separator">
                 {creditAccounts.map((card) => {
                   const model = cardModelsByAccountId[card.id];
-                  const openAmt = model?.currentOpenAmount ?? Math.max(0, card.balance || 0);
+                  const openAmt = model?.currentOpenAmount ?? 0;
+                  const committedAmt = model?.totalCommittedBalance ?? Math.max(0, card.balance || 0);
                   const unbilledCount = model?.unbilledTransactions.length ?? 0;
                   const limit = card.creditData?.creditLimit ?? 0;
-                  const usedPct = limit > 0 ? Math.min(100, Math.round((openAmt / limit) * 100)) : 0;
+                  const usedPct =
+                    limit > 0 ? Math.min(100, Math.round((committedAmt / limit) * 100)) : 0;
                   return (
                     <li key={card.id} className="space-y-1.5 py-2.5 text-xs">
                       <div className="flex items-center justify-between gap-2">
@@ -616,7 +630,7 @@ export function FinanceOverviewView({
                           </span>
                           {unbilledCount > 0 && (
                             <span className="ml-2 text-[11px] text-muted">
-                              {unbilledCount} compra(s) em aberto
+                              {unbilledCount} compra(s) no ciclo atual
                             </span>
                           )}
                         </div>
@@ -633,11 +647,14 @@ export function FinanceOverviewView({
                             />
                           </div>
                           <div className="flex justify-between text-[11px] text-muted tabular-nums">
-                            <span>Usado: {usedPct}%</span>
+                            <span>
+                              Limite usado: {usedPct}% ({formatBRL(committedAmt, card.currencyCode)})
+                            </span>
                             <span>
                               Disponível:{' '}
                               {formatBRL(
-                                card.creditData?.availableCreditLimit ?? Math.max(0, limit - openAmt),
+                                card.creditData?.availableCreditLimit ??
+                                  Math.max(0, limit - committedAmt),
                                 card.currencyCode
                               )}
                             </span>

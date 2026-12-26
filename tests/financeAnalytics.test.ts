@@ -5,6 +5,7 @@ import {
   evaluateMonthlyCusteios,
   extractLocalIsoDate,
   formatDateBRSafe,
+  FUTURE_BILL_ID,
   getAvailablePlanningYears,
   inferExpenseClassification,
   pickDefaultPlanningYear,
@@ -60,6 +61,28 @@ describe('Finance Domain Analytics (compras do dia, cartões, custeios e anos)',
         creditCardMetadata: { billId: null },
       },
       {
+        id: 'tx-future-2027',
+        accountId: 'card-nu',
+        description: 'Parcela Futura 11/11',
+        amount: 128.25,
+        date: '2027-10-13T12:00:00.000Z',
+        type: 'DEBIT',
+        status: 'PENDING',
+        currencyCode: 'BRL',
+        creditCardMetadata: { billId: null, installmentNumber: 11, totalInstallments: 11 },
+      },
+      {
+        id: 'tx-prev-payment',
+        accountId: 'card-nu',
+        description: 'Pagamento recebido',
+        amount: -4791.61,
+        date: '2026-12-08T12:00:00.000Z',
+        type: 'CREDIT',
+        status: 'POSTED',
+        currencyCode: 'BRL',
+        creditCardMetadata: { billId: null },
+      },
+      {
         id: 'tx-old',
         accountId: 'card-nu',
         description: 'Compra Novembro',
@@ -75,11 +98,16 @@ describe('Finance Domain Analytics (compras do dia, cartões, custeios e anos)',
     const model = buildCardBillsModel(card, bills, txs, now);
     expect(model.bills[0].id).toBe(UNBILLED_BILL_ID);
     expect(model.bills[0].stateLabel).toBe('Em aberto');
-    expect(model.bills[0].pendingCount).toBe(1);
-    expect(model.bills[1].id).toBe('bill-dec');
-    expect(model.bills[1].stateLabel).toBe('Fechada'); // past due date is no longer falsely "Em aberto"
-    expect(model.unbilledTransactions.map((t) => t.id)).toEqual(['tx-today']);
-    expect(model.currentOpenAmount).toBe(7003.45);
+    expect(model.bills[0].totalAmount).toBeCloseTo(120.5, 2);
+    expect(model.bills[1].id).toBe(FUTURE_BILL_ID);
+    expect(model.bills[1].stateLabel).toBe('Futura');
+    expect(model.bills[1].totalAmount).toBeCloseTo(128.25, 2);
+    expect(model.bills[2].id).toBe('bill-dec');
+    expect(model.bills[2].stateLabel).toBe('Fechada');
+    expect(model.unbilledTransactions.map((t) => t.id)).toEqual(['tx-today', 'tx-prev-payment']);
+    expect(model.futureTransactions.map((t) => t.id)).toEqual(['tx-future-2027']);
+    expect(model.currentOpenAmount).toBeCloseTo(120.5, 2);
+    expect(model.totalCommittedBalance).toBe(7003.45);
   });
 
   it('creates virtual open bill even when /bills returns empty array (e.g. Mercado Pago)', () => {
@@ -110,7 +138,8 @@ describe('Finance Domain Analytics (compras do dia, cartões, custeios e anos)',
     expect(model.bills).toHaveLength(1);
     expect(model.bills[0].id).toBe(UNBILLED_BILL_ID);
     expect(model.bills[0].totalAmount).toBeCloseTo(89.9, 2);
-    expect(model.currentOpenAmount).toBe(350);
+    expect(model.currentOpenAmount).toBeCloseTo(89.9, 2);
+    expect(model.totalCommittedBalance).toBe(350);
   });
 
   it('translates Pluggy English categories into clear pt-BR', () => {
@@ -191,6 +220,7 @@ describe('Finance Domain Analytics (compras do dia, cartões, custeios e anos)',
     expect(list[0].id).toBe('c1');
     expect(list[0].source).toBe('credit');
     expect(list[0].isToday).toBe(true);
+    expect(list[0].isFuture).toBe(false);
     expect(list[0].isPending).toBe(true);
     expect(list[0].isUnbilled).toBe(true);
     expect(list[0].categoryPtBr).toBe('Restaurantes');

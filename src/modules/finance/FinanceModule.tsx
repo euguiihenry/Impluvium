@@ -40,6 +40,7 @@ import {
   evaluateMonthlyCusteios,
   extractLocalIsoDate,
   formatShortAccountName,
+  FUTURE_BILL_ID,
   getLocalMonthKey,
   getTxMonthKeySafe,
   isYieldTransaction,
@@ -403,10 +404,10 @@ export function FinanceModule({
   // Load full historical bill transactions on-demand when viewing a specific bill
   useEffect(() => {
     if (!hasCredentials || !selectedCreditAccountId || !selectedBillId) return;
-    const cacheKey =
-      selectedBillId === UNBILLED_BILL_ID
-        ? `${selectedCreditAccountId}:${UNBILLED_BILL_ID}`
-        : selectedBillId;
+    const isVirtualBill = selectedBillId === UNBILLED_BILL_ID || selectedBillId === FUTURE_BILL_ID;
+    const cacheKey = isVirtualBill
+      ? `${selectedCreditAccountId}:${UNBILLED_BILL_ID}`
+      : selectedBillId;
     if (billTransactionsByBillId[cacheKey]) return;
 
     let cancelled = false;
@@ -421,7 +422,7 @@ export function FinanceModule({
           pluggyClientId,
           pluggyClientSecret,
           selectedCreditAccountId,
-          selectedBillId,
+          isVirtualBill ? UNBILLED_BILL_ID : selectedBillId,
           billObj?.tone === 'open' ? 'OPEN' : billObj?.rawBill?.state
         );
         if (!cancelled) {

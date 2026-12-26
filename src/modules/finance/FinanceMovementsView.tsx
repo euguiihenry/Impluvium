@@ -22,11 +22,13 @@ import {
   formatDateBRSafe,
   formatMonthKeyLabel,
   formatShortAccountName,
+  FUTURE_BILL_ID,
   getLocalMonthKey,
   getTxMonthKeySafe,
   isPixTransaction,
   isTransferTransaction,
   isYieldTransaction,
+  toLocalIsoDate,
   translatePluggyCategory,
   UNBILLED_BILL_ID,
   type CardBillsModel,
@@ -188,16 +190,30 @@ export function FinanceMovementsView({
     [activeBills, selectedBillId]
   );
 
-  // Merge immediate overview creditTransactions with on-demand billTransactions so today's charges appear immediately
+  // Merge immediate overview creditTransactions with on-demand billTransactions, keeping future installments isolated
   const activeBillTransactions = useMemo(() => {
     if (!activeCard || !activeBill) return [];
+    const todayIso = toLocalIsoDate(new Date());
     const cardAllFromOverview = creditTransactions.filter((t) => t.accountId === activeCard.id);
+
+    if (activeBill.id === FUTURE_BILL_ID) {
+      const fromBillFetch = billTransactionsByBillId[`${activeCard.id}:${UNBILLED_BILL_ID}`] ?? [];
+      const merged = new Map<string, PluggyTransaction>();
+      for (const tx of [...fromBillFetch, ...cardAllFromOverview]) {
+        if ((!tx.creditCardMetadata?.billId || tx.status === 'PENDING') && extractLocalIsoDate(tx.date) > todayIso) {
+          merged.set(tx.id, tx);
+        }
+      }
+      return Array.from(merged.values()).sort((a, b) =>
+        extractLocalIsoDate(a.date).localeCompare(extractLocalIsoDate(b.date))
+      );
+    }
 
     if (activeBill.id === UNBILLED_BILL_ID) {
       const fromBillFetch = billTransactionsByBillId[`${activeCard.id}:${UNBILLED_BILL_ID}`] ?? [];
       const merged = new Map<string, PluggyTransaction>();
       for (const tx of [...fromBillFetch, ...cardAllFromOverview]) {
-        if (!tx.creditCardMetadata?.billId || tx.status === 'PENDING') {
+        if ((!tx.creditCardMetadata?.billId || tx.status === 'PENDING') && extractLocalIsoDate(tx.date) <= todayIso) {
           merged.set(tx.id, tx);
         }
       }
@@ -210,7 +226,9 @@ export function FinanceMovementsView({
     const fromOverview = cardAllFromOverview.filter(
       (t) =>
         t.creditCardMetadata?.billId === activeBill.id ||
-        (activeBill.tone === 'open' && (!t.creditCardMetadata?.billId || t.status === 'PENDING'))
+        (activeBill.tone === 'open' &&
+          (!t.creditCardMetadata?.billId || t.status === 'PENDING') &&
+          extractLocalIsoDate(t.date) <= todayIso)
     );
     const merged = new Map<string, PluggyTransaction>();
     for (const tx of [...fetched, ...fromOverview]) {
@@ -272,7 +290,8 @@ export function FinanceMovementsView({
       currencyCode: tx.currencyCode || 'BRL',
       isPending: tx.status === 'PENDING',
       isUnbilled: source === 'credit' && !tx.creditCardMetadata?.billId,
-      isToday: isoDate === extractLocalIsoDate(new Date().toISOString()),
+      isToday: isoDate === toLocalIsoDate(new Date()),
+      isFuture: isoDate > toLocalIsoDate(new Date()),
       isInternalTransfer: source === 'bank' && internalTransferIds.has(tx.id),
       isYield: source === 'bank' && isYieldTransaction(tx),
       isPix: source === 'bank' && isPixTransaction(tx),
@@ -457,10 +476,12 @@ export function FinanceMovementsView({
                         </strong>
                         <span className="text-[11px] text-muted">
                           {bill.isVirtualOpen
-                            ? 'Compras sem fechamento ainda'
-                            : bill.dueDate
-                              ? `Venc. ${formatDateBRSafe(bill.dueDate)}`
-                              : 'Sem vencimento'}
+                            ? 'Compras até hoje sem fechamento'
+                            : bill.isVirtualFuture
+                              ? `${bill.transactionCount} parcela(s) dos próximos meses`
+                              : bill.dueDate
+                                ? `Venc. ${formatDateBRSafe(bill.dueDate)}`
+                                : 'Sem vencimento'}
                         </span>
                       </button>
                     );
@@ -478,8 +499,10 @@ export function FinanceMovementsView({
                     {activeBill && (
                       <p className="mt-0.5 text-xs text-muted">
                         {activeBill.isVirtualOpen
-                          ? 'Inclui compras recentes e pendentes ainda não vinculadas a uma fatura fechada.'
-                          : `Vencimento: ${formatDateBRSafe(activeBill.dueDate)} · Total: ${formatBRL(activeBill.totalAmount, activeBill.currencyCode)}`}
+                          ? 'Compras recentes e pendentes até hoje ainda não vinculadas a uma fatura fechada.'
+                          : activeBill.isVirtualFuture
+                            ? 'Parcelas já lançadas pelo banco com vencimento nos próximos meses.'
+                            : `Vencimento: ${formatDateBRSafe(activeBill.dueDate)} · Total: ${formatBRL(activeBill.totalAmount, activeBill.currencyCode)}`}
                       </p>
                     )}
                   </div>

@@ -20,6 +20,7 @@ import type {
 } from '../../lib/financeLedger';
 
 export const UNBILLED_BILL_ID = '__UNBILLED__';
+export const FUTURE_BILL_ID = '__FUTURE__';
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -396,6 +397,7 @@ export function inferExpenseClassification(
 export interface EnhancedCardBill {
   id: string;
   isVirtualOpen: boolean;
+  isVirtualFuture?: boolean;
   label: string;
   dueDate: string | null;
   totalAmount: number;
@@ -409,21 +411,27 @@ export interface EnhancedCardBill {
 
 export interface CardBillsModel {
   bills: EnhancedCardBill[];
+  /** Current open cycle amount (this month, excluding future-dated 2027+ installments) */
   currentOpenAmount: number;
+  /** Full card balance reported by bank (includes future installments / committed credit limit) */
+  totalCommittedBalance: number;
   unbilledTransactions: PluggyTransaction[];
+  futureTransactions: PluggyTransaction[];
 }
 
-function isCardPaymentOrRefund(tx: PluggyTransaction): boolean {
-  return (
-    tx.type === 'CREDIT' ||
-    tx.amount < 0 ||
-    /pagamento\s+recebido|fatura\s+paga/i.test(tx.description || '')
+function isCardBillPayment(tx: PluggyTransaction): boolean {
+  return /pagamento\s+recebido|pagamento\s+de\s+fatura|fatura\s+paga/i.test(
+    tx.description || ''
   );
 }
 
+function isCardPaymentOrRefund(tx: PluggyTransaction): boolean {
+  return tx.type === 'CREDIT' || tx.amount < 0 || isCardBillPayment(tx);
+}
+
 /**
- * Builds a reliable credit card bills model that ALWAYS surfaces unbilled/PENDING/today's
- * purchases (even when Pluggy hasn't emitted the next cycle bill or returns /bills = []).
+ * Builds a reliable credit card bills model that ALWAYS surfaces today's/unbilled purchases
+ * while isolating future-dated projected installments (e.g. 2027) into a separate Future view.
  */
 export function buildCardBillsModel(
   card: PluggyAccount,
@@ -438,8 +446,16 @@ export function buildCardBillsModel(
     .filter((t) => t.accountId === card.id)
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-  const unbilledTransactions = cardTxs.filter(
+  // Split unbilled/PENDING charges into current-cycle (<= today) vs future installments (> today)
+  const rawUnbilled = cardTxs.filter(
     (t) => !t.creditCardMetadata?.billId || t.status === 'PENDING'
+  );
+  const futureTransactions = rawUnbilled
+    .filter((t) => extractLocalIsoDate(t.date) > todayIso)
+    .sort((a, b) => extractLocalIsoDate(a.date).localeCompare(extractLocalIsoDate(b.date)));
+
+  const unbilledTransactions = rawUnbilled.filter(
+    (t) => extractLocalIsoDate(t.date) <= todayIso
   );
 
   const sortedRawBills = [...rawBills].sort(
@@ -478,7 +494,6 @@ export function buildCardBillsModel(
       stateLabel = 'Em aberto';
       tone = 'open';
     } else if (isPastDue) {
-      // A bill whose due date already passed should not pretend to be today's open cycle
       stateLabel = bill.totalAmount === 0 ? 'Paga' : 'Fechada';
       tone = bill.totalAmount === 0 ? 'paid' : 'closed';
     } else {
@@ -502,48 +517,82 @@ export function buildCardBillsModel(
   });
 
   const existingOpenRealBill = mappedRealBills.find((b) => b.tone === 'open');
-  const unbilledNetAmount = unbilledTransactions.reduce((sum, t) => {
+
+  // Exclude bill-payment credits (from paying the previous closed bill) when summing current-cycle spending
+  const currentUnbilledSpending = unbilledTransactions.reduce((sum, t) => {
+    if (isCardBillPayment(t)) return sum;
     const val = Math.abs(t.amountInAccountCurrency ?? t.amount ?? 0);
     return isCardPaymentOrRefund(t) ? sum - val : sum + val;
   }, 0);
 
+  const futureInstallmentsTotal = futureTransactions.reduce((sum, t) => {
+    if (isCardPaymentOrRefund(t)) return sum;
+    return sum + Math.abs(t.amountInAccountCurrency ?? t.amount ?? 0);
+  }, 0);
+
+  const liveBalance = Math.max(0, Number(card.balance) || 0);
+  const unbilledPositive = Math.max(0, currentUnbilledSpending);
+
   const needsVirtualOpenBill =
     !existingOpenRealBill &&
-    (unbilledTransactions.length > 0 || sortedRawBills.length === 0 || (card.balance || 0) > 0);
+    (unbilledTransactions.length > 0 || sortedRawBills.length === 0 || liveBalance > 0);
 
-  let bills = mappedRealBills;
+  const bills: EnhancedCardBill[] = [];
   let currentOpenAmount = 0;
 
   if (needsVirtualOpenBill) {
-    const liveBalance = Math.max(0, Number(card.balance) || 0);
-    const unbilledPositive = Math.max(0, unbilledNetAmount);
-    const virtualBill: EnhancedCardBill = {
+    // If we have actual current-cycle unbilled transactions, use their sum (not future 2027 installments!)
+    const estimatedOpenFromBalance = Math.max(0, liveBalance - futureInstallmentsTotal);
+    const virtualTotal =
+      unbilledPositive > 0
+        ? unbilledPositive
+        : estimatedOpenFromBalance > 0
+          ? estimatedOpenFromBalance
+          : liveBalance;
+
+    bills.push({
       id: UNBILLED_BILL_ID,
       isVirtualOpen: true,
       label: 'Fatura atual',
       dueDate: null,
-      totalAmount: unbilledTransactions.length > 0 ? unbilledPositive : liveBalance,
+      totalAmount: virtualTotal,
       currencyCode: currency,
       stateLabel: 'Em aberto',
       tone: 'open',
       pendingCount: unbilledTransactions.filter((t) => t.status === 'PENDING').length,
       transactionCount: unbilledTransactions.length,
-    };
-    bills = [virtualBill, ...mappedRealBills];
-    currentOpenAmount = liveBalance > 0 ? liveBalance : unbilledPositive;
+    });
+    currentOpenAmount = virtualTotal;
   } else if (existingOpenRealBill) {
-    // Include unbilled/PENDING charges on top of the open real bill if Pluggy hasn't added them to bill.totalAmount yet
-    const openBase = existingOpenRealBill.totalAmount || 0;
-    const liveBalance = Math.max(0, Number(card.balance) || 0);
-    currentOpenAmount = Math.max(openBase, liveBalance > 0 ? liveBalance : openBase + Math.max(0, unbilledNetAmount));
+    currentOpenAmount = existingOpenRealBill.totalAmount || unbilledPositive;
   } else {
-    currentOpenAmount = Math.max(0, Number(card.balance) || 0);
+    currentOpenAmount = Math.max(0, liveBalance - futureInstallmentsTotal);
   }
+
+  if (futureTransactions.length > 0) {
+    bills.push({
+      id: FUTURE_BILL_ID,
+      isVirtualOpen: false,
+      isVirtualFuture: true,
+      label: 'Parcelas futuras',
+      dueDate: null,
+      totalAmount: futureInstallmentsTotal,
+      currencyCode: currency,
+      stateLabel: 'Futura',
+      tone: 'future',
+      pendingCount: futureTransactions.length,
+      transactionCount: futureTransactions.length,
+    });
+  }
+
+  bills.push(...mappedRealBills);
 
   return {
     bills,
     currentOpenAmount,
+    totalCommittedBalance: liveBalance,
     unbilledTransactions,
+    futureTransactions,
   };
 }
 
@@ -562,6 +611,7 @@ export interface UnifiedMovement {
   isPending: boolean;
   isUnbilled: boolean;
   isToday: boolean;
+  isFuture: boolean;
   isInternalTransfer: boolean;
   isYield: boolean;
   isPix: boolean;
@@ -611,6 +661,7 @@ export function buildUnifiedMovements(opts: {
       isPending: tx.status === 'PENDING',
       isUnbilled: false,
       isToday: isoDate === todayIso,
+      isFuture: isoDate > todayIso,
       isInternalTransfer: isInternal,
       isYield,
       isPix: isPixTransaction(tx),
@@ -647,6 +698,7 @@ export function buildUnifiedMovements(opts: {
       isPending: tx.status === 'PENDING',
       isUnbilled: !tx.creditCardMetadata?.billId,
       isToday: isoDate === todayIso,
+      isFuture: isoDate > todayIso,
       isInternalTransfer: false,
       isYield: false,
       isPix: false,
